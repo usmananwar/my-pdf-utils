@@ -1,15 +1,32 @@
 //! Security and signing domain.
 //!
 //! Owns protection and signature operations: `encrypt`, `decrypt`,
-//! `permissions`, `sign`, `verify`, and `clear`. This crate depends
-//! only on `mpdfu-engine` and `mpdfu-runtime`; it must not depend on
-//! either frontend or on other domain crates. Its CLI handler module
-//! ([`cli`]) owns the verbs while they are stubs.
+//! `permissions`, `sign`, `verify`, and `clear`. This crate depends only
+//! on `mpdfu-engine` and `mpdfu-runtime`; it must not depend on either
+//! frontend or on other domain crates.
+//!
+//! Encryption and permissions are implemented here:
+//!
+//! - [`encryption`] holds the shared request model and executor used by
+//!   both frontends (AES-256 output, password rules, permission edits,
+//!   output planning, dry-run, and structured results).
+//! - [`controller`] is the frontend-neutral GUI form state for the
+//!   security screen.
+//! - [`cli`] owns the `encrypt`, `decrypt`, and `permissions` handlers;
+//!   `sign`, `verify`, and `clear` remain stubs.
 
 /// Domain-owned CLI handlers for the security verbs.
 pub mod cli;
+/// Frontend-neutral GUI state for the security screen.
+pub mod controller;
+/// Shared encryption and permission operations for both frontends.
+pub mod encryption;
 
 pub use cli::HANDLERS;
+pub use controller::{SecurityAction, SecurityForm};
+pub use encryption::{
+    NoopObserver, PermissionEdits, SecurityProgressObserver, SecurityRequest, execute_request,
+};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 
@@ -25,7 +42,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         verb: "permissions",
-        about: "Change document permissions",
+        about: "Inspect or change document permissions",
     },
     CommandSpec {
         verb: "sign",

@@ -15,3 +15,8 @@ workspace = true
 [dependencies]
 mpdfu-runtime.workspace = true
 mpdfu-engine.workspace = true
+# Structured result data for the CLI JSON envelope (permissive, pinned).
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+tempfile = "=3.14.0"
