@@ -164,8 +164,11 @@ fn every_verb_has_its_own_help() {
     assert!(inspect_help.contains("implemented in this build"));
     assert!(inspect_help.contains("<INPUT>"));
     let (_, merge_help, _) = run(&argv(&["merge", "--help"]));
-    assert!(merge_help.contains("not implemented yet"));
-    assert!(merge_help.contains("status 2"));
+    assert!(merge_help.contains("implemented in this build"));
+    assert!(merge_help.contains("--pages"));
+    let (_, convert_help, _) = run(&argv(&["convert", "--help"]));
+    assert!(convert_help.contains("not implemented yet"));
+    assert!(convert_help.contains("status 2"));
 }
 
 #[test]
@@ -1183,5 +1186,195 @@ fn binary_inspect_fixtures_and_closed_stdin() -> TestResult<()> {
     let bytes = encrypted_fixture_bytes()?;
     assert!(!bytes.is_empty());
     assert_ne!(FIXTURE_OWNER_PASSWORD, FIXTURE_USER_PASSWORD);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Page tools: real verbs end to end
+// ---------------------------------------------------------------------
+
+#[test]
+fn page_verbs_run_end_to_end_on_generated_fixtures() -> TestResult<()> {
+    use mpdfu_engine::PdfEngine;
+
+    fn inspect(path: &Path) -> TestResult<mpdfu_engine::DocumentInfo> {
+        Ok(PdfEngine::new().inspect_document(path)?)
+    }
+
+    let dir = tempfile::tempdir()?;
+    let rich = write_rich_fixture(dir.path())?;
+    let rich_arg = rich.display().to_string();
+
+    // merge: two range subsections of one document plus a blank page.
+    let (code, stdout, stderr) = run(&argv(&[
+        "merge",
+        rich_arg.as_str(),
+        "--pages",
+        "1",
+        rich_arg.as_str(),
+        "--pages",
+        "3",
+        "--blank-pages",
+        "1",
+        "--out",
+        "merged",
+    ]));
+    assert_eq!(code, 0, "merge stderr: {stderr}");
+    assert!(stdout.contains("merged-merge.pdf"), "stdout: {stdout}");
+    let merged = dir.path().join("merged-merge.pdf");
+    assert_eq!(inspect(&merged)?.page_count, 3);
+
+    // split: bookmark level 1 starts a part at pages 1 and 3.
+    let (code, _, stderr) = run(&argv(&[
+        "split",
+        rich_arg.as_str(),
+        "--bookmark-level",
+        "1",
+        "--out",
+        "parts",
+    ]));
+    assert_eq!(code, 0, "split stderr: {stderr}");
+    assert!(dir.path().join("parts-split-001.pdf").is_file());
+    assert!(dir.path().join("parts-split-002.pdf").is_file());
+
+    // extract: separate continuous series, JSON envelope.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "extract",
+        rich_arg.as_str(),
+        "--pages",
+        "1,3",
+        "--separate",
+        "--out",
+        "series",
+    ]));
+    assert_eq!(code, 0, "extract stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(
+        envelope["result"]["parts"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    // rotate: delta mode across every page.
+    let (code, _, stderr) = run(&argv(&[
+        "rotate",
+        rich_arg.as_str(),
+        "--angle",
+        "90",
+        "--mode",
+        "delta",
+    ]));
+    assert_eq!(code, 0, "rotate stderr: {stderr}");
+    let rotated = inspect(&dir.path().join("rich-rotate.pdf"))?;
+    assert_eq!(rotated.pages[0].rotation_degrees, 90);
+    assert_eq!(rotated.pages[1].rotation_degrees, 180);
+
+    // mix: interleave the fixture with itself.
+    let (code, _, stderr) = run(&argv(&[
+        "mix",
+        rich_arg.as_str(),
+        rich_arg.as_str(),
+        "--out",
+        "mixed",
+    ]));
+    assert_eq!(code, 0, "mix stderr: {stderr}");
+    assert_eq!(inspect(&dir.path().join("mixed-mix.pdf"))?.page_count, 6);
+
+    // encrypted input: password required, then supplied.
+    let encrypted = write_encrypted_fixture(dir.path())?;
+    let encrypted_arg = encrypted.display().to_string();
+    let (code, _, _) = run(&argv(&["extract", encrypted_arg.as_str(), "--pages", "1"]));
+    assert_eq!(code, 4);
+    let (code, _, stderr) = run(&argv(&[
+        "extract",
+        encrypted_arg.as_str(),
+        "--pages",
+        "1",
+        "--password",
+        FIXTURE_USER_PASSWORD,
+        "--out",
+        "unlocked",
+    ]));
+    assert_eq!(code, 0, "password extract stderr: {stderr}");
+    assert!(dir.path().join("unlocked-extract-001.pdf").is_file());
+    Ok(())
+}
+
+#[test]
+fn every_page_verb_speaks_json_and_honours_out_dir() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let rich = write_rich_fixture(dir.path())?;
+    let rich_arg = rich.display().to_string();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir)?;
+    let out_arg = out_dir.display().to_string();
+    let cases: Vec<Vec<String>> = vec![
+        argv(&[
+            "--json",
+            "merge",
+            rich_arg.as_str(),
+            "--pages",
+            "1-2",
+            "--out-dir",
+            out_arg.as_str(),
+            "--out",
+            "m",
+        ]),
+        argv(&[
+            "--json",
+            "split",
+            rich_arg.as_str(),
+            "--every",
+            "2",
+            "--out-dir",
+            out_arg.as_str(),
+            "--out",
+            "s",
+        ]),
+        argv(&[
+            "--json",
+            "extract",
+            rich_arg.as_str(),
+            "--pages",
+            "1-3",
+            "--out-dir",
+            out_arg.as_str(),
+            "--out",
+            "e",
+        ]),
+        argv(&[
+            "--json",
+            "rotate",
+            rich_arg.as_str(),
+            "--angle",
+            "90",
+            "--out-dir",
+            out_arg.as_str(),
+        ]),
+        argv(&[
+            "--json",
+            "mix",
+            rich_arg.as_str(),
+            rich_arg.as_str(),
+            "--out-dir",
+            out_arg.as_str(),
+            "--out",
+            "x",
+        ]),
+    ];
+    for args in cases {
+        let (code, stdout, stderr) = run(&args);
+        assert_eq!(code, 0, "args {args:?} stderr: {stderr}");
+        let envelope = parse_envelope(&stdout)?;
+        assert_eq!(envelope["ok"], true, "args {args:?}");
+        let outputs = envelope["outputs"].as_array().ok_or("missing outputs")?;
+        assert!(!outputs.is_empty(), "args {args:?}");
+        for output in outputs {
+            let path = PathBuf::from(output.as_str().unwrap_or_default());
+            assert!(path.starts_with(&out_dir), "{path:?} not under {out_dir:?}");
+            assert!(path.is_file(), "{path:?}");
+        }
+    }
     Ok(())
 }
