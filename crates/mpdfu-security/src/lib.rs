@@ -1,17 +1,45 @@
-//! Security and signing domain (stub).
+//! Security and signing domain.
 //!
-//! Owns encryption, permission, password, and signature operations in
-//! later work. This crate depends only on `mpdfu-engine` and
-//! `mpdfu-runtime`; it must not depend on either frontend or on other
-//! domain crates.
+//! Owns protection and signature operations: `encrypt`, `decrypt`,
+//! `permissions`, `sign`, `verify`, and `clear`. This crate depends
+//! only on `mpdfu-engine` and `mpdfu-runtime`; it must not depend on
+//! either frontend or on other domain crates. Its CLI handler module
+//! ([`cli`]) owns the verbs while they are stubs.
+
+/// Domain-owned CLI handlers for the security verbs.
+pub mod cli;
+
+pub use cli::HANDLERS;
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 
 /// CLI verbs registered by this domain.
-pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
-    verb: "secure",
-    about: "Encrypt, set permissions, and sign documents",
-}];
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        verb: "encrypt",
+        about: "Encrypt a document with passwords and permissions",
+    },
+    CommandSpec {
+        verb: "decrypt",
+        about: "Remove encryption from a document with its password",
+    },
+    CommandSpec {
+        verb: "permissions",
+        about: "Change document permissions",
+    },
+    CommandSpec {
+        verb: "sign",
+        about: "Sign a document",
+    },
+    CommandSpec {
+        verb: "verify",
+        about: "Verify signatures on a document",
+    },
+    CommandSpec {
+        verb: "clear",
+        about: "Clear signatures from a document",
+    },
+];
 
 /// GUI screens registered by this domain.
 pub const SCREENS: &[ScreenSpec] = &[ScreenSpec {
@@ -27,7 +55,8 @@ pub const REGISTRATION: DomainRegistration = DomainRegistration {
     screens: SCREENS,
 };
 
-/// Run a stub security operation. Stub: not implemented yet.
+/// Run a stub security operation. Kept for compatibility with older
+/// callers; new work goes through [`cli::dispatch`].
 ///
 /// # Errors
 /// Always returns a "not implemented" error while this is a stub.
@@ -38,18 +67,31 @@ pub fn run_stub(verb: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{REGISTRATION, run_stub};
+    use super::{REGISTRATION, cli, run_stub};
 
     #[test]
-    fn registration_has_one_command_and_screen() {
+    fn registration_covers_the_security_verbs() {
         assert_eq!(REGISTRATION.domain, "security");
-        assert_eq!(REGISTRATION.commands.len(), 1);
-        assert_eq!(REGISTRATION.commands[0].verb, "secure");
+        let verbs: Vec<&str> = REGISTRATION.commands.iter().map(|c| c.verb).collect();
+        assert_eq!(
+            verbs,
+            vec![
+                "encrypt",
+                "decrypt",
+                "permissions",
+                "sign",
+                "verify",
+                "clear"
+            ]
+        );
         assert_eq!(REGISTRATION.screens.len(), 1);
+        assert_eq!(REGISTRATION.screens[0].id, "security");
+        let handler_verbs: Vec<&str> = cli::HANDLERS.iter().map(|h| h.verb).collect();
+        assert_eq!(handler_verbs, verbs);
     }
 
     #[test]
     fn stub_returns_not_implemented() {
-        assert!(run_stub("secure").is_err());
+        assert!(run_stub("sign").is_err());
     }
 }
