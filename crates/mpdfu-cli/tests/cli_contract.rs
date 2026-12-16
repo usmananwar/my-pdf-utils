@@ -1512,3 +1512,235 @@ fn form_verb_inspects_fills_and_flattens_with_json_contracts() -> TestResult<()>
     assert_eq!(code, 2);
     Ok(())
 }
+
+// ---------------------------------------------------------------------
+// Insert verbs
+// ---------------------------------------------------------------------
+
+#[test]
+fn insert_verbs_honour_json_out_dir_and_dry_run() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_arg = input.display().to_string();
+    let input_bytes = std::fs::read(&input)?;
+    let out = tempfile::tempdir()?;
+    let out_arg = out.path().display().to_string();
+    let cfg = dir.path().join("cfg");
+    let cfg_arg = cfg.display().to_string();
+
+    // Text mode: watermark into --out-dir.
+    let (code, stdout, stderr) = run(&argv(&[
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("watermarked"), "stdout: {stdout}");
+    let output = out.path().join("rich-watermark.pdf");
+    assert!(output.is_file(), "{} must exist", output.display());
+    assert_eq!(std::fs::read(&input)?, input_bytes, "input untouched");
+
+    // JSON mode: page numbers validate against both schemas.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "page-numbers",
+        input_arg.as_str(),
+        "--format",
+        "{page}/{pages}",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    let envelope_schema = load_json(&schema_path("envelope.json"))?;
+    validate_against_schema(&envelope_schema, &envelope)?;
+    let insert_schema = load_json(&schema_path("insert-result.json"))?;
+    validate_against_schema(&insert_schema, &envelope["result"])?;
+    assert_eq!(envelope["result"]["tool"], "page-numbers");
+    assert_eq!(envelope["result"]["planned"], false);
+
+    // Dry run: planned output, nothing written.
+    let dry_target = out.path().join("rich-header-footer.pdf");
+    let (code, stdout, _stderr) = run(&argv(&[
+        "--json",
+        "--dry-run",
+        "header-footer",
+        input_arg.as_str(),
+        "--footer",
+        "{page}",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0);
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["planned"], true);
+    assert!(!dry_target.exists(), "dry run must not write");
+    Ok(())
+}
+
+#[test]
+fn insert_verbs_refuse_collisions_and_keep_error_codes() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_arg = input.display().to_string();
+    let out = tempfile::tempdir()?;
+    let out_arg = out.path().display().to_string();
+    let cfg = dir.path().join("cfg");
+    let cfg_arg = cfg.display().to_string();
+
+    // First run creates the deterministic output.
+    let (code, _stdout, stderr) = run(&argv(&[
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+
+    // Collision: the output exists, so a second run exits 6 ...
+    let (code, _stdout, stderr) = run(&argv(&[
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 6, "stderr: {stderr}");
+    // ... and --overwrite allows it.
+    let (code, _stdout, stderr) = run(&argv(&[
+        "--overwrite",
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+
+    // Usage and input errors keep their documented codes.
+    let (code, _stdout, _stderr) = run(&argv(&[
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--pages",
+        "99",
+        "--overwrite",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 2);
+    let (code, _stdout, _stderr) = run(&argv(&[
+        "watermark",
+        "definitely-missing-input.pdf",
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 3);
+    Ok(())
+}
+
+#[test]
+fn insert_and_flatten_verbs_run_through_the_binary_contract() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_arg = input.display().to_string();
+    let out = tempfile::tempdir()?;
+    let out_arg = out.path().display().to_string();
+    let cfg = dir.path().join("cfg");
+    let cfg_arg = cfg.display().to_string();
+
+    let (code, _stdout, stderr) = run(&argv(&[
+        "insert",
+        "pages",
+        input_arg.as_str(),
+        "--source",
+        input_arg.as_str(),
+        "--source-pages",
+        "1",
+        "--position",
+        "start",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let inserted = out.path().join("rich-insert.pdf");
+    assert!(inserted.is_file());
+
+    let (code, _stdout, stderr) = run(&argv(&[
+        "insert",
+        "link",
+        input_arg.as_str(),
+        "--url",
+        "https://example.com",
+        "--region",
+        "40,700,180,20",
+        "--overwrite",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let linked = out.path().join("rich-insert.pdf");
+
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "flatten",
+        linked.display().to_string().as_str(),
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["tool"], "flatten");
+    let insert_schema = load_json(&schema_path("insert-result.json"))?;
+    validate_against_schema(&insert_schema, &envelope["result"])?;
+    assert!(out.path().join("rich-insert-flatten.pdf").is_file());
+
+    let (code, _stdout, stderr) = run(&argv(&[
+        "insert",
+        "link",
+        input_arg.as_str(),
+        "--url",
+        "javascript:alert(1)",
+        "--region",
+        "40,700,180,20",
+        "--overwrite",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 2, "stderr: {stderr}");
+    Ok(())
+}

@@ -1730,6 +1730,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2073,6 +2075,7 @@ dependencies = [
 name = "mpdfu-editing"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lopdf",
  "mpdfu-engine",
  "mpdfu-runtime",

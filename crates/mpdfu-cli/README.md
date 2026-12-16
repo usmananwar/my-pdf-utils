@@ -7,9 +7,10 @@ safety rules. Per-verb behaviour lands in the domain crates (see
 "Recipe for feature workers" below); until a verb is implemented it is
 registered in help and the grammar, and running it exits `2` with a
 clear "not implemented yet" message. The pages verbs (`inspect`,
-`merge`, `split`, `extract`, `rotate`, `mix`) and the forms verb
-(`form`) are implemented in this build; the remaining verbs are
-registered stubs.
+`merge`, `split`, `extract`, `rotate`, `mix`), the editing Insert verbs
+(`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`) and
+the forms verb (`form`) are implemented in this build; the remaining
+verbs are registered stubs.
 
 ## Usage
 
@@ -41,7 +42,8 @@ envelope to stdout.
 | `inspect`, `merge`, `split`, `extract`, `rotate`, `mix` | pages | implemented |
 | `image2pdf`, `scan`, `convert` | conversion | not yet |
 | `ocr`, `langpack` | ocr | not yet |
-| `compress`, `redact`, `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | not yet |
+| `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
+| `compress`, `redact` | editing | not yet |
 | `form` | forms | implemented |
 | `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | not yet |
 | `batch` | batch | not yet |
@@ -199,6 +201,127 @@ exports. Inputs are never modified; an explicit `--out` naming the input
 is refused even with `--overwrite --yes`. The JSON `result` shape is
 described by [`schemas/form-result.json`](schemas/form-result.json).
 
+### Insert tools: `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`
+
+These five verbs share one engine and one set of conventions (full guide:
+[docs/insert.md](../../docs/insert.md)):
+
+- `<INPUT>...` accepts several documents: a **batch** applies identical
+  settings to each and writes one output per input. One failed document in a
+  batch makes the run exit `7` after the others finish.
+- `--pages <RANGE>` selects pages with the shared 1-based syntax
+  (`1-3,5,last`, `all`); omitting it selects every page. Overlay tools
+  target exactly the selected pages and nothing outside them.
+- `--out <PATH>` names one output and is only allowed with one input;
+  otherwise outputs follow the naming policy
+  (`<stem>-watermark.pdf`, `<stem>-header-footer.pdf`,
+  `<stem>-page-numbers.pdf`, `<stem>-insert.pdf`, `<stem>-flatten.pdf`),
+  relocated by `--out-dir`.
+- `--flatten` on an insert-producing verb bakes the dynamic content it
+  touched (links, form fields) after the operation. Overlay text and images
+  are ordinary page content already.
+- `--preset <NAME>` starts from saved settings (explicit flags override
+  them), `--save-preset <NAME>` stores the final settings, and every
+  successful non-dry run records the settings in the recent list.
+  `--config-dir <DIR>` overrides where presets and history live. Presets
+  never contain passwords.
+- Template placeholders: `{page}`, `{pages}`, `{date}`, `{date:%Y-%m-%d %H:%M}`,
+  `{filename}`, `{stem}`, `{title}` (header/footer); `{page}` and `{pages}`
+  (page numbers). `{{` and `}}` write literal braces; unknown placeholders
+  stay verbatim.
+- Text uses standard Type 1 fonts with `WinAnsi` coverage: characters
+  outside it are drawn as `?` and reported as a warning. Links are standard
+  URI annotations and open only when clicked in a viewer, through the
+  operating system's browser - the software itself never connects to the
+  network.
+
+#### `watermark`
+
+```
+mpdfu watermark <INPUT>... (--text <TEXT> | --image <FILE>) [--pages <RANGE>]
+      [--position <PRESET>] [--x <N> --y <N>] [--size <N>] [--opacity <0..1>]
+      [--rotation <DEG>] [--font <NAME>] [--color R,G,B] [--scale <0..1>]
+      [--flatten] [--out <PATH>] [--preset <NAME>] [--save-preset <NAME>]
+```
+
+Stamps text or a PNG/JPEG image on the selected pages. Positions:
+`top-left`, `top-center`, `top-right`, `middle-left`, `center` (default),
+`middle-right`, `bottom-left`, `bottom-center`, `bottom-right`, or an
+absolute anchor with `--x`/`--y` (both required). Fonts: `helvetica`
+(default), `helvetica-bold`, `helvetica-oblique`, `times`, `times-bold`,
+`times-italic`, `courier`, `courier-bold`. `--rotation` is
+counter-clockwise degrees (default 45 for text), `--opacity` is `0..1`
+(default 0.3), and `--scale` is the image width as a page fraction.
+
+#### `header-footer`
+
+```
+mpdfu header-footer <INPUT>... [--header <TEXT>] [--footer <TEXT>]
+      [--pages <RANGE>] [--align left|center|right] [--font <NAME>]
+      [--size <N>] [--color R,G,B] [--margin-top <N>] [--margin-bottom <N>]
+      [--margin-left <N>] [--margin-right <N>] [--flatten] [--out <PATH>]
+```
+
+Draws a header line near the top and/or a footer line near the bottom of the
+selected pages. Margins are in points (default 36). Placeholders expand per
+page with the document's page count, the input file name, the document
+title, and the current UTC date (the fixed `2000-01-01` date in
+`--deterministic` mode). Pages outside `--pages` are untouched.
+
+#### `page-numbers`
+
+```
+mpdfu page-numbers <INPUT>... [--format <TEXT>] [--start <N>]
+      [--position <PRESET>] [--pages <RANGE>] [--font <NAME>] [--size <N>]
+      [--color R,G,B] [--flatten] [--out <PATH>]
+```
+
+Adds automatic page numbers independent of headers/footers.
+`--format` is a template with `{page}` and `{pages}` (default
+`Page {page} of {pages}`), `--start` is the number shown on page 1
+(default 1), and `--position` is a placement preset (default
+`bottom-center`).
+
+#### `insert`
+
+```
+mpdfu insert pages <INPUT>... --source <PDF> [--source-pages <RANGE>]
+      [--position start|end|after:<N>] [--out <PATH>]
+mpdfu insert image <INPUT>... --image <FILE> [--pages <RANGE>]
+      [--rect X,Y,W,H | --position <PRESET>] [--width <N>] [--height <N>]
+      [--opacity <0..1>] [--out <PATH>]
+mpdfu insert link <INPUT>... --url <URL> (--region X,Y,W,H | --text <TEXT>)
+      [--pages <RANGE>] [--border-width <N>] [--border-color R,G,B]
+      [--highlight none|invert|outline|push] [--flatten] [--out <PATH>]
+mpdfu insert help [SUBCOMMAND]
+```
+
+- `pages` imports pages of another PDF at the start, the end (default), or
+  after page N; `--source-pages` limits the imported range. Outlines and
+  form fields are retargeted by the engine and any loss is reported.
+- `image` places a PNG/JPEG on selected pages: an explicit rectangle, or a
+  preset with an optional width/height (aspect ratio kept when only one is
+  given).
+- `link` adds an `http`/`https` URI annotation over a region or over the
+  first occurrence of existing page text. The clickable link stays
+  clickable unless `--flatten` is given; flattening bakes the border and
+  removes the annotation.
+
+#### `flatten`
+
+```
+mpdfu flatten <INPUT>... [--forms on|off] [--annotations on|off]
+      [--links on|off] [--out <PATH>]
+```
+
+Bakes dynamic content into static page content: form-field widgets,
+annotations with appearances, and link annotations (their border is drawn
+and the clickable annotation is removed, so flattened links leave zero
+dynamic objects). Each class defaults to `on`; use `--links off` to keep
+links clickable while flattening forms, for example. Inputs are never
+modified.
+
+
 ## Global flags
 
 | Flag | Meaning |
@@ -254,7 +377,10 @@ Fields:
   (suggested action or `null`).
 - `result` — the verb's structured result object, or `null` on
   failure. For `inspect` it is the document-info object described by
-  [`schemas/inspect-result.json`](schemas/inspect-result.json).
+  [`schemas/inspect-result.json`](schemas/inspect-result.json). For the
+  Insert verbs (`watermark`, `header-footer`, `page-numbers`, `insert`,
+  `flatten`) it is described by
+  [`schemas/insert-result.json`](schemas/insert-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`.
@@ -343,6 +469,13 @@ mpdfu form fill application.pdf --set 'person.name=Ada Lovelace' --set agree=Yes
 mpdfu form export application.pdf --format json --data-out fields.json
 mpdfu form import application.pdf --data fields.json --on-mismatch skip
 mpdfu form flatten application.pdf --annotations
+mpdfu watermark report.pdf --text DRAFT --opacity 0.2 --rotation 45
+mpdfu header-footer report.pdf --footer '{filename} - page {page} of {pages}'
+mpdfu page-numbers report.pdf --format '{page}/{pages}' --start 1
+mpdfu insert pages report.pdf --source appendix.pdf --position after:2
+mpdfu insert image report.pdf --image logo.png --pages 1 --width 120
+mpdfu insert link report.pdf --url https://example.com --text 'Read more'
+mpdfu flatten report.pdf --forms on --links on
 mpdfu --json merge a.pdf b.pdf
 ```
 

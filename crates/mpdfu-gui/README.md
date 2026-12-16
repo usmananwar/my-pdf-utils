@@ -76,6 +76,17 @@ JSON/CSV report export. The detection parameters, acceptance measurement, and
 limits are documented in [docs/compare.md](../../docs/compare.md); the compare
 engine lives in `mpdfu-editing`.
 
+## Insert workspace
+
+The same editing screen hosts the Insert tools in a second workspace mode:
+watermark (text or image), header/footer with placeholders, automatic page
+numbers, inserting pages/images/web links, and flattening. The form is
+frontend-neutral (`InsertForm` in `mpdfu-editing`), runs through the shared
+`JobManager` with progress and cancel, supports batches, saved presets and
+recent settings, and shows a parameter preview before running. The full guide,
+including flatten semantics and limitations, is
+[docs/insert.md](../../docs/insert.md).
+
 ## File dialogs
 
 The shell uses a product-owned in-app file picker plus drag-and-drop, recent

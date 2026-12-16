@@ -120,10 +120,10 @@
     { "about": "Convert a document to another format", "domain": "conversion", "implemented": false, "usage_args": "[ARGS]...", "verb": "convert" },
     { "about": "Add a searchable text layer with OCR", "domain": "ocr", "implemented": false, "usage_args": "[ARGS]...", "verb": "ocr" },
     { "about": "Compress a document with a size/quality profile", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "compress" },
-    { "about": "Apply a text or image watermark", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "watermark" },
-    { "about": "Add or edit headers and footers", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "header-footer" },
-    { "about": "Add automatic page numbers", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "page-numbers" },
-    { "about": "Insert pages or content into a document", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "insert" },
+    { "about": "Apply a text or image watermark", "domain": "editing", "implemented": true, "usage_args": "<INPUT>... (--text <TEXT> | --image <FILE>) [--pages <RANGE>] [--position <PRESET>] [--x <N> --y <N>] [--size <N>] [--opacity <0..1>] [--rotation <DEG>] [--font <NAME>] [--color R,G,B] [--scale <0..1>] [--flatten] [--out <PATH>] [--preset <NAME>] [--save-preset <NAME>]", "verb": "watermark" },
+    { "about": "Add or edit headers and footers", "domain": "editing", "implemented": true, "usage_args": "<INPUT>... [--header <TEXT>] [--footer <TEXT>] [--pages <RANGE>] [--align left|center|right] [--font <NAME>] [--size <N>] [--color R,G,B] [--margin-top <N>] [--margin-bottom <N>] [--margin-left <N>] [--margin-right <N>] [--flatten] [--out <PATH>]", "verb": "header-footer" },
+    { "about": "Add automatic page numbers", "domain": "editing", "implemented": true, "usage_args": "<INPUT>... [--format <TEXT>] [--start <N>] [--position <PRESET>] [--pages <RANGE>] [--font <NAME>] [--size <N>] [--color R,G,B] [--flatten] [--out <PATH>]", "verb": "page-numbers" },
+    { "about": "Insert pages or content into a document", "domain": "editing", "implemented": true, "usage_args": "<SUBCOMMAND> [ARGS]... (pages | image | link | help; run 'mpdfu insert help')", "verb": "insert" },
     { "about": "Inspect and edit document form fields: fill, create, edit, flatten, tab order, data exchange", "domain": "forms", "implemented": true, "usage_args": "<SUBCOMMAND> [ARGS]... (inspect | fill | export | import | reset | flatten | create | edit | delete | tab-order; run 'mpdfu form help')", "verb": "form" },
     { "about": "Permanently remove sensitive content", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "redact" },
     { "about": "Encrypt a document with passwords and permissions", "domain": "security", "implemented": false, "usage_args": "[ARGS]...", "verb": "encrypt" },
@@ -133,7 +133,7 @@
     { "about": "Verify signatures on a document", "domain": "security", "implemented": false, "usage_args": "[ARGS]...", "verb": "verify" },
     { "about": "Clear signatures from a document", "domain": "security", "implemented": false, "usage_args": "[ARGS]...", "verb": "clear" },
     { "about": "Apply an operation to many documents", "domain": "batch", "implemented": false, "usage_args": "[ARGS]...", "verb": "batch" },
-    { "about": "Flatten dynamic content into static page content", "domain": "editing", "implemented": false, "usage_args": "[ARGS]...", "verb": "flatten" },
+    { "about": "Flatten dynamic content into static page content", "domain": "editing", "implemented": true, "usage_args": "<INPUT>... [--forms on|off] [--annotations on|off] [--links on|off] [--out <PATH>]", "verb": "flatten" },
     { "about": "Manage local OCR language packs", "domain": "ocr", "implemented": false, "usage_args": "[ARGS]...", "verb": "langpack" }
   ],
   "version": "0.1.0"

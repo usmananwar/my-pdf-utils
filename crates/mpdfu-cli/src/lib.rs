@@ -82,7 +82,18 @@ pub const VERB_ORDER: &[&str] = &[
 
 /// Verbs already implemented in this build (all others are stubs).
 pub const IMPLEMENTED_VERBS: &[&str] = &[
-    "inspect", "merge", "split", "extract", "rotate", "mix", "form",
+    "inspect",
+    "merge",
+    "split",
+    "extract",
+    "rotate",
+    "mix",
+    "watermark",
+    "header-footer",
+    "page-numbers",
+    "insert",
+    "form",
+    "flatten",
 ];
 
 /// Flattened handler table across every domain, in aggregation order.
