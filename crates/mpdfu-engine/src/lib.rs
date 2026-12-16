@@ -45,9 +45,19 @@
 //! in-memory page tree while preserving outlines, annotations, forms,
 //! metadata, and attachments where the format allows; unavoidable loss
 //! is reported in [`OperationSummary::warnings`] rather than dropped
-//! silently. [`Document::save_as`] writes through the runtime
+//! silently. [`Document::extract_to_document`] is the in-memory core of
+//! extraction for frontends that combine page subsets, and
+//! [`Document::replace_outlines`] rewrites the bookmark tree from plain
+//! entries. [`Document::save_as`] writes through the runtime
 //! atomic-write API, so the input file is never touched unless the
 //! caller explicitly enables overwrite.
+//!
+//! Form handling for combined documents is exposed as
+//! [`Document::form_field_collisions`] (a non-mutating report) and
+//! [`Document::resolve_form_field_collisions`] with a
+//! [`FormFieldCollisionPolicy`] (rename duplicates uniquely, keep them, or
+//! drop the interactive form). [`Document::normalize_timestamps`] fixes
+//! the information dates for deterministic output.
 //!
 //! ## Known limitations
 //!
@@ -68,12 +78,14 @@ pub mod document;
 pub mod model;
 pub mod render;
 
+mod form_ops;
 mod page_ops;
 
 pub use document::{Document, MAX_INPUT_BYTES};
 pub use model::{
     AnnotationInfo, DEFAULT_RENDER_DPI, DocumentInfo, DocumentMetadata, EmbeddedFileInfo,
-    EncryptionInfo, FormFieldInfo, OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize,
+    EncryptionInfo, FormFieldCollision, FormFieldCollisionPolicy, FormFieldCollisionReport,
+    FormFieldInfo, FormFieldRename, OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize,
     RenderOptions, RenderedPage,
 };
 pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};

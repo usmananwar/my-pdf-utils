@@ -6,8 +6,9 @@ global flags, JSON output, exit codes, password handling, and output
 safety rules. Per-verb behaviour lands in the domain crates (see
 "Recipe for feature workers" below); until a verb is implemented it is
 registered in help and the grammar, and running it exits `2` with a
-clear "not implemented yet" message. Only `inspect` is implemented in
-this build.
+clear "not implemented yet" message. The pages verbs (`inspect`,
+`merge`, `split`, `extract`, `rotate`, `mix`) are implemented in this
+build; the remaining verbs are registered stubs.
 
 ## Usage
 
@@ -36,8 +37,7 @@ envelope to stdout.
 
 | Command | Domain | Status |
 | --- | --- | --- |
-| `inspect` | pages | implemented |
-| `merge`, `split`, `extract`, `rotate`, `mix` | pages | not yet |
+| `inspect`, `merge`, `split`, `extract`, `rotate`, `mix` | pages | implemented |
 | `image2pdf`, `scan`, `convert` | conversion | not yet |
 | `ocr`, `langpack` | ocr | not yet |
 | `compress`, `redact`, `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | not yet |
@@ -64,6 +64,90 @@ the human report; `--json` puts the full document-info object in the
 envelope `result`. `--dry-run` is accepted and has no effect beyond a
 warning — inspection never writes files. `--out-dir`/`--overwrite`
 are accepted as global flags and ignored (there are no outputs).
+
+### Page ranges
+
+`merge`, `split`, `extract`, `rotate`, and `mix` share one 1-based range
+syntax: `1-3,5,8-10,last`, `all`, and open-ended `4-`/`4-last`. Repeated pages
+are allowed where the operation keeps them (`merge` imports the page again,
+`rotate` rotates it once) and rejected where the output cannot represent
+them (`extract` in single-output mode).
+
+### `merge`
+
+```
+mpdfu merge <INPUT>... [--pages <RANGE>]... [--out <STEM>]
+      [--blank-pages <N>]... [--blank-size letter|a4|WxH]
+      [--outlines keep|drop|prefix]
+      [--form-collisions rename|drop|fail]
+```
+
+Combines inputs in command order; each `--pages` applies to the preceding
+input. `--blank-pages N` inserts N blank pages at that point of the sequence
+(size from `--blank-size`, default US Letter). The output is
+`<first-input-stem>-merge.pdf` (or `<STEM>-merge.pdf` with `--out`), placed
+beside the first input or in `--out-dir`.
+
+- `--outlines keep` (default) retargets every source bookmark at its merged
+  page; `drop` removes them; `prefix` keeps them with the source file stem
+  prepended to each title.
+- `--form-collisions rename` (default) keeps all AcroForm fields and gives
+  duplicates unique names; `drop` removes the interactive form (and its
+  widget annotations); `fail` exits `5` with the colliding names and writes
+  nothing.
+- Document information metadata comes from the first input; the outcome
+  warns about it.
+
+### `split`
+
+```
+mpdfu split <INPUT> (--at <PAGES> | --every <N> | --target-size <SIZE>
+      | --bookmark-level <N> [--bookmark-regex <REGEX>]) [--out <STEM>]
+```
+
+Exactly one mode. `--at` starts a new part at each listed page. `--every`
+uses fixed-size parts. `--target-size` accepts bytes or `KB`/`KiB`/`MB`/`MiB`
+(1 KB = 1024 bytes) and fills each part until adding the next page would
+exceed the target: it is approximate, a single page larger than the target
+forms its own part (smallest-page slack), and the JSON result reports the
+actual byte size of every part. `--bookmark-level` starts a part at every
+bookmark of that exact level, optionally only titles matching
+`--bookmark-regex` (an invalid regex exits `2`). Parts are named
+`<stem>-split-001.pdf`, `-002`, … and every planned name is collision-checked
+before the first write.
+
+### `extract`
+
+```
+mpdfu extract <INPUT> --pages <RANGE> [--separate] [--out <STEM>]
+```
+
+One combined output in the given order, or with `--separate` one output per
+continuous ascending series (`1-3,7,9-11` → three files), named
+`<stem>-extract-001.pdf`, … Outlines and form fields of the selected pages
+are preserved and retargeted.
+
+### `rotate`
+
+```
+mpdfu rotate <INPUT>... --angle <DEG> [--pages <RANGE>]... [--mode absolute|delta]
+```
+
+Rotates every input to its own `<stem>-rotate.pdf`. `--angle` must be a
+multiple of 90. `--mode absolute` (default) sets the page rotation to the
+angle; `delta` adds it to the current rotation. `--pages` applies to the
+preceding input and defaults to all pages.
+
+### `mix`
+
+```
+mpdfu mix <INPUT> <INPUT>... [--pages <RANGE>]... [--reverse] [--out <STEM>]
+```
+
+Interleaves two or more documents round-robin (page 1 of each input, then
+page 2 of each, …); shorter inputs simply stop contributing and the
+remainder is appended in order. `--reverse` reverses each input's pages
+first. Output: `<first-input-stem>-mix.pdf` (or `<STEM>-mix.pdf`).
 
 ## Global flags
 
@@ -199,7 +283,12 @@ mpdfu --help
 mpdfu inspect report.pdf
 mpdfu --json inspect report.pdf
 mpdfu inspect protected.pdf --password-stdin < pw.txt
-mpdfu merge --json          # exit 2: not implemented yet in this build
+mpdfu merge cover.pdf report.pdf --pages 1-3 --out quarterly
+mpdfu split report.pdf --bookmark-level 1 --bookmark-regex '^Chapter'
+mpdfu extract report.pdf --pages 1-3,7,9-11 --separate
+mpdfu rotate scan.pdf --angle 90 --mode delta
+mpdfu mix front.pdf back.pdf --reverse
+mpdfu --json merge a.pdf b.pdf
 ```
 
 ## Recipe for feature workers

@@ -261,6 +261,11 @@ mod tests {
         assert!(
             verb_help_text("merge")
                 .unwrap_or_default()
+                .contains("implemented in this build")
+        );
+        assert!(
+            verb_help_text("image2pdf")
+                .unwrap_or_default()
                 .contains("not implemented yet")
         );
         assert!(verb_help_text("no-such-verb").is_none());
