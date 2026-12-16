@@ -1,15 +1,23 @@
 //! Editing and redaction domain.
 //!
 //! Owns content-editing operations: `compress`, `redact`, `watermark`,
-//! `header-footer`, `page-numbers`, `insert`, and `flatten`. This crate
-//! depends only on `mpdfu-engine` and `mpdfu-runtime`; it must not
-//! depend on either frontend or on other domain crates. Its CLI handler
-//! module ([`cli`]) owns the verbs while they are stubs.
+//! `header-footer`, `page-numbers`, `insert`, and `flatten`, plus visual
+//! document comparison ([`compare`]). This crate depends only on
+//! `mpdfu-engine` and `mpdfu-runtime`; it must not depend on either
+//! frontend or on other domain crates. Its CLI handler module ([`cli`])
+//! owns the verbs while they are stubs.
 
 /// Domain-owned CLI handlers for the editing verbs.
 pub mod cli;
+/// Visual document comparison: page rendering, difference regions,
+/// exact page-count/page-size reporting, and local report export.
+pub mod compare;
 
 pub use cli::HANDLERS;
+pub use compare::{
+    CompareObserver, CompareOutcome, CompareSession, CompareTask, NoopCompareObserver,
+    compare_documents,
+};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 
