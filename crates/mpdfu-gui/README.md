@@ -1,0 +1,166 @@
+# mpdfu-gui
+
+Desktop GUI frontend of `my-pdf-utils` (binary: `my-pdf-utils`), built on
+`eframe`/`egui` 0.32 with the glow renderer and AccessKit enabled.
+
+This crate owns the shell and the shared UX foundation: the window chrome,
+workspace tabs, tool navigation, command palette, modal framework, file picker,
+background-job bridge, error presentation, string bundle, locale formatting,
+theme tokens, and the registration seam feature domains plug their screens
+into. It does not implement PDF features - those live in the domain crates and
+their own issues.
+
+## Architecture at a glance
+
+```
+src/
+  lib.rs           DOMAINS aggregation, --version/--help/--smoke-exit text
+  main.rs          binary entry point (headless flags handled before any window)
+  action.rs        Action intents pushed by views and screens
+  app/             shell application (egui layer)
+    mod.rs         Shell state machine, frame order, action dispatch
+    shortcuts.rs   pure key -> action resolution
+    dialogs.rs     Modal model, ModalStack, shared rendering
+    palette.rs     command palette (grouped commands from DOMAINS)
+    file_picker.rs in-app file browser (documented native-dialog fallback)
+    views/         menu bar, home, tabs/document, navigation/jobs, status bar
+  model/           toolkit-independent state machines, headlessly tested
+    tabs.rs        TabSet: open/reorder/close/close-others/modified/per-tab state
+    workspace.rs   TabSet + active main view, consistent fallback on close
+    files.rs       supported types, deterministic open planning, .csv path lists
+    recent.rs      recent files persisted through the runtime config layer
+    settings.rs    GUI settings persisted with the runtime atomic writer
+    jobs.rs        JobManager: worker threads, progress events, cooperative cancel
+    errors.rs      MpdfuError -> plain-language report with technical detail
+  screens/         ScreenView seam; one module per feature domain
+  i18n/            TextId constants + embedded en.json bundle
+  locale.rs        OS-locale number/date/time/file-size formatting
+  theme.rs         original color/spacing/type tokens + WCAG contrast tests
+  branding.rs      painter-drawn mark and glyphs (no image assets)
+```
+
+`Shell` is the whole GUI as a plain struct and `ShellApp` is the thin
+`eframe::App` adapter, so the shell can be driven headlessly with
+`egui::Context::run` in tests (no window or display needed).
+
+## Screen registration seam
+
+Domains declare screens as `mpdfu_runtime::ScreenSpec` values in their own
+crate. They cannot depend on the GUI, so each domain has exactly one module in
+`screens/` that pairs its specs with renderers:
+
+1. A domain adds a spec to its `SCREENS` table (its own file).
+2. `src/screens/<domain>.rs` registers it, e.g.
+   `registry.register(*spec, |spec| Box::new(MyScreen::new(spec)))`.
+3. Nothing else changes: no other domain, no shell code.
+
+`screens/mod.rs` lists the domain modules once (the aggregation list). A new
+*domain* therefore touches that list plus its own module. `default_registry()`
+hosts any spec without a renderer with a shared placeholder, so navigation is
+never incomplete while features land. The demo test in `screens/mod.rs` proves
+that a screen can be added in a self-contained module and found, created, and
+rendered through the public registry API.
+
+Screens never mutate shell state directly. They receive a `ScreenContext`
+(locale, active-document snapshot, action queue) and push `Action` values that
+the shell dispatches after the frame.
+
+## File dialogs
+
+The shell uses a product-owned in-app file picker plus drag-and-drop, recent
+files, and command-line arguments. A native dialog would mean adding `rfd` -
+which on Linux pulls GTK3 (a native system dependency CI does not install) or
+the XDG portal stack - or writing platform FFI by hand, which requires
+`unsafe` and is forbidden in this workspace. The chosen fallback stays pure
+Rust with no new system dependencies. The picker's listing/sorting/navigation
+logic is a plain model tested against injected temporary directories.
+
+## Background jobs
+
+`model::jobs::JobManager` spawns long work on worker threads and streams
+`JobEvent`s over a channel. The UI calls `poll()` once per frame; it drains
+`try_recv` until empty and never blocks. Events carry their `JobId`, so events
+for unknown or finished jobs are counted as stale and dropped instead of
+corrupting state. Cancellation is cooperative: `request_cancel` flips an atomic
+flag immediately (the UI shows "Cancelling…"), and the worker acknowledges by
+sending `JobEvent::Cancelled`, timestamped so the one-second acknowledgement
+budget is testable. Workers must check `JobContext::is_cancelled` at least every
+few hundred milliseconds.
+
+Tests cover progress appearing within one second, cancel acknowledgement
+within one second, stale-event dropping, and that every poll stays far below
+the 100 ms UI-blocking bound.
+
+## Error presentation
+
+`model::errors::ErrorReport` maps every runtime `MpdfuError` category to a
+plain-language title, the failed operation, the affected file, the cause, a
+next action, and a copyable technical section (category, exit code, full
+message). Stack traces and bare engine codes are never shown. The dialog for
+each category is exercised in tests.
+
+## Strings and locale
+
+Every user-visible shell string lives in `src/i18n/en.json`, addressed through
+`TextId` constants (`t(TextId::...)` / `t_args(...)` for `{placeholder}`
+substitution). A test fails if a declared id is missing from the bundle, if an
+entry is empty, or if the bundle has an orphan key. `tools/check_gui_strings.py`
+is a committed static lint that flags multi-word string literals in the UI
+layer, so hardcoded strings are caught in review as well as by tests.
+
+The UI language is English, but number, file-size, date, and time formatting
+follow the OS locale (via `sys-locale`) and are unit-tested for `en-US`,
+`de-DE`, and `fr-FR`.
+
+## Accessibility baseline (WCAG 2.2 AA where applicable)
+
+Automated:
+
+- Text contrast is at least 4.5:1 against every surface and the focus outline
+  at least 3:1 (unit tests in `theme.rs`); primary-button labels are tested
+  against their fill.
+- Status tones always pair a color with a glyph and a text label; nothing is
+  color-only.
+- The shell renders headlessly at 100%, 150%, and 200% display scaling, and the
+  minimum window size fits a 1280x800 physical window at 200%.
+- Every icon-only control carries a tooltip and an AccessKit label (for
+  example the tab close button).
+- Dialogs focus their default button, Escape always resolves to the safe
+  action, and destructive confirmations default to Cancel.
+- Modals are rendered every category in a headless egui pass.
+
+Manual keyboard walkthrough (run before releasing shell changes):
+
+1. Tab/Shift+Tab reaches the menu bar, every navigation entry, tab strip and
+   tab close buttons, and all content controls, in visual order.
+2. Enter/Space activate the focused control; the focus outline is always
+   visible.
+3. Ctrl+O opens the picker (Esc closes it), Ctrl+K opens the palette (type to
+   filter, Up/Down move, Enter runs, Esc closes), Ctrl+W closes the tab, Ctrl+Tab
+   switches tabs, Alt+Home goes home, F1 lists shortcuts.
+4. Closing a modified tab shows the confirmation with Cancel focused; Enter
+   keeps the tab, Escape keeps the tab, only the explicit "Discard changes"
+   button closes it.
+5. Every dialog can be dismissed with Escape and never traps focus behind it.
+6. Zoom the display to 100/150/200% and confirm no control is clipped.
+
+Accessible name/role inspection: run the app with a platform accessibility API
+enabled (AccessKit is on in eframe) and check with the AccessKit Inspector on
+Windows/macOS or Accerciser on Linux that tabs expose their selected state,
+buttons their names, progress bars their values, and dialogs their titles. A
+screen reader (Narrator, NVDA, VoiceOver, Orca) should announce those names and
+the tab close button as "Close tab <name>".
+
+## Development
+
+```sh
+cargo test -p mpdfu-gui
+cargo clippy -p mpdfu-gui --all-targets -- -D warnings
+cargo run -q -p mpdfu-gui -- --smoke-exit   # headless, exits 0
+python tools/check_gui_strings.py
+```
+
+The workspace pins Rust 1.88.0. Dependencies added by this crate
+(`serde`/`serde_json`, `sys-locale`, `time`) are permissive,
+Rust-1.88-compatible, and introduce no Linux system dependencies beyond what CI
+already installs for eframe.

@@ -1,0 +1,447 @@
+//! English user-interface strings, keyed by stable identifiers.
+//!
+//! Every human-visible string in the GUI comes from [`Bundle::english`], which
+//! embeds `en.json` at compile time. UI code never writes a display string
+//! inline; it names a [`TextId`] constant instead. The bundle is a plain
+//! key/value table so further locales can be added later without touching UI
+//! logic, and [`ALL_TEXT_IDS`] lets tests prove that every declared key exists
+//! (and that the bundle contains no orphan keys).
+//!
+//! Placeholders use `{name}` and are filled by [`format_text`] or
+//! [`Bundle::format`].
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+const ENGLISH_JSON: &str = include_str!("en.json");
+
+/// Stable identifier for one user-visible string.
+///
+/// Constants are declared below with the [`text_ids`] macro; the wrapped
+/// string is the key inside the resource bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TextId(&'static str);
+
+impl TextId {
+    /// The bundle key behind this identifier.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        self.0
+    }
+}
+
+impl std::fmt::Display for TextId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+macro_rules! text_ids {
+    ($($name:ident = $key:literal, $doc:literal;)*) => {
+        impl TextId {
+            $(
+                #[doc = $doc]
+                pub const $name: Self = Self($key);
+            )*
+        }
+
+        /// Every declared string identifier.
+        ///
+        /// The completeness test walks this list, so a new constant cannot be
+        /// added without a matching bundle entry.
+        pub const ALL_TEXT_IDS: &[TextId] = &[$(TextId::$name),*];
+    };
+}
+
+text_ids! {
+    APP_TITLE = "app.title", "Product name.";
+    APP_SUBTITLE = "app.subtitle", "One-line product description.";
+    APP_OFFLINE_BADGE = "app.offline_badge", "Short offline indicator in the status bar.";
+    APP_OFFLINE_TOOLTIP = "app.offline_tooltip", "Explanation shown when hovering the offline badge.";
+
+    COMMON_OK = "common.ok", "Generic affirmative button.";
+    COMMON_CANCEL = "common.cancel", "Generic cancel button.";
+    COMMON_CLOSE = "common.close", "Generic close button.";
+    COMMON_SAVE = "common.save", "Generic save button.";
+    COMMON_DISCARD = "common.discard", "Destructive discard button.";
+    COMMON_RETRY = "common.retry", "Generic retry button.";
+    COMMON_COPY = "common.copy", "Copy-to-clipboard button.";
+    COMMON_COPIED = "common.copied", "Confirmation after copying.";
+    COMMON_DISMISS = "common.dismiss", "Dismiss button.";
+    COMMON_UP = "common.up", "Navigate to the parent folder.";
+    COMMON_OPEN = "common.open", "Generic open button.";
+    COMMON_CLEAR = "common.clear", "Generic clear button.";
+    COMMON_NONE = "common.none", "Placeholder for an absent value.";
+    COMMON_MODIFIED = "common.modified", "Unsaved-changes marker.";
+
+    MENU_FILE = "menu.file", "File menu title.";
+    MENU_OPEN = "menu.open", "File menu: open a file.";
+    MENU_OPEN_RECENT = "menu.open_recent", "File menu: recent files submenu.";
+    MENU_NO_RECENT = "menu.no_recent", "Recent files submenu when empty.";
+    MENU_CLEAR_RECENT = "menu.clear_recent", "Clear the recent-files list.";
+    MENU_CLOSE_TAB = "menu.close_tab", "Close the active tab.";
+    MENU_CLOSE_OTHERS = "menu.close_others", "Close every other tab.";
+    MENU_QUIT = "menu.quit", "Quit the application.";
+    MENU_VIEW = "menu.view", "View menu title.";
+    MENU_HOME = "menu.home", "Show the home screen.";
+    MENU_NEXT_TAB = "menu.next_tab", "Activate the next tab.";
+    MENU_PREV_TAB = "menu.prev_tab", "Activate the previous tab.";
+    MENU_MOVE_TAB_LEFT = "menu.move_tab_left", "Move the active tab left.";
+    MENU_MOVE_TAB_RIGHT = "menu.move_tab_right", "Move the active tab right.";
+    MENU_COMMAND_PALETTE = "menu.command_palette", "Open the command palette.";
+    MENU_TOGGLE_THEME = "menu.toggle_theme", "Switch between light and dark theme.";
+    MENU_TOOLS = "menu.tools", "Tools menu title.";
+    MENU_HELP = "menu.help", "Help menu title.";
+    MENU_ABOUT = "menu.about", "Show the About dialog.";
+    MENU_PRIVACY = "menu.privacy", "Show the privacy statement.";
+    MENU_SHORTCUTS = "menu.shortcuts", "Show the keyboard shortcut list.";
+
+    HOME_TITLE = "home.title", "Home screen heading.";
+    HOME_BODY = "home.body", "Home screen introduction.";
+    HOME_OPEN_FILE = "home.open_file", "Home screen: open a file.";
+    HOME_RECENT = "home.recent", "Home screen: recent files heading.";
+    HOME_NO_RECENT = "home.no_recent", "Home screen: empty recent list.";
+    HOME_CLEAR_RECENT = "home.clear_recent", "Home screen: clear recent files.";
+    HOME_TOOLS = "home.tools", "Home screen: tools heading.";
+    HOME_DROP_HINT = "home.drop_hint", "Hint that files can be dragged in.";
+    HOME_LOCAL_ONLY = "home.local_only", "Local-processing promise.";
+    HOME_GET_STARTED = "home.get_started", "Welcome dialog primary button.";
+
+    WELCOME_TITLE = "welcome.title", "First-run welcome heading.";
+    WELCOME_BODY = "welcome.body", "First-run welcome explanation.";
+    WELCOME_LOCAL_ONLY = "welcome.local_only", "First-run privacy promise.";
+    WELCOME_START = "welcome.start", "Dismiss the first-run welcome.";
+
+    NAV_TITLE = "nav.title", "Side navigation heading.";
+    NAV_HOME = "nav.home", "Side navigation: home entry.";
+
+    DOMAIN_PAGES = "domain.pages", "Display name of the pages domain.";
+    DOMAIN_EDITING = "domain.editing", "Display name of the editing domain.";
+    DOMAIN_CONVERSION = "domain.conversion", "Display name of the conversion domain.";
+    DOMAIN_OCR = "domain.ocr", "Display name of the OCR domain.";
+    DOMAIN_FORMS = "domain.forms", "Display name of the forms domain.";
+    DOMAIN_SECURITY = "domain.security", "Display name of the security domain.";
+    DOMAIN_BATCH = "domain.batch", "Display name of the batch domain.";
+
+    TABS_EMPTY = "tabs.empty", "Placeholder when no document is open.";
+    TABS_UNTITLED = "tabs.untitled", "Title of a tab without a file; placeholder {number}.";
+    TABS_CLOSE = "tabs.close", "Close-tab tooltip and accessible name.";
+    TABS_CLOSE_OTHERS = "tabs.close_others", "Close-others tab menu entry.";
+    TABS_MOVE_LEFT = "tabs.move_left", "Move-tab-left menu entry.";
+    TABS_MOVE_RIGHT = "tabs.move_right", "Move-tab-right menu entry.";
+    TABS_MODIFIED = "tabs.modified", "Unsaved-changes indicator tooltip.";
+    TABS_PAGE = "tabs.page", "Page indicator; placeholders {page} and {total}.";
+    TABS_ZOOM = "tabs.zoom", "Zoom indicator; placeholder {percent}.";
+    TABS_MODE_READ = "tabs.mode.read", "Per-tab mode: read.";
+    TABS_MODE_ANNOTATE = "tabs.mode.annotate", "Per-tab mode: annotate.";
+    TABS_MODE_EDIT = "tabs.mode.edit", "Per-tab mode: edit.";
+    TABS_MODE_FORM = "tabs.mode.form", "Per-tab mode: forms.";
+
+    DOC_PLACEHOLDER_TITLE = "doc.placeholder_title", "Heading of the placeholder document view.";
+    DOC_PLACEHOLDER_BODY = "doc.placeholder_body", "Explanation of the placeholder document view.";
+    DOC_FAILED_TITLE = "doc.failed_title", "Heading when a document could not be opened.";
+    DOC_MISSING = "doc.missing", "Missing-file message; placeholder {path}.";
+    DOC_MISSING_HINT = "doc.missing_hint", "Next step for a missing file.";
+    DOC_NO_SELECTION = "doc.no_selection", "Shown when no tab is active.";
+    DOC_PAGE_PREV = "doc.page_prev", "Previous-page button.";
+    DOC_PAGE_NEXT = "doc.page_next", "Next-page button.";
+    DOC_ZOOM_IN = "doc.zoom_in", "Zoom-in button.";
+    DOC_ZOOM_OUT = "doc.zoom_out", "Zoom-out button.";
+    DOC_MODE = "doc.mode", "Mode selector label.";
+
+    STATUS_READY = "status.ready", "Status bar: idle.";
+    STATUS_JOBS = "status.jobs", "Status bar: running job count; placeholder {count}.";
+    STATUS_SCREEN = "status.screen", "Status bar: active tool; placeholder {name}.";
+    STATUS_DOCUMENT = "status.document", "Status bar: active document; placeholder {name}.";
+    STATUS_NO_DOCUMENT = "status.no_document", "Status bar: no active document.";
+    STATUS_OFFLINE = "status.offline", "Status bar: offline badge text.";
+    STATUS_ZOOM = "status.zoom", "Status bar: zoom; placeholder {percent}.";
+    STATUS_PAGE = "status.page", "Status bar: page; placeholders {page} and {total}.";
+
+    DIALOG_CONFIRM_TITLE = "dialog.confirm_title", "Generic confirmation dialog title.";
+    DIALOG_UNSAVED_TITLE = "dialog.unsaved_title", "Unsaved-changes dialog title.";
+    DIALOG_UNSAVED_BODY = "dialog.unsaved_body", "Unsaved-changes question; placeholder {name}.";
+    DIALOG_UNSAVED_CONSEQUENCE = "dialog.unsaved_consequence", "Consequence of discarding changes.";
+    DIALOG_CLOSE_OTHERS_TITLE = "dialog.close_others_title", "Close-others confirmation title.";
+    DIALOG_CLOSE_OTHERS_BODY = "dialog.close_others_body", "Close-others confirmation; placeholder {count}.";
+    DIALOG_CLEAR_RECENT_TITLE = "dialog.clear_recent_title", "Clear-recent confirmation title.";
+    DIALOG_CLEAR_RECENT_BODY = "dialog.clear_recent_body", "Clear-recent confirmation; placeholder {count}.";
+    DIALOG_QUIT_TITLE = "dialog.quit_title", "Quit confirmation title.";
+    DIALOG_QUIT_BODY = "dialog.quit_body", "Quit confirmation; placeholder {count}.";
+    DIALOG_QUIT_CONSEQUENCE = "dialog.quit_consequence", "Consequence of quitting with unsaved changes.";
+    DIALOG_ABOUT_TITLE = "dialog.about_title", "About dialog title.";
+    DIALOG_ABOUT_DESCRIPTION = "dialog.about_description", "About dialog product description.";
+    DIALOG_ABOUT_VERSION = "dialog.about_version", "About dialog version; placeholder {version}.";
+    DIALOG_ABOUT_BUILD = "dialog.about_build", "About dialog build info; placeholder {build}.";
+    DIALOG_ABOUT_LICENSE = "dialog.about_license", "About dialog license line.";
+    DIALOG_ABOUT_TOOLKIT = "dialog.about_toolkit", "About dialog toolkit line.";
+    DIALOG_PRIVACY_TITLE = "dialog.privacy_title", "Privacy dialog title.";
+    DIALOG_PRIVACY_BODY = "dialog.privacy_body", "Privacy dialog explanation.";
+    DIALOG_PRIVACY_STORAGE = "dialog.privacy_storage", "Where local data lives; placeholder {dir}.";
+    DIALOG_PRIVACY_TELEMETRY = "dialog.privacy_telemetry", "No-telemetry statement.";
+    DIALOG_WELCOME_TITLE = "dialog.welcome_title", "Welcome dialog title.";
+    DIALOG_SHORTCUTS_TITLE = "dialog.shortcuts_title", "Shortcut overview dialog title.";
+    DIALOG_ERROR_TITLE = "dialog.error_title", "Generic error dialog title.";
+    DIALOG_JOB_FAILED_TITLE = "dialog.job_failed_title", "Background-job error title.";
+
+    SHORTCUT_OPEN_FILE = "shortcut.open_file", "Shortcut label: open file.";
+    SHORTCUT_COMMAND_PALETTE = "shortcut.command_palette", "Shortcut label: command palette.";
+    SHORTCUT_CLOSE_TAB = "shortcut.close_tab", "Shortcut label: close tab.";
+    SHORTCUT_CLOSE_OTHERS = "shortcut.close_others", "Shortcut label: close other tabs.";
+    SHORTCUT_NEXT_TAB = "shortcut.next_tab", "Shortcut label: next tab.";
+    SHORTCUT_PREV_TAB = "shortcut.prev_tab", "Shortcut label: previous tab.";
+    SHORTCUT_MOVE_TAB_LEFT = "shortcut.move_tab_left", "Shortcut label: move tab left.";
+    SHORTCUT_MOVE_TAB_RIGHT = "shortcut.move_tab_right", "Shortcut label: move tab right.";
+    SHORTCUT_HOME = "shortcut.home", "Shortcut label: go home.";
+    SHORTCUT_TOGGLE_THEME = "shortcut.toggle_theme", "Shortcut label: toggle theme.";
+    SHORTCUT_ABOUT = "shortcut.about", "Shortcut label: about.";
+    SHORTCUT_HELP = "shortcut.help", "Shortcut label: keyboard shortcuts.";
+    SHORTCUT_ESCAPE = "shortcut.escape", "Shortcut label: escape.";
+    SHORTCUT_GROUP_FILE = "shortcut.group_file", "Shortcut group: files and tabs.";
+    SHORTCUT_GROUP_VIEW = "shortcut.group_view", "Shortcut group: view and navigation.";
+
+    ERROR_CATEGORY_VERIFICATION_NEGATIVE = "error.category.verification-negative", "Error title for a negative verification result.";
+    ERROR_CATEGORY_USAGE = "error.category.usage", "Error title for invalid usage.";
+    ERROR_CATEGORY_INPUT_UNAVAILABLE = "error.category.input-unavailable", "Error title for an unreadable input.";
+    ERROR_CATEGORY_PASSWORD = "error.category.password", "Error title for password problems.";
+    ERROR_CATEGORY_UNSUPPORTED_INPUT = "error.category.unsupported-input", "Error title for unsupported input.";
+    ERROR_CATEGORY_OUTPUT_COLLISION = "error.category.output-collision", "Error title for an existing output.";
+    ERROR_CATEGORY_BATCH_PARTIAL_FAILURE = "error.category.batch-partial-failure", "Error title for partial batch failure.";
+    ERROR_CATEGORY_CANCELLED = "error.category.cancelled", "Error title for a cancelled operation.";
+    ERROR_CATEGORY_INTERNAL = "error.category.internal", "Error title for an internal failure.";
+    ERROR_WHAT_FAILED = "error.what_failed", "Error field: operation; placeholder {operation}.";
+    ERROR_FILE = "error.file", "Error field: file; placeholder {path}.";
+    ERROR_CAUSE = "error.cause", "Error field: cause; placeholder {cause}.";
+    ERROR_NEXT = "error.next", "Error field: next action; placeholder {action}.";
+    ERROR_DETAILS = "error.details", "Heading of the copyable technical detail.";
+    ERROR_NO_DETAILS = "error.no_details", "Placeholder when no technical detail exists.";
+    ERROR_NEXT_VERIFICATION_NEGATIVE = "error.next.verification-negative", "Fallback next action for a negative verification result.";
+    ERROR_NEXT_USAGE = "error.next.usage", "Fallback next action for invalid usage.";
+    ERROR_NEXT_INPUT_UNAVAILABLE = "error.next.input-unavailable", "Fallback next action for an unreadable input.";
+    ERROR_NEXT_PASSWORD = "error.next.password", "Fallback next action for password problems.";
+    ERROR_NEXT_UNSUPPORTED_INPUT = "error.next.unsupported-input", "Fallback next action for unsupported input.";
+    ERROR_NEXT_OUTPUT_COLLISION = "error.next.output-collision", "Fallback next action for an existing output.";
+    ERROR_NEXT_BATCH_PARTIAL_FAILURE = "error.next.batch-partial-failure", "Fallback next action for partial batch failure.";
+    ERROR_NEXT_CANCELLED = "error.next.cancelled", "Fallback next action for a cancelled operation.";
+    ERROR_NEXT_INTERNAL = "error.next.internal", "Fallback next action for an internal failure.";
+
+    OPERATION_OPEN_FILES = "operation.open_files", "Operation label: opening files.";
+    OPERATION_SAVE_RECENT = "operation.save_recent", "Operation label: saving recent files.";
+    OPERATION_SAVE_SETTINGS = "operation.save_settings", "Operation label: saving settings.";
+    OPERATION_DEMO = "operation.demo", "Operation label: the demo job.";
+
+    JOBS_TITLE = "jobs.title", "Background job list title.";
+    JOBS_PROGRESS = "jobs.progress", "Job progress counts; placeholders {done} and {total}.";
+    JOBS_INDETERMINATE = "jobs.indeterminate", "Indeterminate progress label.";
+    JOBS_CANCEL = "jobs.cancel", "Cancel job button.";
+    JOBS_CANCELLING = "jobs.cancelling", "Cancel-in-progress state.";
+    JOBS_CANCELLED = "jobs.cancelled", "Terminal job state: cancelled.";
+    JOBS_DONE = "jobs.done", "Terminal job state: succeeded.";
+    JOBS_FAILED = "jobs.failed", "Terminal job state: failed.";
+    JOBS_NONE = "jobs.none", "Empty job list.";
+    JOBS_DEMO = "jobs.demo", "Label of the synthetic demo job.";
+    JOBS_FAILED_DETAIL = "jobs.failed_detail", "Failed job message; placeholder {detail}.";
+    JOBS_ACKNOWLEDGED = "jobs.acknowledged", "Cancel acknowledged indicator.";
+    JOBS_CLEAR_FINISHED = "jobs.clear_finished", "Remove finished jobs from the list.";
+
+    PALETTE_TITLE = "palette.title", "Command palette title.";
+    PALETTE_HINT = "palette.hint", "Command palette input hint.";
+    PALETTE_EMPTY = "palette.empty", "Command palette: no matches.";
+    PALETTE_GROUP_SHELL = "palette.group_shell", "Command palette group: shell commands.";
+    PALETTE_GROUP_NAVIGATION = "palette.group_navigation", "Command palette group: navigation.";
+    PALETTE_GROUP_FILES = "palette.group_files", "Command palette group: file actions.";
+
+    PICKER_TITLE = "picker.title", "File picker dialog title.";
+    PICKER_UP = "picker.up", "File picker: parent folder.";
+    PICKER_OPEN = "picker.open", "File picker: open selected file.";
+    PICKER_CANCEL = "picker.cancel", "File picker: cancel.";
+    PICKER_EMPTY = "picker.empty", "File picker: empty folder.";
+    PICKER_PATH = "picker.path", "File picker: path input label.";
+    PICKER_LOCATION = "picker.location", "File picker: current location; placeholder {path}.";
+    PICKER_NOT_A_DIR = "picker.not_a_dir", "File picker: path is not a folder; placeholder {path}.";
+    PICKER_UNREADABLE = "picker.unreadable", "File picker: folder read error; placeholder {detail}.";
+
+    FILES_UNSUPPORTED = "files.unsupported", "Unsupported file message; placeholder {name}.";
+    FILES_MISSING = "files.missing", "Missing file message; placeholder {name}.";
+    FILES_CSV_ERROR = "files.csv_error", "File-list read error; placeholder {detail}.";
+    FILES_OPENED = "files.opened", "Opened-files summary; placeholder {count}.";
+    FILES_ALREADY_OPEN = "files.already_open", "Already-open file message; placeholder {name}.";
+    FILES_DROP_TO_OPEN = "files.drop_to_open", "Overlay hint while dragging files over the window.";
+    FILES_SKIPPED_TITLE = "files.skipped_title", "Title of the skipped-files summary.";
+    FILES_SKIPPED_UNSUPPORTED = "files.skipped_unsupported", "Skipped unsupported entry; placeholder {name}.";
+    FILES_SKIPPED_MISSING = "files.skipped_missing", "Skipped missing entry; placeholder {name}.";
+    FILES_LIST_EMPTY = "files.list_empty", "A path list contained no entries.";
+
+    SCREEN_PLACEHOLDER_BODY = "screen.placeholder_body", "Placeholder screen body.";
+    SCREEN_NOT_IMPLEMENTED = "screen.not_implemented", "Not-implemented marker.";
+    SCREEN_DEMO_TITLE = "screen.demo_title", "Title of the registration demo screen.";
+    SCREEN_DEMO_ABOUT = "screen.demo_about", "Description of the registration demo screen.";
+    SCREEN_DEMO_BODY = "screen.demo_body", "Body of the registration demo screen.";
+
+    THEME_SYSTEM = "theme.system", "Theme choice: follow the system.";
+    THEME_LIGHT = "theme.light", "Theme choice: light.";
+    THEME_DARK = "theme.dark", "Theme choice: dark.";
+
+    FORMAT_JUST_NOW = "format.just_now", "Relative time: just now.";
+    FORMAT_MINUTES_AGO = "format.minutes_ago", "Relative time in minutes; placeholder {count}.";
+    FORMAT_HOURS_AGO = "format.hours_ago", "Relative time in hours; placeholder {count}.";
+    FORMAT_DAYS_AGO = "format.days_ago", "Relative time in days; placeholder {count}.";
+    FORMAT_TODAY = "format.today", "Date label: today.";
+    FORMAT_YESTERDAY = "format.yesterday", "Date label: yesterday.";
+
+    A11Y_CLOSE_TAB = "a11y.close_tab", "Accessible name of a tab close button; placeholder {name}.";
+    A11Y_FOCUS_HINT = "a11y.focus_hint", "Accessibility note about focus indicators.";
+    A11Y_PROGRESS = "a11y.progress", "Accessible name of a progress bar.";
+    A11Y_CANCEL_JOB = "a11y.cancel_job", "Accessible name of a cancel button; placeholder {name}.";
+}
+
+/// Parsed string bundle.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bundle {
+    entries: BTreeMap<String, String>,
+}
+
+impl Bundle {
+    /// The embedded English bundle.
+    ///
+    /// Parsing is done once; a malformed bundle (impossible unless the
+    /// embedded file is edited incorrectly) degrades to an empty bundle so the
+    /// UI shows key identifiers instead of crashing. A test proves the
+    /// embedded file parses.
+    #[must_use]
+    pub fn english() -> &'static Self {
+        static ENGLISH: OnceLock<Bundle> = OnceLock::new();
+        ENGLISH.get_or_init(|| Self::parse(ENGLISH_JSON).unwrap_or_default())
+    }
+
+    /// Parse a JSON bundle. Exposed for tests of other locales.
+    ///
+    /// # Errors
+    /// Returns an error when `json` is not a flat string map.
+    pub fn parse(json: &str) -> Result<Self, serde_json::Error> {
+        let raw: BTreeMap<String, String> = serde_json::from_str(json)?;
+        Ok(Self { entries: raw })
+    }
+
+    /// Look up a string by identifier.
+    ///
+    /// Falls back to the key itself when the bundle has no entry, so a
+    /// missing translation is visible but never fatal.
+    #[must_use]
+    pub fn text(&self, id: TextId) -> &str {
+        self.text_by_key(id.key())
+    }
+
+    /// Look up a string by raw key (used for forward-compatible lookups).
+    #[must_use]
+    pub fn text_by_key<'a>(&'a self, key: &'a str) -> &'a str {
+        self.entries.get(key).map_or(key, String::as_str)
+    }
+
+    /// Whether the bundle contains `id`.
+    #[must_use]
+    pub fn contains(&self, id: TextId) -> bool {
+        self.entries.contains_key(id.key())
+    }
+
+    /// All keys in the bundle, sorted.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
+    /// Look up `id` and fill `{name}` placeholders from `args`.
+    ///
+    /// Unknown placeholders are left untouched.
+    #[must_use]
+    pub fn format(&self, id: TextId, args: &[(&str, &str)]) -> String {
+        format_template(self.text(id), args)
+    }
+}
+
+/// Fill `{name}` placeholders in `template` from `args`.
+#[must_use]
+pub fn format_template(template: &str, args: &[(&str, &str)]) -> String {
+    let mut result = template.to_owned();
+    for (name, value) in args {
+        result = result.replace(&format!("{{{name}}}"), value);
+    }
+    result
+}
+
+/// Shorthand for [`Bundle::english`] plus [`Bundle::text`].
+#[must_use]
+pub fn t(id: TextId) -> &'static str {
+    Bundle::english().text(id)
+}
+
+/// Shorthand for [`Bundle::english`] plus [`Bundle::format`].
+#[must_use]
+pub fn t_args(id: TextId, args: &[(&str, &str)]) -> String {
+    Bundle::english().format(id, args)
+}
+
+/// Display-name identifier for a domain, when it has one.
+///
+/// Unknown domains return `None`; callers fall back to the raw domain id.
+#[must_use]
+pub fn domain_title(domain: &str) -> Option<TextId> {
+    match domain {
+        "pages" => Some(TextId::DOMAIN_PAGES),
+        "editing" => Some(TextId::DOMAIN_EDITING),
+        "conversion" => Some(TextId::DOMAIN_CONVERSION),
+        "ocr" => Some(TextId::DOMAIN_OCR),
+        "forms" => Some(TextId::DOMAIN_FORMS),
+        "security" => Some(TextId::DOMAIN_SECURITY),
+        "batch" => Some(TextId::DOMAIN_BATCH),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ALL_TEXT_IDS, Bundle, TextId, format_template, t};
+
+    #[test]
+    fn embedded_bundle_parses() {
+        let bundle = Bundle::english();
+        assert!(bundle.keys().next().is_some(), "bundle must not be empty");
+    }
+
+    #[test]
+    fn every_declared_id_exists_and_no_orphans() {
+        let bundle = Bundle::english();
+        for id in ALL_TEXT_IDS {
+            assert!(bundle.contains(*id), "missing bundle entry for {id}");
+            assert!(!bundle.text(*id).trim().is_empty(), "empty entry for {id}");
+        }
+        let declared: std::collections::BTreeSet<&str> =
+            ALL_TEXT_IDS.iter().map(|id| id.key()).collect();
+        assert_eq!(declared.len(), ALL_TEXT_IDS.len(), "duplicate TextId key");
+        for key in bundle.keys() {
+            assert!(declared.contains(key), "orphan bundle entry: {key}");
+        }
+    }
+
+    #[test]
+    fn ids_are_unique_and_lookup_works() {
+        assert_eq!(t(TextId::APP_TITLE), "my-pdf-utils");
+        let missing = TextId::from_key_for_test("no.such.key");
+        assert_eq!(t(missing), "no.such.key", "missing keys degrade to key");
+    }
+
+    #[test]
+    fn placeholders_are_filled() {
+        assert_eq!(
+            format_template("Page {page} of {total}", &[("page", "2"), ("total", "9")]),
+            "Page 2 of 9"
+        );
+        assert_eq!(format_template("no placeholders", &[]), "no placeholders");
+        assert_eq!(format_template("{unknown}", &[("other", "x")]), "{unknown}");
+    }
+
+    impl TextId {
+        fn from_key_for_test(key: &'static str) -> Self {
+            Self(key)
+        }
+    }
+}
