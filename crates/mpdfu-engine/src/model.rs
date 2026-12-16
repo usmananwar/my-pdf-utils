@@ -202,6 +202,50 @@ pub struct DocumentInfo {
     pub metadata: DocumentMetadata,
 }
 
+/// How duplicate form-field names are handled when documents are combined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FormFieldCollisionPolicy {
+    /// Keep every field; the second and later occurrences of a name are
+    /// renamed to unique names (the default).
+    #[default]
+    Rename,
+    /// Drop the interactive form entirely (the `AcroForm` entry and every
+    /// widget annotation attached to a page).
+    Drop,
+    /// Keep the fields exactly as they are; duplicate names may remain.
+    Keep,
+}
+
+/// One duplicated form-field name found in a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormFieldCollision {
+    /// The fully qualified field name that occurs more than once.
+    pub name: String,
+    /// How many terminal fields carry this name.
+    pub occurrences: usize,
+}
+
+/// One field renamed by a collision pass.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormFieldRename {
+    /// Name before renaming.
+    pub from: String,
+    /// Unique name after renaming.
+    pub to: String,
+}
+
+/// Result of [`crate::Document::resolve_form_field_collisions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FormFieldCollisionReport {
+    /// Duplicate names found before any change, in first-seen order.
+    pub collisions: Vec<FormFieldCollision>,
+    /// Renames applied under the rename policy.
+    pub renamed: Vec<FormFieldRename>,
+    /// Number of form entries dropped under the drop policy (`0`
+    /// otherwise).
+    pub dropped_fields: usize,
+}
+
 /// Summary returned by a mutating page operation or a save.
 ///
 /// `warnings` lists anything the operation could not fully preserve

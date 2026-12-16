@@ -15,10 +15,10 @@ use mpdfu_runtime::{MpdfuError, Result};
 
 use crate::document::{
     CopyState, Document, add_object_checked, append_to_root, capture_outlines_by_id, copy_page,
-    dedup_numbers, normalize_degrees, page_rotation, rebuild_acroform_fields, rebuild_outlines,
-    root_pages_id, structural_ids,
+    dedup_numbers, delete_outlines, normalize_degrees, page_rotation, rebuild_acroform_fields,
+    rebuild_outlines, root_pages_id, structural_ids,
 };
-use crate::model::{OperationSummary, PageSize};
+use crate::model::{OperationSummary, OutlineEntry, PageSize};
 
 fn usage(message: String) -> MpdfuError {
     MpdfuError::usage(message)
@@ -214,6 +214,47 @@ impl Document {
         })
     }
 
+    /// Build a new in-memory document containing exactly the selected
+    /// pages, in the given order, with outlines and the form field list
+    /// rebuilt for the survivors.
+    ///
+    /// The source document is untouched. This is the in-memory core of
+    /// [`Document::extract_pages`] and the building block for merge,
+    /// split, and mix frontends.
+    ///
+    /// # Errors
+    /// Usage error for an empty, duplicate, or out-of-range selection.
+    pub fn extract_to_document(
+        &self,
+        page_numbers: &[u32],
+    ) -> Result<(Document, OperationSummary)> {
+        if page_numbers.is_empty() {
+            return Err(usage("extract_pages: no pages were selected".to_owned()));
+        }
+        self.require_in_range(page_numbers, "extract_pages")?;
+        let unique: HashSet<u32> = page_numbers.iter().copied().collect();
+        if unique.len() != page_numbers.len() {
+            return Err(usage(
+                "extract_pages: page numbers must not repeat".to_owned(),
+            ));
+        }
+        let pages = self.inner.get_pages();
+        let retained: Vec<lopdf::ObjectId> = page_numbers
+            .iter()
+            .filter_map(|number| pages.get(number).copied())
+            .collect();
+        let mut extracted = Document {
+            inner: self.inner.clone(),
+            source_path: None,
+            generation: 0,
+            serialized: std::sync::Mutex::new(None),
+            render_cache: std::sync::Mutex::new(None),
+            linearized_hint: self.linearized_hint,
+        };
+        let summary = extracted.retain_pages(&retained)?;
+        Ok((extracted, summary))
+    }
+
     /// Extract a subset of pages, in the given order, to a new file.
     ///
     /// The extracted file is built from the selected pages and
@@ -232,39 +273,108 @@ impl Document {
         dest: &Path,
         options: &WriteOptions,
     ) -> Result<OperationSummary> {
-        if page_numbers.is_empty() {
-            return Err(usage("extract_pages: no pages were selected".to_owned()));
-        }
-        self.require_in_range(page_numbers, "extract_pages")?;
-        let unique: HashSet<u32> = page_numbers.iter().copied().collect();
-        if unique.len() != page_numbers.len() {
-            return Err(usage(
-                "extract_pages: page numbers must not repeat".to_owned(),
-            ));
-        }
-        let pages_before = self.page_count();
-        let pages = self.inner.get_pages();
-        let retained: Vec<lopdf::ObjectId> = page_numbers
-            .iter()
-            .filter_map(|number| pages.get(number).copied())
-            .collect();
-
-        let mut extracted = Document {
-            inner: self.inner.clone(),
-            source_path: None,
-            generation: 0,
-            serialized: std::sync::Mutex::new(None),
-            render_cache: std::sync::Mutex::new(None),
-            linearized_hint: self.linearized_hint,
-        };
-        let retain_summary = extracted.retain_pages(&retained)?;
+        let (mut extracted, retain_summary) = self.extract_to_document(page_numbers)?;
         let save_summary = extracted.save_as(dest, options)?;
         let mut warnings = retain_summary.warnings;
         warnings.extend(save_summary.warnings);
         Ok(OperationSummary {
-            pages_before,
+            pages_before: retain_summary.pages_before,
             pages_after: extracted.page_count(),
             warnings,
+        })
+    }
+
+    /// Replace the document outline with plain flattened entries.
+    ///
+    /// Each [`OutlineEntry`] carries a title, a nesting level, and an
+    /// optional 1-based target page. Entries without a target, or whose
+    /// target page does not exist, are skipped and counted in the
+    /// summary warnings. An empty list removes the outline entirely.
+    /// Per-entry styling attributes are not preserved (the outline is
+    /// rebuilt from the entries).
+    ///
+    /// # Errors
+    /// Unsupported-input category when the outline structure cannot be
+    /// rewritten.
+    pub fn replace_outlines(&mut self, entries: &[OutlineEntry]) -> Result<OperationSummary> {
+        let pages_before = self.page_count();
+        let mut mapped: Vec<(String, u32, lopdf::ObjectId)> = Vec::new();
+        let mut skipped = 0usize;
+        {
+            let pages = self.inner.get_pages();
+            for entry in entries {
+                match entry
+                    .page_number
+                    .and_then(|number| pages.get(&number).copied())
+                {
+                    Some(page_id) => {
+                        mapped.push((entry.title.clone(), entry.level.max(1), page_id));
+                    }
+                    None => skipped += 1,
+                }
+            }
+        }
+        let had_outline = !capture_outlines_by_id(&self.inner).is_empty();
+        let mut warnings = Vec::new();
+        if skipped > 0 {
+            warnings.push(format!(
+                "{skipped} outline entry(ies) had no page target in this document and were skipped"
+            ));
+        }
+        if mapped.is_empty() {
+            if had_outline {
+                delete_outlines(&mut self.inner);
+            }
+        } else {
+            rebuild_outlines(&mut self.inner, &mapped)?;
+            warnings.push(
+                "outline entries were rebuilt; per-entry styling attributes are not preserved"
+                    .to_owned(),
+            );
+        }
+        self.touch();
+        Ok(OperationSummary {
+            pages_before,
+            pages_after: self.page_count(),
+            warnings,
+        })
+    }
+
+    /// Overwrite the document information dates with a fixed timestamp.
+    ///
+    /// Used by deterministic runs: `/CreationDate` and `/ModDate` in the
+    /// information dictionary are set to `timestamp` (a PDF date string
+    /// such as `D:20000101000000Z`). The information dictionary is created
+    /// when the document has none.
+    ///
+    /// # Errors
+    /// Unsupported-input category when the information dictionary cannot
+    /// be updated.
+    pub fn normalize_timestamps(&mut self, timestamp: &str) -> Result<OperationSummary> {
+        let pages_before = self.page_count();
+        let value = Object::string_literal(timestamp);
+        let info_id = match self.inner.trailer.get(b"Info") {
+            Ok(Object::Reference(id)) => Some(*id),
+            _ => None,
+        };
+        if let Some(id) = info_id {
+            let dict = self.inner.get_dictionary_mut(id).map_err(|_| {
+                MpdfuError::unsupported("the document information dictionary cannot be updated")
+            })?;
+            dict.set(b"CreationDate", value.clone());
+            dict.set(b"ModDate", value);
+        } else {
+            let mut dict = Dictionary::new();
+            dict.set(b"CreationDate", value.clone());
+            dict.set(b"ModDate", value);
+            let id = add_object_checked(&mut self.inner, Object::Dictionary(dict))?;
+            self.inner.trailer.set(b"Info", Object::Reference(id));
+        }
+        self.touch();
+        Ok(OperationSummary {
+            pages_before,
+            pages_after: self.page_count(),
+            warnings: Vec::new(),
         })
     }
 
