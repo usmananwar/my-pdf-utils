@@ -2098,8 +2098,13 @@ dependencies = [
 name = "mpdfu-forms"
 version = "0.1.0"
 dependencies = [
+ "lopdf",
  "mpdfu-engine",
  "mpdfu-runtime",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

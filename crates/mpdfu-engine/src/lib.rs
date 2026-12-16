@@ -78,15 +78,20 @@ pub mod document;
 pub mod model;
 pub mod render;
 
+mod form_appearance;
+mod form_field;
+mod form_flatten;
 mod form_ops;
 mod page_ops;
 
 pub use document::{Document, MAX_INPUT_BYTES};
 pub use model::{
-    AnnotationInfo, DEFAULT_RENDER_DPI, DocumentInfo, DocumentMetadata, EmbeddedFileInfo,
-    EncryptionInfo, FormFieldCollision, FormFieldCollisionPolicy, FormFieldCollisionReport,
-    FormFieldInfo, FormFieldRename, OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize,
-    RenderOptions, RenderedPage,
+    AcroFieldEdit, AcroFieldInfo, AcroFieldKind, AcroFormReport, AnnotationInfo,
+    DEFAULT_RENDER_DPI, DocumentInfo, DocumentMetadata, EmbeddedFileInfo, EncryptionInfo,
+    FieldAlignment, FlattenOptions, FormFieldChange, FormFieldCollision, FormFieldCollisionPolicy,
+    FormFieldCollisionReport, FormFieldInfo, FormFieldRename, FormOperationSummary, NewAcroField,
+    OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize, PageTabOrder, PushButtonAction,
+    RenderOptions, RenderedPage, XfaInfo,
 };
 pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};
 

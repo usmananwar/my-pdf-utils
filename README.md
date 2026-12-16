@@ -4,7 +4,7 @@
 
 ## Status
 
-The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools and editing domains have working implementations (page operations, and visual PDF comparison), while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, and [docs/compare.md](docs/compare.md) for the visual PDF comparison guide.
+The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, and visual PDF comparison), while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/forms.md](docs/forms.md) for the interactive form guide, and [docs/compare.md](docs/compare.md) for the visual PDF comparison guide.
 
 ## Workspace overview
 

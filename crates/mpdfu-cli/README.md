@@ -7,8 +7,9 @@ safety rules. Per-verb behaviour lands in the domain crates (see
 "Recipe for feature workers" below); until a verb is implemented it is
 registered in help and the grammar, and running it exits `2` with a
 clear "not implemented yet" message. The pages verbs (`inspect`,
-`merge`, `split`, `extract`, `rotate`, `mix`) are implemented in this
-build; the remaining verbs are registered stubs.
+`merge`, `split`, `extract`, `rotate`, `mix`) and the forms verb
+(`form`) are implemented in this build; the remaining verbs are
+registered stubs.
 
 ## Usage
 
@@ -41,7 +42,7 @@ envelope to stdout.
 | `image2pdf`, `scan`, `convert` | conversion | not yet |
 | `ocr`, `langpack` | ocr | not yet |
 | `compress`, `redact`, `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | not yet |
-| `form` | forms | not yet |
+| `form` | forms | implemented |
 | `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | not yet |
 | `batch` | batch | not yet |
 
@@ -148,6 +149,55 @@ Interleaves two or more documents round-robin (page 1 of each input, then
 page 2 of each, …); shorter inputs simply stop contributing and the
 remainder is appended in order. `--reverse` reverses each input's pages
 first. Output: `<first-input-stem>-mix.pdf` (or `<STEM>-mix.pdf`).
+
+### `form`
+
+```
+mpdfu form <SUBCOMMAND> [ARGS]...
+```
+
+Inspects and edits standard `AcroForm` fields. `mpdfu form help` lists the
+subcommands and `mpdfu form help <SUBCOMMAND>` documents one of them.
+Value-bearing fields (text, checkbox, radio group, combo box, list box)
+can be filled; push buttons carry a declared action instead of a value,
+and signature fields are preserved for the signing workflow (signing is
+not part of this build).
+
+```
+mpdfu form inspect <INPUT>
+mpdfu form fill <INPUT> --set <NAME=VALUE>... [--flatten [--annotations]] [--out <PATH>]
+mpdfu form export <INPUT> --format fdf|xfdf|json|csv [--data-out <PATH>]
+mpdfu form import <INPUT> --data <FILE> [--format fdf|xfdf|json|csv]
+      [--on-mismatch skip|fail] [--out <PATH>]
+mpdfu form reset <INPUT> [--field <NAME>]... [--out <PATH>]
+mpdfu form flatten <INPUT> [--annotations] [--out <PATH>]
+mpdfu form create <INPUT> --name <NAME> --type <TYPE> --page <N> --rect X,Y,W,H [...]
+mpdfu form edit <INPUT> --field <NAME> [PROPERTY FLAGS] [--out <PATH>]
+mpdfu form delete <INPUT> --field <NAME>... [--out <PATH>]
+mpdfu form tab-order <INPUT> --order NAME,NAME,... [--page <N>] [--out <PATH>]
+```
+
+- `inspect` reports field names, types, values, properties, per-page and
+  document tab order, XFA status, and warnings as text or JSON.
+- `fill` sets values; repeat `--set` for one field to fill a multi-select
+  list. `--flatten` converts the form to static page content afterwards
+  (destructive; `--annotations` also flattens non-widget annotations).
+- `export`/`import` exchange field data. JSON and CSV carry field names;
+  the name-to-value mapping is documented in
+  [docs/forms.md](../../docs/forms.md). `import` reports data fields
+  absent from the document and document fields absent from the data with
+  counts; `--on-mismatch fail` exits `2` before writing anything, the
+  default `skip` applies the matching fields.
+- `reset` restores `/DV` defaults for all fields or the named subset.
+- `create`/`edit`/`delete`/`tab-order` author fields: position/size,
+  properties, names, and the tab sequence. `--rect` is
+  `X,Y,WIDTH,HEIGHT` in points and `--color` is `R,G,B` in `0.0..=1.0`.
+
+Default outputs are deterministic: `<stem>-form.pdf` for edits,
+`<stem>-flatten.pdf` for `flatten`, and `<stem>-form.<ext>` for data
+exports. Inputs are never modified; an explicit `--out` naming the input
+is refused even with `--overwrite --yes`. The JSON `result` shape is
+described by [`schemas/form-result.json`](schemas/form-result.json).
 
 ## Global flags
 
@@ -288,6 +338,11 @@ mpdfu split report.pdf --bookmark-level 1 --bookmark-regex '^Chapter'
 mpdfu extract report.pdf --pages 1-3,7,9-11 --separate
 mpdfu rotate scan.pdf --angle 90 --mode delta
 mpdfu mix front.pdf back.pdf --reverse
+mpdfu form inspect application.pdf
+mpdfu form fill application.pdf --set 'person.name=Ada Lovelace' --set agree=Yes
+mpdfu form export application.pdf --format json --data-out fields.json
+mpdfu form import application.pdf --data fields.json --on-mismatch skip
+mpdfu form flatten application.pdf --annotations
 mpdfu --json merge a.pdf b.pdf
 ```
 
