@@ -1,0 +1,17 @@
+[package]
+name = "mpdfu-ocr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "OCR domain (stub): optical character recognition over document pages"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true

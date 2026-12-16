@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mpdfu-runtime",
+    "crates/mpdfu-engine",
+    "crates/mpdfu-pages",
+    "crates/mpdfu-editing",
+    "crates/mpdfu-conversion",
+    "crates/mpdfu-ocr",
+    "crates/mpdfu-forms",
+    "crates/mpdfu-security",
+    "crates/mpdfu-batch",
+    "crates/mpdfu-cli",
+    "crates/mpdfu-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/usmananwar/my-pdf-utils"
+homepage = "https://github.com/usmananwar/my-pdf-utils"
+publish = false
+
+[workspace.dependencies]
+mpdfu-runtime = { version = "0.1.0", path = "crates/mpdfu-runtime" }
+mpdfu-engine = { version = "0.1.0", path = "crates/mpdfu-engine" }
+mpdfu-pages = { version = "0.1.0", path = "crates/mpdfu-pages" }
+mpdfu-editing = { version = "0.1.0", path = "crates/mpdfu-editing" }
+mpdfu-conversion = { version = "0.1.0", path = "crates/mpdfu-conversion" }
+mpdfu-ocr = { version = "0.1.0", path = "crates/mpdfu-ocr" }
+mpdfu-forms = { version = "0.1.0", path = "crates/mpdfu-forms" }
+mpdfu-security = { version = "0.1.0", path = "crates/mpdfu-security" }
+mpdfu-batch = { version = "0.1.0", path = "crates/mpdfu-batch" }
+mpdfu-cli = { version = "0.1.0", path = "crates/mpdfu-cli" }
+mpdfu-gui = { version = "0.1.0", path = "crates/mpdfu-gui" }
+# GUI toolkit: egui via eframe (pure Rust, no wgpu feature; glow renderer only).
+eframe = { version = "0.32", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -2 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

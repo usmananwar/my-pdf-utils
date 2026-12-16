@@ -1,0 +1,29 @@
+[package]
+name = "mpdfu-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Desktop GUI frontend binary `my-pdf-utils` (stub shell): aggregates domain screen registrations"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "my-pdf-utils"
+path = "src/main.rs"
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+mpdfu-pages.workspace = true
+mpdfu-editing.workspace = true
+mpdfu-conversion.workspace = true
+mpdfu-ocr.workspace = true
+mpdfu-forms.workspace = true
+mpdfu-security.workspace = true
+mpdfu-batch.workspace = true
+eframe.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "mpdfu-pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Core page tools domain (stub): merge, split, reorder, rotate, extract, delete"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true

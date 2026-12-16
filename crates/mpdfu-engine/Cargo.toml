@@ -1,0 +1,16 @@
+[package]
+name = "mpdfu-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Shared document engine interface (stub): all PDF parsing and rendering lives here in later work"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
