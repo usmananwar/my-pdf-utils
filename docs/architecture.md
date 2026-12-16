@@ -180,7 +180,11 @@ process for a genuine helper is:
 
 Dual-licensed crates such as "MPL-2.0 OR MIT OR Apache-2.0" pass through
 their permissive alternative under this policy; they are linked only under
-the permissive terms.
+the permissive terms. The single recorded exception today is narrow and
+not a helper case: the toolkit's default-fonts crate is MIT/Apache-2.0 code
+plus two embedded font files under OFL-1.1 / Ubuntu-font-1.0, so
+`deny.toml` grants those two font licenses to that one crate only, with the
+fonts embedded unmodified.
 
 ## Build, test, and run
 

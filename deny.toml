@@ -8,13 +8,15 @@
 #
 # Summary:
 #   * Linked/bundled libraries: permissive licenses only (allow list below).
-#   * Weak-copyleft licenses (MPL-2.0, LGPL-*, EPL-2.0) are NOT allowed for
-#     linked libraries. They may only ever apply to a separate, unmodified
-#     helper executable that this project invokes as a subprocess and never
-#     links (statically or dynamically). cargo-deny cannot tell the two
-#     cases apart, so the default here is conservative: weak copyleft fails
-#     the check until a reviewer records a per-crate exception below.
-#   * No AGPL/GPL, proprietary, or unknown/unlicensed dependencies.
+#     In current cargo-deny, any license not listed is denied, so AGPL/GPL,
+#     proprietary, unknown, and unlicensed dependencies all fail by
+#     omission; weak-copyleft licenses (MPL-2.0, LGPL-*, EPL-2.0) are also
+#     denied by omission for linked libraries.
+#   * Weak copyleft may only ever apply to a separate, unmodified helper
+#     executable that this project invokes as a subprocess and never links
+#     (statically or dynamically). cargo-deny cannot tell the two cases
+#     apart, so the default here is conservative: a helper exception must
+#     be recorded per-crate under [licenses] exceptions (below).
 #   * No network, telemetry, or self-update crates (bans below).
 
 [graph]
@@ -24,19 +26,17 @@
 all-features = true
 
 [advisories]
-vulnerability = "deny"
-unmaintained = "warn"
-unsound = "warn"
-yanked = "warn"
-notice = "warn"
+# Nothing to tune to pass: vulnerabilities are denied by cargo-deny's
+# current defaults, and other advisory kinds surface as warnings. The
+# advisory database is fetched by this CI/local tool only; neither
+# shipped binary contains network or update code.
+ignore = []
 
 [licenses]
-unlicensed = "deny"
-# Unknown/unclear SPDX expressions must not slip through.
-default = "deny"
-copyleft = "deny"
 confidence-threshold = 0.8
-# Permissive licenses allowed for linked/bundled libraries.
+# Permissive licenses allowed for linked/bundled libraries. Everything
+# else -- AGPL-*, GPL-*, LGPL-*, MPL-*, EPL-*, proprietary, unknown -- is
+# denied by omission.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -54,39 +54,17 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-# Explicitly denied even if some other clause would match. Weak-copyleft
-# entries here are the linked-library default; see the helper exception
-# process in docs/architecture.md before adding an exception.
-deny = [
-    { name = "AGPL-1.0-only", reason = "copyleft; never allow" },
-    { name = "AGPL-1.0-or-later", reason = "copyleft; never allow" },
-    { name = "AGPL-3.0-only", reason = "copyleft; never allow" },
-    { name = "AGPL-3.0-or-later", reason = "copyleft; never allow" },
-    { name = "GPL-1.0-only", reason = "copyleft; never allow" },
-    { name = "GPL-1.0-or-later", reason = "copyleft; never allow" },
-    { name = "GPL-2.0-only", reason = "copyleft; never allow" },
-    { name = "GPL-2.0-or-later", reason = "copyleft; never allow" },
-    { name = "GPL-3.0-only", reason = "copyleft; never allow" },
-    { name = "GPL-3.0-or-later", reason = "copyleft; never allow" },
-    { name = "LGPL-2.0-only", reason = "weak copyleft; helpers only, never linked" },
-    { name = "LGPL-2.0-or-later", reason = "weak copyleft; helpers only, never linked" },
-    { name = "LGPL-2.1-only", reason = "weak copyleft; helpers only, never linked" },
-    { name = "LGPL-2.1-or-later", reason = "weak copyleft; helpers only, never linked" },
-    { name = "LGPL-3.0-only", reason = "weak copyleft; helpers only, never linked" },
-    { name = "LGPL-3.0-or-later", reason = "weak copyleft; helpers only, never linked" },
-    { name = "MPL-1.0", reason = "weak copyleft; helpers only, never linked" },
-    { name = "MPL-1.1", reason = "weak copyleft; helpers only, never linked" },
-    { name = "MPL-2.0", reason = "weak copyleft; helpers only, never linked" },
-    { name = "MPL-2.0-no-copyleft-exception", reason = "weak copyleft; helpers only, never linked" },
-    { name = "EPL-1.0", reason = "weak copyleft; helpers only, never linked" },
-    { name = "EPL-2.0", reason = "weak copyleft; helpers only, never linked" },
+# Per-crate exceptions go here ONLY through the reviewed processes
+# documented in docs/architecture.md. Example helper shape:
+#     { allow = ["MPL-2.0"], crate = "example-helper-crate",
+#       reason = "separate unmodified helper executable; never linked" }
+exceptions = [
+    # The egui default-fonts crate bundles two font files under font
+    # licenses (all of its code is MIT/Apache-2.0, allowed above). The
+    # fonts are embedded unmodified; no code is licensed under these
+    # terms, so this exception is scoped to that one crate.
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
 ]
-# Per-crate exceptions go here ONLY through the reviewed helper-executable
-# process documented in docs/architecture.md. Example shape:
-# exceptions = [
-#     { allow = ["MPL-2.0"], name = "example-helper-crate",
-#       reason = "separate unmodified helper executable; never linked" },
-# ]
 
 [bans]
 multiple-versions = "warn"
@@ -95,22 +73,22 @@ highlight = "all"
 # Offline runtime rule: no networking, telemetry, or self-update crates
 # anywhere in the dependency graph.
 deny = [
-    { name = "reqwest", reason = "network crate; runtime must stay offline" },
-    { name = "ureq", reason = "network crate; runtime must stay offline" },
-    { name = "hyper", reason = "network crate; runtime must stay offline" },
-    { name = "curl", reason = "network crate; runtime must stay offline" },
-    { name = "curl-sys", reason = "network crate; runtime must stay offline" },
-    { name = "isahc", reason = "network crate; runtime must stay offline" },
-    { name = "attohttpc", reason = "network crate; runtime must stay offline" },
-    { name = "native-tls", reason = "network/TLS stack; runtime must stay offline" },
-    { name = "openssl", reason = "network/TLS stack; runtime must stay offline" },
-    { name = "openssl-sys", reason = "network/TLS stack; runtime must stay offline" },
-    { name = "sentry", reason = "telemetry crate; runtime must stay offline" },
-    { name = "sentry-core", reason = "telemetry crate; runtime must stay offline" },
-    { name = "opentelemetry", reason = "telemetry crate; runtime must stay offline" },
-    { name = "opentelemetry-api", reason = "telemetry crate; runtime must stay offline" },
-    { name = "self_update", reason = "self-update crate; runtime must stay offline" },
-    { name = "update-informer", reason = "update-check crate; runtime must stay offline" },
+    { crate = "reqwest", reason = "network crate; runtime must stay offline" },
+    { crate = "ureq", reason = "network crate; runtime must stay offline" },
+    { crate = "hyper", reason = "network crate; runtime must stay offline" },
+    { crate = "curl", reason = "network crate; runtime must stay offline" },
+    { crate = "curl-sys", reason = "network crate; runtime must stay offline" },
+    { crate = "isahc", reason = "network crate; runtime must stay offline" },
+    { crate = "attohttpc", reason = "network crate; runtime must stay offline" },
+    { crate = "native-tls", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "openssl", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "openssl-sys", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "sentry", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "sentry-core", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "opentelemetry", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "opentelemetry-api", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "self_update", reason = "self-update crate; runtime must stay offline" },
+    { crate = "update-informer", reason = "update-check crate; runtime must stay offline" },
 ]
 
 [sources]
