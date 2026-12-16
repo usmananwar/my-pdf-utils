@@ -29,6 +29,8 @@ cargo build --workspace
 
 On Linux, building the GUI additionally needs the usual windowing/GL development libraries (`pkg-config`, `libwayland-dev`, `libxkbcommon-dev`, `libx11-dev`, `libgl1-mesa-dev`, `libegl1-mesa-dev`).
 
+The shared verification harnesses (fixtures, contract/offline/security suites, benchmarks, accessibility and SBOM audits) are documented in [docs/verification.md](docs/verification.md).
+
 ## Run
 
 ```sh

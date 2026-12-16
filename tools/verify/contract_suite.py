@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Black-box CLI contract suite against the built ``mpdfu`` binary.
+
+Usage (from the repository root, after ``cargo build --workspace``):
+
+    python tools/verify/contract_suite.py [--mpdfu target/debug/mpdfu] \
+        [--report-json <FILE>]
+
+Checks
+  * grammar/help snapshot: every committed verb and global flag is reachable,
+    and each verb has its own help page;
+  * JSON envelope and inspect-result schema validation using a dependency-free
+    validator over the committed schemas, plus a validator self-test;
+  * the exit-code matrix reachable from the real binary (0, 2, 3, 4, 5, 6);
+  * password precedence and non-interactive / secret-free behaviour;
+  * dry-run, overwrite, collision and deterministic-naming safety;
+  * GUI/CLI equivalence is reported PENDING with a concrete harness hook.
+
+Codes 1 (verification-negative), 7 (batch partial failure), 8 (cancel) and 9
+(internal) require features or injected handlers that do not exist in this
+build; they are reported PENDING with reasons, never fabricated. The Rust
+contract tests already exercise them through dispatch.
+
+Requires Python 3.11+ and the Python standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import pathlib
+import tempfile
+from typing import Any
+
+from verify_common import (
+    FAIL,
+    PENDING,
+    REPO_ROOT,
+    Report,
+    add_common_args,
+    default_cli_path,
+    load_json,
+    relative,
+    run_cli,
+    validate_json_schema,
+)
+from fixtures import build_pdf
+
+GRAMMAR = REPO_ROOT / "crates" / "mpdfu-cli" / "cli-grammar.json"
+
+
+def _encrypted_fixture() -> tuple[bytes, str]:
+    """Return (encrypted pdf bytes, fixture-only user password)."""
+    path = REPO_ROOT / "tools" / "fixtures" / "generate_fixtures.py"
+    spec = importlib.util.spec_from_file_location("contract_fixture_gen", path)
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        raise RuntimeError("cannot load tools/fixtures/generate_fixtures.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    trailer = (
+        b" /ID ["
+        + module.hex_string(module.FILE_ID)
+        + b" "
+        + module.hex_string(module.FILE_ID)
+        + b"]"
+    )
+    data = module.assemble(
+        module.encrypted_objects(), root_id=8, info_id=1, trailer_extra=trailer + b" /Encrypt 9 0 R"
+    )
+    return data, module.USER_PASSWORD
+
+
+def grammar_snapshot(report: Report) -> dict[str, Any]:
+    grammar = load_json(GRAMMAR)
+    verbs = grammar.get("verbs", [])
+    flags = grammar.get("global_flags", [])
+    codes = [entry.get("code") for entry in grammar.get("exit_codes", [])]
+    implemented = [verb["verb"] for verb in verbs if verb.get("implemented")]
+    ok = (
+        codes == list(range(10))
+        and len(verbs) >= 20
+        and len(flags) == 12
+        and "inspect" in implemented
+        and "verify" not in implemented
+    )
+    report.check(
+        "grammar-snapshot",
+        ok,
+        f"{len(verbs)} verbs ({len(implemented)} implemented), "
+        f"{len(flags)} global flags, exit codes 0-9",
+        implemented=implemented,
+    )
+    return grammar
+
+
+def help_snapshot(report: Report, binary: str, grammar: dict[str, Any]) -> None:
+    result = run_cli(binary, ["--help"], timeout=20)
+    text = result.stdout
+    verbs = [verb["verb"] for verb in grammar.get("verbs", [])]
+    flags = [flag["name"] for flag in grammar.get("global_flags", [])]
+    missing_verbs = [verb for verb in verbs if verb not in text]
+    missing_flags = [flag for flag in flags if flag not in text]
+    missing_codes = [str(code) for code in range(10) if f"  {code} " not in text]
+    report.check(
+        "help-snapshot/root",
+        result.code == 0 and not (missing_verbs or missing_flags or missing_codes),
+        f"exit {result.code}; missing verbs={missing_verbs} flags={missing_flags} codes={missing_codes}",
+    )
+    bad: list[str] = []
+    for verb in verbs:
+        page = run_cli(binary, [verb, "--help"], timeout=20)
+        if page.code != 0 or f"mpdfu {verb} -" not in page.stdout:
+            bad.append(f"{verb}(exit {page.code})")
+    report.check(
+        "help-snapshot/per-verb",
+        not bad,
+        f"{len(verbs)} verb help pages checked" + (f"; bad={bad}" if bad else ""),
+    )
+
+
+def schema_checks(report: Report, binary: str, pdf: pathlib.Path) -> None:
+    envelope_schema = load_json(REPO_ROOT / "crates" / "mpdfu-cli" / "schemas" / "envelope.json")
+    inspect_schema = load_json(
+        REPO_ROOT / "crates" / "mpdfu-cli" / "schemas" / "inspect-result.json"
+    )
+    result = run_cli(binary, ["--json", "inspect", str(pdf)], timeout=20)
+    valid = False
+    if result.code == 0 and result.stdout.strip().startswith("{"):
+        envelope = json.loads(result.stdout)
+        env_errors = validate_json_schema(envelope_schema, envelope)
+        result_errors = validate_json_schema(inspect_schema, envelope.get("result"))
+        valid = not env_errors and not result_errors
+        detail = f"envelope errors={env_errors[:3]}; result errors={result_errors[:3]}"
+    else:
+        detail = f"inspect --json exit {result.code}: {result.stderr[:120]}"
+    report.check("json-schema/inspect", valid, detail)
+
+    # Validator self-test: a mutated envelope must be rejected.
+    if valid:
+        mutated = json.loads(result.stdout)
+        mutated.pop("ok", None)
+        rejected = bool(validate_json_schema(envelope_schema, mutated))
+        report.check("json-schema/validator-self-test", rejected, "mutated envelope rejected")
+    else:
+        report.fail("json-schema/validator-self-test", "skipped: no valid envelope to mutate")
+
+    # Every committed result schema is structurally loadable and referenced.
+    schemas = sorted((REPO_ROOT / "crates" / "mpdfu-cli" / "schemas").glob("*.json"))
+    grammar = load_json(GRAMMAR)
+    referenced = {
+        pathlib.Path(value).name
+        for value in (
+            grammar.get("envelope_schema"),
+            grammar.get("inspect_result_schema"),
+        )
+        if value
+    }
+    report.check(
+        "json-schema/inventory",
+        bool(schemas) and referenced.issubset({path.name for path in schemas}),
+        f"{len(schemas)} schemas: {', '.join(path.name for path in schemas)}",
+    )
+
+
+def exit_code_matrix(
+    report: Report,
+    binary: str,
+    pdf: pathlib.Path,
+    encrypted: pathlib.Path,
+    user_password: str,
+    work: pathlib.Path,
+) -> None:
+    cases: list[tuple[str, list[str], int]] = [
+        ("0 success", ["inspect", str(pdf)], 0),
+        ("2 usage", ["--json", "inspect"], 2),
+        ("3 missing input", ["inspect", str(work / "absent.pdf")], 3),
+        ("4 password", ["inspect", str(encrypted)], 4),
+        ("5 unsupported input", ["inspect", str(work / "garbage.bin")], 5),
+    ]
+    for name, args, expected in cases:
+        result = run_cli(binary, args, timeout=20)
+        report.check(
+            f"exit-code/{name}",
+            result.code == expected,
+            f"expected {expected}, got {result.code}",
+        )
+    # Code 6 through a real collision (deterministic 3-digit part name).
+    stem = "collide"
+    existing = work / "collide-extract-001.pdf"
+    existing.write_bytes(b"pre-existing output")
+    result = run_cli(binary, ["extract", str(pdf), "--pages", "1", "--out", stem], timeout=20)
+    report.check(
+        "exit-code/6 output collision",
+        result.code == 6 and existing.read_bytes() == b"pre-existing output",
+        f"exit {result.code}; existing file unchanged={existing.read_bytes() == b'pre-existing output'}",
+    )
+    for code, reason in (
+        (1, "verification-negative requires the signature verify verb (feature issue #19)"),
+        (7, "batch partial failure requires the batch verb (feature issue #22)"),
+        (8, "cancellation is covered by the Rust dispatch contract test; no real job to cancel yet"),
+        (9, "internal errors are covered by the Rust dispatch contract test; not reachable intentionally"),
+    ):
+        report.pending(f"exit-code/{code}", reason)
+
+
+def password_checks(
+    report: Report, binary: str, encrypted: pathlib.Path, user_password: str
+) -> None:
+    path = str(encrypted)
+    flag = run_cli(binary, ["inspect", path, "--password", user_password], timeout=20)
+    report.check(
+        "password/flag opens",
+        flag.code == 0 and user_password not in flag.stdout + flag.stderr,
+        f"exit {flag.code}; secret absent={user_password not in flag.stdout + flag.stderr}",
+    )
+    via_env = run_cli(
+        binary, ["inspect", path], timeout=20, env={"MPDFU_PASSWORD": user_password}
+    )
+    report.check("password/environment opens", via_env.code == 0, f"exit {via_env.code}")
+    wrong_flag = run_cli(
+        binary,
+        ["inspect", path, "--password", "wrong-fixture-password"],
+        timeout=20,
+        env={"MPDFU_PASSWORD": user_password},
+    )
+    report.check(
+        "password/flag beats environment",
+        wrong_flag.code == 4,
+        f"wrong flag with correct env -> exit {wrong_flag.code}",
+    )
+    via_stdin = run_cli(
+        binary,
+        ["inspect", path, "--password-stdin"],
+        timeout=20,
+        stdin_data=(user_password + "\n").encode(),
+    )
+    report.check("password/stdin opens", via_stdin.code == 0, f"exit {via_stdin.code}")
+    closed = run_cli(binary, ["inspect", path], timeout=20)
+    report.check(
+        "password/non-interactive",
+        closed.code == 4
+        and "Password:" not in closed.stderr
+        and user_password not in closed.stdout + closed.stderr,
+        f"exit {closed.code}; no prompt/secret leaked",
+    )
+
+
+def safety_checks(report: Report, binary: str, pdf: pathlib.Path, work: pathlib.Path) -> None:
+    fresh = run_cli(
+        binary,
+        [
+            "--json",
+            "extract",
+            str(pdf),
+            "--pages",
+            "1",
+            "--out",
+            "planned",
+            "--dry-run",
+            "--deterministic",
+        ],
+        timeout=20,
+    )
+    planned_written = False
+    planned_name = ""
+    if fresh.code == 0 and fresh.stdout.strip().startswith("{"):
+        envelope = json.loads(fresh.stdout)
+        outputs = envelope.get("outputs", [])
+        planned_name = outputs[0] if outputs else ""
+        planned_written = bool(planned_name) and pathlib.Path(planned_name).exists()
+    report.check(
+        "safety/dry-run",
+        fresh.code == 0 and not planned_written,
+        f"exit {fresh.code}; planned={planned_name!r}; file created={planned_written}",
+    )
+    report.check(
+        "safety/deterministic-name",
+        planned_name.endswith("planned-extract-001.pdf"),
+        f"planned output: {planned_name}",
+    )
+    # --yes never bypasses a collision.
+    collision = work / "yes-extract-001.pdf"
+    collision.write_bytes(b"keep")
+    yes = run_cli(
+        binary,
+        ["extract", str(pdf), "--pages", "1", "--out", "yes", "--yes"],
+        timeout=20,
+    )
+    report.check(
+        "safety/yes-does-not-overwrite",
+        yes.code == 6 and collision.read_bytes() == b"keep",
+        f"exit {yes.code}; unchanged={collision.read_bytes() == b'keep'}",
+    )
+    overwrite = run_cli(
+        binary,
+        ["extract", str(pdf), "--pages", "1", "--out", "yes", "--overwrite"],
+        timeout=20,
+    )
+    report.check(
+        "safety/overwrite",
+        overwrite.code == 0 and collision.read_bytes() != b"keep",
+        f"exit {overwrite.code}; replaced={collision.read_bytes() != b'keep'}",
+    )
+    report.pending(
+        "gui-cli-equivalence",
+        "harness hook: run the same operation through a future GUI automation driver "
+        "and compare the structural JSON envelope (command/exit_code/outputs/result) "
+        "to the CLI envelope; not runnable until GUI job automation exists",
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_common_args(parser)
+    args = parser.parse_args(argv)
+    binary = args.mpdfu
+    report = Report("contract suite")
+    if not pathlib.Path(binary).is_file():
+        report.fail("binary", f"not found: {binary} (run cargo build --workspace first)")
+        return report.finish(args.report_json)
+
+    grammar = grammar_snapshot(report)
+    help_snapshot(report, binary, grammar)
+
+    with tempfile.TemporaryDirectory(prefix="verify-contract-") as temp:
+        work = pathlib.Path(temp)
+        pdf = work / "contract.pdf"
+        pdf.write_bytes(
+            build_pdf({"title": "Contract Fixture", "pages": [{"text": "A"}, {"text": "B"}]})
+        )
+        (work / "garbage.bin").write_bytes(b"not a pdf at all")
+        encrypted_bytes, user_password = _encrypted_fixture()
+        encrypted = work / "contract-encrypted.pdf"
+        encrypted.write_bytes(encrypted_bytes)
+        schema_checks(report, binary, pdf)
+        exit_code_matrix(report, binary, pdf, encrypted, user_password, work)
+        password_checks(report, binary, encrypted, user_password)
+        safety_checks(report, binary, pdf, work)
+
+    report.metadata["binary"] = relative(binary)
+    return report.finish(args.report_json)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
