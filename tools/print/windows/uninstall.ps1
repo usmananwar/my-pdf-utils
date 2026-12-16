@@ -101,7 +101,7 @@ try {
 
     $printer = Get-Printer -Name $PrinterName -ErrorAction SilentlyContinue
     if ($printer -and $PSCmdlet.ShouldProcess($PrinterName, 'remove printer queue')) {
-        Remove-Printer -Name $PrinterName
+        Remove-Printer -Name $PrinterName -Confirm:$false
         Write-Host "Removed printer '$PrinterName'."
     }
 
@@ -111,7 +111,7 @@ try {
             Write-Host "Removed port '$SpoolFile'."
         }
         catch {
-            Write-Warning "Port '$SpoolFile' could not be removed: $($_.Exception.Message). It is a plain file path and harmless if left."
+            Write-Warning "Port '$SpoolFile' could not be removed: $($_.Exception.Message). The final scan below will report it; remove it manually with: Remove-PrinterPort -Name '$SpoolFile'"
         }
     }
 
@@ -131,8 +131,15 @@ try {
         Remove-Item -LiteralPath $SpoolDir -Force
     }
 
-    if (Get-Printer -Name $PrinterName -ErrorAction SilentlyContinue) {
-        Fail "Printer '$PrinterName' is still present after uninstall." 1
+    # Post-uninstall scan: no queue, task, port, helper, or spool file may remain.
+    $leftovers = @()
+    if (Get-Printer -Name $PrinterName -ErrorAction SilentlyContinue) { $leftovers += "printer queue '$PrinterName'" }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { $leftovers += "scheduled task '$TaskName'" }
+    if (Get-PrinterPort -Name $SpoolFile -ErrorAction SilentlyContinue) { $leftovers += "printer port '$SpoolFile'" }
+    if (Test-Path -LiteralPath $HelperFile) { $leftovers += "helper '$HelperFile'" }
+    if (Test-Path -LiteralPath $SpoolFile) { $leftovers += "spool file '$SpoolFile'" }
+    if ($leftovers.Count -gt 0) {
+        Fail ("Uninstall incomplete; still present: " + ($leftovers -join ', ')) 1
     }
     Write-Host 'Uninstall complete. No printer queue, watcher task, or product files remain (output PDFs were kept).'
 }

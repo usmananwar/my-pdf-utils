@@ -136,8 +136,8 @@ if [ "$DRY_RUN" = "1" ]; then
     run install -m 0644 "$PPD_SRC" "$PPD_DEST"
     printf 'dry-run: would generate backend wrapper %s exec-ing the helper with --out-dir %s\n' "$BACKEND_FILE" "$OUTPUT_DIR"
     run lpadmin -p "$PRINTER_NAME" -E -v mpdfu://localhost/ -m "$PPD_DEST" -o media=A4 -o ColorModel=RGB
-    run cupsaccept "$PRINTER_NAME"
-    run cupsenable "$PRINTER_NAME"
+    if command -v cupsaccept >/dev/null 2>&1; then run cupsaccept "$PRINTER_NAME"; fi
+    if command -v cupsenable >/dev/null 2>&1; then run cupsenable "$PRINTER_NAME"; fi
     printf 'Dry run: prerequisites validated; no changes made.\n'
     exit 0
 fi
@@ -165,8 +165,8 @@ rm -f "$TMP_BACKEND"
 trap - EXIT HUP INT TERM
 
 run lpadmin -p "$PRINTER_NAME" -E -v mpdfu://localhost/ -m "$PPD_DEST" -o media=A4 -o ColorModel=RGB
-run cupsaccept "$PRINTER_NAME"
-run cupsenable "$PRINTER_NAME"
+if command -v cupsaccept >/dev/null 2>&1; then run cupsaccept "$PRINTER_NAME"; fi
+if command -v cupsenable >/dev/null 2>&1; then run cupsenable "$PRINTER_NAME"; fi
 
 # CUPS backends run with restricted privileges and may need write
 # access to the per-user output folder. Grant it explicitly where the

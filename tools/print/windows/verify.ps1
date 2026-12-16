@@ -64,6 +64,7 @@ if ($printer) {
 else {
     Check 'printer queue exists' $false "no printer named '$PrinterName'"
 }
+Check 'printer port registered' ([bool](Get-PrinterPort -Name $SpoolFile -ErrorAction SilentlyContinue)) $SpoolFile
 
 if (Test-Path -LiteralPath $HelperFile -PathType Leaf) {
     $versionOutput = & $HelperFile --version 2>&1

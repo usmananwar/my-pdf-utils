@@ -48,6 +48,14 @@ accepts words and IPP codes (3 portrait, 4 landscape, 5/6 reverse).
 Colour accepts the spooler spellings (RGB/Color/CMYK, Gray, Mono);
 CMYK is rendered as RGB with a warning.
 
+The CUPS PPD passes job data through unchanged (`cupsFilter2` rules with
+the special `-` filter): the backend receives the application's PDF or
+plain text directly and the helper applies the options itself. CUPS
+options the helper does not parse (for example `number-up`,
+`page-ranges`, `booklet`, or `sides`/duplex) are therefore **not**
+applied by a filter; the helper's own option set above is the supported
+contract.
+
 ### When pages are rasterised
 
 Raster rebuilding happens only when an option must change geometry or
@@ -77,7 +85,7 @@ mpdfu-printer --version
 mpdfu-printer --out-dir out --title "Report" --paper A4 \
               --orientation landscape --color grayscale job.pdf
 mpdfu-printer --out-dir out --options 'media=A4 ColorModel=Gray scaling=90' -
-mpdfu-printer --cups-backend <device-uri> <job-id> <user> <title> \
+mpdfu-printer --cups-backend <job-id> <user> <title> \
               <copies> <options> [job-file]     # CUPS backend protocol
 mpdfu-printer --watch-dir <spool-dir> --out-dir <out-dir>   # Windows watcher
 ```
@@ -95,9 +103,11 @@ no signing. The install script therefore uses only inbox Windows
 components:
 
 1. A print queue backed by an inbox driver the script finds already
-   installed (first match of `Microsoft Print to PDF`,
-   `Generic / Text Only`, `Microsoft XPS Document Writer`; it tries
-   `Add-PrinterDriver` for each candidate before giving up).
+   installed (first match of `Microsoft Print to PDF` or
+   `Generic / Text Only`, the two inbox drivers whose output the helper
+   can process; it tries `Add-PrinterDriver` for each candidate before
+   giving up). Drivers that emit EMF/XPS are deliberately not used: the
+   helper does not interpret those streams.
 2. A local file port whose name is the spool file
    (`%LOCALAPPDATA%\my-pdf-utils\print-spool\current.pdf`), so the
    spooler writes each finished job to that one file.
@@ -134,9 +144,10 @@ is needed and exits 2. Parameters: `-PrinterName`, `-HelperPath`,
 `-InstallDir`, `-OutputDir`, `-SpoolDir`, `-DriverCandidates`.
 
 Uninstall removes the queue, the watcher task, the spool port
-registration, the installed helper copy, and any leftover spool file.
-It deliberately does **not** remove the inbox driver (shared system
-software, not product-owned) and never touches the output folder.
+registration, the installed helper copy, and any leftover spool file,
+then scans for leftovers and fails if any remain. It deliberately does
+**not** remove the inbox driver (shared system software, not
+product-owned) and never touches the output folder.
 
 ### Windows limitations
 
@@ -164,15 +175,17 @@ software, not product-owned) and never touches the output folder.
 A generated backend wrapper named `mpdfu` is installed into the CUPS
 backend directory (`/usr/lib/cups/backend` on Linux,
 `/usr/libexec/cups/backend` on macOS). The queue's device URI is
-`mpdfu://localhost/`; CUPS invokes the backend with the standard
-arguments `device-uri job-id user title copies options [file]`, and
-the wrapper execs the installed helper as
+`mpdfu://localhost/`; CUPS runs the backend with the device URI as
+`argv[0]`/`DEVICE_URI` and the standard arguments
+`job-id user title copies options [file]`. The wrapper execs the
+installed helper as
 `mpdfu-printer --cups-backend --out-dir <output> "$@"` (paths are
 single-quoted into the wrapper; CUPS argv is forwarded unchanged).
-No filter/helper program beyond the backend is installed, and no
-PostScript interpreter is involved: queues submit PDF or text jobs to
-the backend, and PostScript jobs are rejected by the helper with a
-diagnostic (see troubleshooting).
+The PPD declares pass-through conversion rules so CUPS sends the job data
+unmodified (see "Print options honoured"). No filter/helper program
+beyond the backend is installed, and no PostScript interpreter is
+involved: queues submit PDF or text jobs to the backend, and PostScript
+jobs are rejected by the helper with a diagnostic (see troubleshooting).
 
 Queue options come from `tools/print/cups/mpdfu.ppd` (PageSize:
 Letter/Legal/A4/A3/Tabloid/Executive; ColorModel: RGB/Gray;
@@ -199,10 +212,11 @@ sudo sh tools/print/cups/uninstall.sh
 Overrides (environment): `PRINTER_NAME`, `MPDFU_PRINTER_BIN`,
 `OUTPUT_DIR`, `CUPS_BACKEND_DIR`, `CUPS_PPD_DIR`, `HELPER_DEST`.
 Without `--dry-run`, a non-root run explains the required `sudo` and
-exits 2. Uninstall runs `lpadmin -x`, then removes the backend
-wrapper, PPD, and helper copy **only if they still carry the product
-markers** (a hand-edited file is left in place with a warning). The
-output folder is never removed.
+exits 2. Uninstall cancels remaining jobs, runs `lpadmin -x`, then
+removes the backend wrapper, PPD, and helper copy **only if they still
+carry the product markers** (a hand-edited file is left in place with a
+warning), and finishes with a scan that fails if any product-owned
+queue/backend/PPD/helper is left. The output folder is never removed.
 
 ### Permissions note (important)
 
@@ -273,6 +287,7 @@ printing works without administrator/root rights after install.
 | Queue exists but nothing prints (Windows) | Watcher task not running: `Get-ScheduledTask`, start `My PDF Utils Printer Watcher`, check spool file stopped growing. |
 | Job stuck in a CUPS queue as an error | Run `sh tools/print/cups/verify.sh`; check the queue error (`lpstat -p -l`), backend/helper execute bits, and output-folder permissions (see permissions note). |
 | "PostScript" rejection (exit 5) | The app/CUPS chain submitted PostScript. Print to PDF from the app or route PDF jobs; the helper deliberately has no PostScript interpreter. |
+| Job rejected as unsupported (exit 5), nothing printed | The queue/driver produced EMF, XPS, or another binary spool stream. Use a PDF-producing driver/queue, or print to PDF from the application and submit that PDF. |
 | Output folder permission errors | Grant the spooler/backend user write access (CUPS permissions note) or set `OUTPUT_DIR`/`-OutputDir` elsewhere. |
 | Second Windows queue refused by the OS | Inbox-driver limitation: check `Get-PrinterDriver`, remove a conflicting queue, or see the Windows limitations above. |
 | File named `print-job-2.pdf` | Expected collision-safe naming: an earlier PDF with the same title exists. Nothing was overwritten. |
@@ -280,21 +295,36 @@ printing works without administrator/root rights after install.
 
 ## What was verified automatically
 
+The following were executed for this change in the authoring
+environment (Windows, Rust 1.88):
+
 - Rust unit/integration tests for the helper: option parsing (CUPS and
-  `--options` forms, invalid values), PDF preservation, raster
-  paper/orientation/scale/grayscale handling with pixel checks,
-  text wrapping/pagination, collision naming and copies, atomic
-  no-partial-output on corrupt/unsupported jobs, hostile titles/text
-  treated as data, spool-watch processing, CUPS argv mapping, and
-  helper exit codes including stdin and CUPS-backend modes
+  `--options` forms, invalid values), PDF preservation (including
+  mixed page sizes), raster paper/orientation/scale/grayscale handling
+  with pixel checks, text wrapping/pagination, collision naming and
+  copies, atomic no-partial-output on corrupt/unsupported jobs and on
+  write failures, hostile titles/text treated as data, spool-watch
+  processing, CUPS argv mapping, and helper exit codes including
+  stdin, CUPS-backend, and one-shot watch modes
   (`crates/mpdfu-conversion/tests/printer.rs`).
-- Workspace gates: `cargo fmt --check`, clippy with warnings denied,
-  full `cargo test`, `cargo deny check`, `tools/check_workspace.py`.
-- Script checks: PowerShell parser validation and `-DryRun` runs for
-  Windows install/uninstall/verify entry points; `sh -n` syntax
-  checks (and dry-runs where a POSIX shell is available) for the
-  CUPS scripts. Executing these on macOS/Linux remains part of the
-  manual matrix above.
+- Workspace gates: `cargo fmt --all --check`, clippy with warnings
+  denied, full `cargo test --workspace`, `cargo check --workspace`,
+  `cargo deny check`, and `python tools/check_workspace.py`.
+- Windows script smoke:
+  `powershell -ExecutionPolicy Bypass -File tools\print\windows\smoke.ps1`
+  parses all three scripts, runs install/uninstall `-DryRun`, and checks
+  that `verify.ps1` reports FAIL for a missing install. No administrator
+  rights were needed and nothing was changed.
+- CUPS script smoke: `sh tools/print/cups/smoke.sh` runs `sh -n`
+  syntax checks, sandboxed dry-runs of install/uninstall with fake CUPS
+  tools, and `verify.sh` against a fake healthy install and a missing
+  queue. It was executed with Git Bash on Windows; executing it on real
+  macOS/Linux CUPS remains part of the manual matrix.
+
+**Not executed here:** real queue installation with elevation and
+application prints on Windows, macOS, or Linux. Those rows remain
+required manual release gates (see the matrix above); this change does
+not claim them as passed.
 
 ## Files
 
@@ -309,3 +339,5 @@ printing works without administrator/root rights after install.
 | `tools/print/cups/uninstall.sh` | CUPS queue/backend/PPD/helper removal |
 | `tools/print/cups/verify.sh` | CUPS read-only verification |
 | `tools/print/cups/mpdfu.ppd` | CUPS PPD for the virtual printer |
+| `tools/print/windows/smoke.ps1` | Windows script smoke test (no admin, no changes) |
+| `tools/print/cups/smoke.sh` | CUPS script smoke test (no root, no changes) |

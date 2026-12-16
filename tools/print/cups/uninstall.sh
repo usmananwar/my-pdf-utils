@@ -101,6 +101,11 @@ fi
 command -v lpadmin >/dev/null 2>&1 || fail "lpadmin (CUPS) not found on PATH; nothing to unregister with."
 
 if lpstat -p "$PRINTER_NAME" >/dev/null 2>&1; then
+    # Drop queued/held jobs for this queue before unregistering it so no
+    # temp job files are left behind.
+    if command -v cancel >/dev/null 2>&1; then
+        run cancel -a "$PRINTER_NAME" || true
+    fi
     run lpadmin -x "$PRINTER_NAME"
 else
     printf 'Queue %s is not registered; skipping lpadmin -x.\n' "$PRINTER_NAME"
@@ -126,6 +131,30 @@ if [ -f "$HELPER_DEST" ]; then
     run rm -f "$HELPER_DEST"
     # Remove the helper directory only when now empty.
     rmdir "$(dirname -- "$HELPER_DEST")" 2>/dev/null || true
+fi
+
+# Post-uninstall scan: fail loudly if a product-owned registration or
+# file survived. Foreign files left with a warning are not our leftovers.
+leftovers=0
+if lpstat -p "$PRINTER_NAME" >/dev/null 2>&1; then
+    printf 'uninstall.sh: ERROR: queue %s is still registered.\n' "$PRINTER_NAME" >&2
+    leftovers=1
+fi
+if [ -f "$BACKEND_FILE" ] && grep -q 'mpdfu-printer CUPS backend' "$BACKEND_FILE"; then
+    printf 'uninstall.sh: ERROR: backend wrapper %s still exists.\n' "$BACKEND_FILE" >&2
+    leftovers=1
+fi
+if [ -f "$PPD_DEST" ] && grep -q 'My PDF Utils Virtual Printer' "$PPD_DEST"; then
+    printf 'uninstall.sh: ERROR: PPD %s still exists.\n' "$PPD_DEST" >&2
+    leftovers=1
+fi
+if [ -e "$HELPER_DEST" ]; then
+    printf 'uninstall.sh: ERROR: helper copy %s still exists.\n' "$HELPER_DEST" >&2
+    leftovers=1
+fi
+if [ "$leftovers" -ne 0 ]; then
+    printf 'Uninstall incomplete: see the errors above.\n' >&2
+    exit 1
 fi
 
 printf 'Uninstall complete. No queue, backend, PPD, or helper copy remains (output PDFs were kept).\n'

@@ -68,7 +68,7 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'my-pdf-utils\printer'),
     [string]$OutputDir = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'my-pdf-utils\printed'),
     [string]$SpoolDir = (Join-Path $env:LOCALAPPDATA 'my-pdf-utils\print-spool'),
-    [string[]]$DriverCandidates = @('Microsoft Print to PDF', 'Generic / Text Only', 'Microsoft XPS Document Writer'),
+    [string[]]$DriverCandidates = @('Microsoft Print to PDF', 'Generic / Text Only'),
     [switch]$DryRun
 )
 
@@ -194,7 +194,7 @@ try {
     $existing = Get-Printer -Name $PrinterName -ErrorAction SilentlyContinue
     if ($existing -and ($existing.PortName -ne $SpoolFile -or $existing.DriverName -ne $ChosenDriver)) {
         if ($PSCmdlet.ShouldProcess($PrinterName, 'remove mismatched existing queue')) {
-            Remove-Printer -Name $PrinterName
+            Remove-Printer -Name $PrinterName -Confirm:$false
             $existing = $null
         }
     }

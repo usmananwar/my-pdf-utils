@@ -15,6 +15,12 @@
 *DefaultColorModel: RGB
 *DefaultOrientation: Portrait
 
+*% The mpdfu backend accepts PDF and plain text directly and parses the
+*% job options itself, so job data is passed through unchanged: no
+*% filter or interpreter runs between the application and the backend.
+*cupsFilter2: "application/pdf application/vnd.cups-pdf 0 -"
+*cupsFilter2: "text/plain application/vnd.cups-text 10 -"
+
 *OpenGroup: PageSize/Printing Options
 
 *OpenUI *PageSize: PickOne
@@ -65,4 +71,4 @@
 *PaperDimension Tabloid: "792 1224"
 *PaperDimension Executive: "522 756"
 
-*EndOfPDFile
+*EndOfFile: True
