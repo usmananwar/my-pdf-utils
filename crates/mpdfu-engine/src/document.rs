@@ -43,6 +43,11 @@ pub const MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
 /// Depth bound for object-graph walks on untrusted input.
 const MAX_WALK_DEPTH: usize = 100;
 
+/// PDF header versions the engine accepts (PDF 1.0 through 2.0).
+const SUPPORTED_VERSIONS: [&str; 9] = [
+    "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "2.0",
+];
+
 /// Lock a mutex, recovering the inner value if a previous holder panicked.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -77,6 +82,132 @@ pub(crate) fn map_lopdf_error(
         lopdf::Error::IO(io_err) => MpdfuError::Io(io_err),
         other => MpdfuError::unsupported(format!("could not parse the PDF document: {other}")),
     }
+}
+
+/// Standard password padding string from the PDF specification
+/// (Algorithm 2 padding), used to pad/truncate legacy passwords.
+const PASSWORD_PADDING: [u8; 32] = [
+    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
+    0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+];
+
+/// Pad or truncate a legacy password to 32 bytes (spec Algorithm 2).
+fn pad_password(password: &[u8]) -> Vec<u8> {
+    let mut padded = Vec::with_capacity(32);
+    let take = password.len().min(32);
+    padded.extend_from_slice(&password[..take]);
+    padded.extend_from_slice(&PASSWORD_PADDING[..32 - take]);
+    padded
+}
+
+/// RC4 through the parser library's crypt filter.
+fn rc4(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    use lopdf::encryption::crypt_filters::{CryptFilter, Rc4CryptFilter};
+    Rc4CryptFilter.encrypt(key, data).ok()
+}
+
+/// Recover the user password from an owner password for the legacy
+/// MD5-based revisions (R2-R4) using spec Algorithm 7.
+///
+/// The pinned parser authenticates owner passwords correctly for these
+/// revisions but then derives the file key from the owner password
+/// itself, which garbles string decryption; AES-256 revisions (R5/R6)
+/// do not have the problem and are left untouched. Recovery returns
+/// `None` for modern revisions or anything unexpected, in which case
+/// the supplied password is used unchanged.
+fn recover_user_password(doc: &Ldoc, owner_password: &str) -> Option<String> {
+    use md5::{Digest, Md5};
+
+    let encrypt_dict = doc.get_encrypted().ok()?;
+    let revision = encrypt_dict
+        .get(b"R")
+        .ok()
+        .and_then(|o| int_value(doc, o))
+        .unwrap_or(2);
+    if revision >= 5 {
+        return None;
+    }
+    let owner_value = encrypt_dict.get(b"O").ok()?.as_str().ok()?;
+    if owner_value.len() != 32 {
+        return None;
+    }
+    let key_len = if revision <= 2 {
+        5_usize
+    } else {
+        let bits = encrypt_dict
+            .get(b"Length")
+            .ok()
+            .and_then(|o| int_value(doc, o))
+            .unwrap_or(128);
+        usize::try_from(bits).ok()?.div_ceil(8).clamp(5, 16)
+    };
+    let padded_owner = pad_password(owner_password.as_bytes());
+    let mut digest = Md5::digest(&padded_owner).to_vec();
+    if revision >= 3 {
+        for _ in 0..50 {
+            digest = Md5::digest(&digest[..key_len]).to_vec();
+        }
+    }
+    let owner_key = &digest[..key_len];
+    let recovered = if revision <= 2 {
+        rc4(owner_key, owner_value)?
+    } else {
+        let mut data = owner_value.to_vec();
+        for mask in (0_u8..=19).rev() {
+            let key: Vec<u8> = owner_key.iter().map(|b| b ^ mask).collect();
+            data = rc4(&key, &data)?;
+        }
+        data
+    };
+    if recovered.len() != 32 {
+        return None;
+    }
+    // Strip the longest suffix that is a prefix of the padding string.
+    let mut suffix = 0_usize;
+    for candidate in (0..=32_usize).rev() {
+        if recovered[32 - candidate..] == PASSWORD_PADDING[..candidate] {
+            suffix = candidate;
+            break;
+        }
+    }
+    Some(String::from_utf8_lossy(&recovered[..32 - suffix]).into_owned())
+}
+
+/// Whether the tail of the file mentions `/Encrypt` (cheap gate for
+/// the owner-password pre-check; false positives only cost a parse).
+fn looks_encrypted(bytes: &[u8]) -> bool {
+    let tail = if bytes.len() > 1_048_576 {
+        &bytes[bytes.len() - 1_048_576..]
+    } else {
+        bytes
+    };
+    tail.windows(8).any(|window| window == b"/Encrypt")
+}
+
+/// Resolve the effective password to pass to the parser: unchanged for
+/// user passwords, recovered user password for legacy owner passwords.
+fn effective_password(bytes: &[u8], password: &str) -> String {
+    if password.is_empty() || !looks_encrypted(bytes) {
+        return password.to_owned();
+    }
+    let placeholder = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        lopdf::Document::load_mem(bytes)
+    }));
+    let Ok(Ok(doc)) = placeholder else {
+        return password.to_owned();
+    };
+    if !doc.is_encrypted() {
+        return password.to_owned();
+    }
+    if doc.authenticate_user_password(password).is_ok() {
+        return password.to_owned();
+    }
+    if doc.authenticate_owner_password(password).is_ok() {
+        if let Some(recovered) = recover_user_password(&doc, password) {
+            return recovered;
+        }
+    }
+    password.to_owned()
 }
 
 fn usage(message: String) -> MpdfuError {
@@ -200,7 +331,7 @@ impl Document {
             )));
         }
         let password_supplied = password.is_some();
-        let owned_password = password.map(str::to_owned);
+        let owned_password = password.map(|pw| effective_password(bytes, pw));
         // Contain any parser panic on hostile input as a typed error.
         let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let options = lopdf::LoadOptions {
@@ -225,6 +356,22 @@ impl Document {
                 reason: PasswordReason::Required,
                 path: source_path,
             });
+        }
+        if !SUPPORTED_VERSIONS.contains(&inner.version.as_str()) {
+            let shown: String = inner.version.chars().take(32).collect();
+            return Err(unsupported(format!(
+                "unsupported PDF version '{shown}'; expected a version from 1.0 to 2.0"
+            )));
+        }
+        if !has_readable_page_tree(&inner) {
+            // Lenient parsing can "succeed" on a truncated file while
+            // leaving no usable catalog/page tree. Such input is
+            // reported as unsupported instead of opening as an empty
+            // document. (A genuinely empty, well-formed page tree with
+            // a readable `/Kids` array still opens.)
+            return Err(unsupported(
+                "the document has no readable catalog or page tree".to_owned(),
+            ));
         }
         let linearized_hint = detect_linearized(&inner);
         Ok(Self {
@@ -502,11 +649,23 @@ impl Document {
             ));
         }
 
-        let kept_outlines: Vec<(String, u32, ObjectId)> = captured_outlines
+        let mut kept_outlines: Vec<(String, u32, ObjectId)> = captured_outlines
             .iter()
             .filter(|(_, _, page_id)| retained_set.contains(page_id))
             .cloned()
             .collect();
+        // Present surviving entries in the new page order.
+        let retained_positions: HashMap<ObjectId, usize> = retained_ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (*id, index))
+            .collect();
+        kept_outlines.sort_by_key(|(_, _, page_id)| {
+            retained_positions
+                .get(page_id)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
         let dropped_outlines = captured_outlines.len() - kept_outlines.len();
         if dropped_outlines > 0 {
             warnings.push(format!(
@@ -776,6 +935,21 @@ pub(crate) fn page_info_for(doc: &Ldoc, page_number: u32, page_id: ObjectId) -> 
         width_points: width,
         height_points: height,
         annotation_count: annot_dicts(doc, page_id).len(),
+    }
+}
+
+/// Whether the catalog leads to a readable root page tree with a
+/// `/Kids` array (possibly empty).
+pub(crate) fn has_readable_page_tree(doc: &Ldoc) -> bool {
+    let Ok(root_id) = root_pages_id(doc) else {
+        return false;
+    };
+    let Ok(root) = doc.get_dictionary(root_id) else {
+        return false;
+    };
+    match root.get(b"Kids") {
+        Ok(kids_obj) => resolved_array_owned(doc, kids_obj).is_some(),
+        Err(_) => false,
     }
 }
 

@@ -15,10 +15,12 @@ workspace = true
 [dependencies]
 mpdfu-runtime.workspace = true
 # Permissive-only third-party crates (see deny.toml): PDF object parsing,
-# writing, and standard security-handler decryption (MIT), plus a pure-Rust
-# PDF rasterizer (Apache-2.0 OR MIT). Exact pins keep the build reproducible
-# on the pinned Rust 1.88 toolchain.
+# writing, and standard security-handler decryption (MIT), MD5 for the
+# legacy (R2-R4) owner-password recovery in document.rs (MIT/Apache-2.0),
+# plus a pure-Rust PDF rasterizer (Apache-2.0 OR MIT). Exact pins keep the
+# build reproducible on the pinned Rust 1.88 toolchain.
 lopdf = { version = "=0.42.0", default-features = false }
+md-5 = "=0.10.6"
 hayro = "=0.5.0"
 serde = { version = "=1.0.220", features = ["derive"] }
 

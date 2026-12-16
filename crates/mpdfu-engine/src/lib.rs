@@ -61,7 +61,8 @@
 //!   reader used for inspection.
 //! - Very large inputs over [`MAX_INPUT_BYTES`] and renders over the
 //!   caps in [`crate::render`] are rejected instead of risking memory
-//!   exhaustion.
+//!   exhaustion. Files with no readable catalog/page tree are rejected
+//!   as unsupported even when lenient parsing recovers their objects.
 
 pub mod document;
 pub mod model;

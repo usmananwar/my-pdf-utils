@@ -2063,6 +2063,7 @@ version = "0.1.0"
 dependencies = [
  "hayro",
  "lopdf",
+ "md-5",
  "mpdfu-runtime",
  "serde",
  "serde_json",
