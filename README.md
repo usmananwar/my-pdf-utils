@@ -4,7 +4,7 @@
 
 ## Status
 
-The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place, and every feature crate is currently a stub that reports "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI.
+The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools and editing domains have working implementations (page operations, and visual PDF comparison), while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, and [docs/compare.md](docs/compare.md) for the visual PDF comparison guide.
 
 ## Workspace overview
 
@@ -12,7 +12,7 @@ The dependency direction is strict and acyclic — frontends depend on feature d
 
 - `mpdfu-runtime` — errors, config/logging/atomic-I/O/key-store APIs, registration types
 - `mpdfu-engine` — shared document engine interface
-- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` — feature domains (stubs)
+- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` — feature domains (implemented where their issues have landed, stubs otherwise)
 - `mpdfu-cli` — CLI frontend, binary `mpdfu`
 - `mpdfu-gui` — GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
 

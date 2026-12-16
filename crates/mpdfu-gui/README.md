@@ -65,6 +65,17 @@ Screens never mutate shell state directly. They receive a `ScreenContext`
 (locale, active-document snapshot, action queue) and push `Action` values that
 the shell dispatches after the frame.
 
+## Compare workspace
+
+The editing screen (`screens/editing.rs`) hosts the visual PDF comparison
+workspace: two document paths with optional passwords, a background
+`JobManager` run with progress and cancel, side-by-side and overlay views with
+synchronized page navigation/zoom and an opacity slider, a navigable
+difference list (regions, page-count, page-size, one-sided pages), and local
+JSON/CSV report export. The detection parameters, acceptance measurement, and
+limits are documented in [docs/compare.md](../../docs/compare.md); the compare
+engine lives in `mpdfu-editing`.
+
 ## File dialogs
 
 The shell uses a product-owned in-app file picker plus drag-and-drop, recent

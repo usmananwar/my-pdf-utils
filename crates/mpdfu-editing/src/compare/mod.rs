@@ -1,8 +1,9 @@
 //! Visual comparison of two PDF documents.
 //!
-//! The engine ([`compare`]) opens both documents through the shared PDF
-//! engine (passwords are handled exactly like every other engine operation),
-//! renders page pairs at 150 dpi in sRGB/RGBA8, and reports:
+//! The engine ([`compare_documents`]) opens both documents through the shared
+//! PDF engine (passwords are handled exactly like every other engine
+//! operation), renders page pairs at 150 dpi in sRGB color as RGBA8 pixel
+//! buffers, and reports:
 //!
 //! - **exact** page-count and page-size differences (no tolerance), including
 //!   pages present in only one document, and
@@ -24,6 +25,10 @@
 //! The comparison is visual only: it does not track semantic or word-level
 //! changes, and small rendering/antialiasing differences may be flagged.
 //! Every report carries that statement in its `limitations` list.
+//!
+//! The user-facing guide (views, difference list, export, exact parameters,
+//! acceptance measurement, and limits) is `docs/compare.md` in the
+//! repository.
 
 pub mod detect;
 pub mod export;

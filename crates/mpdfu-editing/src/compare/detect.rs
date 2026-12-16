@@ -2,10 +2,11 @@
 //!
 //! ## Measurement method (the exact parameters are in [`super::model`])
 //!
-//! 1. Both pages are rendered at 150 dpi as RGBA8. Comparison happens on the
-//!    union canvas: the shorter page is treated as white (the renderer's page
-//!    background) outside its bounds, so identical content on pages of
-//!    different sizes does not produce spurious regions.
+//! 1. Both pages are rendered at 150 dpi in sRGB color as RGBA8 pixel
+//!    buffers. Comparison happens on the union canvas: the shorter page is
+//!    treated as white (the renderer's page background) outside its bounds,
+//!    so identical content on pages of different sizes does not produce
+//!    spurious regions.
 //! 2. A pixel is *different* when any of its R, G, B channels differs by more
 //!    than 16 (alpha is ignored: page backgrounds are opaque).
 //! 3. Differing pixels are grouped with an 8 px Chebyshev tolerance:
