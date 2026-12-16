@@ -1,0 +1,120 @@
+# Dependency policy (cargo-deny).
+#
+# Run locally:  cargo deny check
+# Run in CI:    .github/workflows/ci.yml installs cargo-deny and runs the
+#               same command. See docs/architecture.md ("Dependency
+#               policy") for the rationale and the helper-executable
+#               exception process.
+#
+# Summary:
+#   * Linked/bundled libraries: permissive licenses only (allow list below).
+#   * Weak-copyleft licenses (MPL-2.0, LGPL-*, EPL-2.0) are NOT allowed for
+#     linked libraries. They may only ever apply to a separate, unmodified
+#     helper executable that this project invokes as a subprocess and never
+#     links (statically or dynamically). cargo-deny cannot tell the two
+#     cases apart, so the default here is conservative: weak copyleft fails
+#     the check until a reviewer records a per-crate exception below.
+#   * No AGPL/GPL, proprietary, or unknown/unlicensed dependencies.
+#   * No network, telemetry, or self-update crates (bans below).
+
+[graph]
+# Check every target/feature combination present in Cargo.lock, not just
+# the host platform, so a license that only appears on another OS still
+# has to pass the policy.
+all-features = true
+
+[advisories]
+vulnerability = "deny"
+unmaintained = "warn"
+unsound = "warn"
+yanked = "warn"
+notice = "warn"
+
+[licenses]
+unlicensed = "deny"
+# Unknown/unclear SPDX expressions must not slip through.
+default = "deny"
+copyleft = "deny"
+confidence-threshold = 0.8
+# Permissive licenses allowed for linked/bundled libraries.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+# Explicitly denied even if some other clause would match. Weak-copyleft
+# entries here are the linked-library default; see the helper exception
+# process in docs/architecture.md before adding an exception.
+deny = [
+    { name = "AGPL-1.0-only", reason = "copyleft; never allow" },
+    { name = "AGPL-1.0-or-later", reason = "copyleft; never allow" },
+    { name = "AGPL-3.0-only", reason = "copyleft; never allow" },
+    { name = "AGPL-3.0-or-later", reason = "copyleft; never allow" },
+    { name = "GPL-1.0-only", reason = "copyleft; never allow" },
+    { name = "GPL-1.0-or-later", reason = "copyleft; never allow" },
+    { name = "GPL-2.0-only", reason = "copyleft; never allow" },
+    { name = "GPL-2.0-or-later", reason = "copyleft; never allow" },
+    { name = "GPL-3.0-only", reason = "copyleft; never allow" },
+    { name = "GPL-3.0-or-later", reason = "copyleft; never allow" },
+    { name = "LGPL-2.0-only", reason = "weak copyleft; helpers only, never linked" },
+    { name = "LGPL-2.0-or-later", reason = "weak copyleft; helpers only, never linked" },
+    { name = "LGPL-2.1-only", reason = "weak copyleft; helpers only, never linked" },
+    { name = "LGPL-2.1-or-later", reason = "weak copyleft; helpers only, never linked" },
+    { name = "LGPL-3.0-only", reason = "weak copyleft; helpers only, never linked" },
+    { name = "LGPL-3.0-or-later", reason = "weak copyleft; helpers only, never linked" },
+    { name = "MPL-1.0", reason = "weak copyleft; helpers only, never linked" },
+    { name = "MPL-1.1", reason = "weak copyleft; helpers only, never linked" },
+    { name = "MPL-2.0", reason = "weak copyleft; helpers only, never linked" },
+    { name = "MPL-2.0-no-copyleft-exception", reason = "weak copyleft; helpers only, never linked" },
+    { name = "EPL-1.0", reason = "weak copyleft; helpers only, never linked" },
+    { name = "EPL-2.0", reason = "weak copyleft; helpers only, never linked" },
+]
+# Per-crate exceptions go here ONLY through the reviewed helper-executable
+# process documented in docs/architecture.md. Example shape:
+# exceptions = [
+#     { allow = ["MPL-2.0"], name = "example-helper-crate",
+#       reason = "separate unmodified helper executable; never linked" },
+# ]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# Offline runtime rule: no networking, telemetry, or self-update crates
+# anywhere in the dependency graph.
+deny = [
+    { name = "reqwest", reason = "network crate; runtime must stay offline" },
+    { name = "ureq", reason = "network crate; runtime must stay offline" },
+    { name = "hyper", reason = "network crate; runtime must stay offline" },
+    { name = "curl", reason = "network crate; runtime must stay offline" },
+    { name = "curl-sys", reason = "network crate; runtime must stay offline" },
+    { name = "isahc", reason = "network crate; runtime must stay offline" },
+    { name = "attohttpc", reason = "network crate; runtime must stay offline" },
+    { name = "native-tls", reason = "network/TLS stack; runtime must stay offline" },
+    { name = "openssl", reason = "network/TLS stack; runtime must stay offline" },
+    { name = "openssl-sys", reason = "network/TLS stack; runtime must stay offline" },
+    { name = "sentry", reason = "telemetry crate; runtime must stay offline" },
+    { name = "sentry-core", reason = "telemetry crate; runtime must stay offline" },
+    { name = "opentelemetry", reason = "telemetry crate; runtime must stay offline" },
+    { name = "opentelemetry-api", reason = "telemetry crate; runtime must stay offline" },
+    { name = "self_update", reason = "self-update crate; runtime must stay offline" },
+    { name = "update-informer", reason = "update-check crate; runtime must stay offline" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
