@@ -143,7 +143,10 @@ impl PixelRect {
 
     /// Intersection-over-union with `other` in `0.0..=1.0`.
     ///
-    /// Returns `0.0` when both rectangles are empty.
+    /// Identical rectangles give `1.0`; disjoint (or merely edge-touching)
+    /// rectangles give `0.0`. Degenerate zero-area rectangles never
+    /// intersect anything, so the result is `0.0` whenever the union is
+    /// empty as well.
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
@@ -324,8 +327,11 @@ impl PageCountComparison {
     }
 }
 
-/// One page whose size differs between the documents (or exists on one
-/// side only).
+/// One page listed in the size entries: a page whose exact point size
+/// differs between the documents, or a page that exists on one side only.
+///
+/// `mismatch` is true only for the first case; one-sided pages carry the size
+/// of the side that exists and `mismatch == false`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageSizeEntry {
     /// 1-based page index.
@@ -449,5 +455,74 @@ impl CompareReport {
     /// Every region across all pages, in page then position order.
     pub fn regions(&self) -> impl Iterator<Item = &DiffRegion> {
         self.pages.iter().flat_map(|page| page.regions.iter())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PixelRect;
+
+    #[test]
+    fn iou_of_identical_rects_is_one() {
+        let rect = PixelRect::new(10, 10, 40, 30);
+        assert!((rect.iou(rect) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn iou_of_disjoint_rects_is_zero() {
+        let a = PixelRect::new(0, 0, 10, 10);
+        let b = PixelRect::new(20, 20, 10, 10);
+        assert!(a.iou(b).abs() < f64::EPSILON);
+        assert!(b.iou(a).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn iou_of_edge_touching_rects_is_zero() {
+        // They share only an edge: the intersection area is empty.
+        let a = PixelRect::new(0, 0, 10, 10);
+        let b = PixelRect::new(10, 0, 10, 10);
+        assert!(a.iou(b).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn iou_of_partial_overlap_matches_hand_computation() {
+        // a: 10x10 at (0,0); b: 10x10 at (5,0). Intersection 5x10 = 50,
+        // union 100 + 100 - 50 = 150 -> 1/3.
+        let a = PixelRect::new(0, 0, 10, 10);
+        let b = PixelRect::new(5, 0, 10, 10);
+        assert!((a.iou(b) - 1.0 / 3.0).abs() < 1e-12);
+        assert!((a.iou(b) - b.iou(a)).abs() < 1e-12, "IoU is symmetric");
+    }
+
+    #[test]
+    fn iou_of_a_contained_rect_is_the_area_ratio() {
+        let outer = PixelRect::new(0, 0, 20, 20); // 400 px
+        let inner = PixelRect::new(5, 5, 10, 10); // 100 px
+        assert!((outer.iou(inner) - 0.25).abs() < 1e-12);
+        assert!((inner.iou(outer) - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn iou_with_degenerate_rects_is_zero() {
+        let empty = PixelRect::new(5, 5, 0, 0);
+        let horizontal_line = PixelRect::new(0, 0, 10, 0);
+        let vertical_line = PixelRect::new(0, 0, 0, 10);
+        let solid = PixelRect::new(0, 0, 10, 10);
+        assert!(empty.iou(empty).abs() < f64::EPSILON);
+        assert!(empty.iou(solid).abs() < f64::EPSILON);
+        assert!(horizontal_line.iou(solid).abs() < f64::EPSILON);
+        assert!(vertical_line.iou(solid).abs() < f64::EPSILON);
+        assert!(solid.iou(horizontal_line).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn from_bounds_and_area_are_inclusive() {
+        let rect = PixelRect::from_bounds(10, 20, 19, 29);
+        assert_eq!(rect, PixelRect::new(10, 20, 10, 10));
+        assert_eq!(rect.area(), 100);
+        assert_eq!(rect.right(), 20);
+        assert_eq!(rect.bottom(), 30);
+        assert!(rect.contains(PixelRect::new(12, 22, 3, 3)));
+        assert!(!rect.contains(PixelRect::new(12, 22, 30, 3)));
     }
 }
