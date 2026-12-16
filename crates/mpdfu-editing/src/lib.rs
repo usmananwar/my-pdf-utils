@@ -12,11 +12,17 @@ pub mod cli;
 /// Visual document comparison: page rendering, difference regions,
 /// exact page-count/page-size reporting, and local report export.
 pub mod compare;
+/// Insert tools: watermarks, headers/footers, page numbers, content
+/// insertion, presets, batch runs, and flattening.
+pub mod insert;
 
 pub use cli::HANDLERS;
 pub use compare::{
     CompareObserver, CompareOutcome, CompareSession, CompareTask, NoopCompareObserver,
     compare_documents,
+};
+pub use insert::{
+    InsertForm, InsertJob, InsertOperation, InsertOutcome, InsertPresets, InsertTool, execute_job,
 };
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};

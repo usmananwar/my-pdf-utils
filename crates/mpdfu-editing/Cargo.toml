@@ -19,6 +19,11 @@ mpdfu-engine.workspace = true
 # same pins as the rest of the workspace.
 serde = { version = "=1.0.220", features = ["derive"] }
 serde_json = "=1.0.157"
+# PNG/JPEG decoding for inserted images and image watermarks (MIT OR
+# Apache-2.0). Only the two formats the tools document are enabled; the
+# version is the one already present in the workspace lock file, so the
+# dependency graph gains no new package.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 # Generated test fixtures only: a PDF writer for building original fixture
