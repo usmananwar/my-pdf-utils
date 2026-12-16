@@ -94,6 +94,9 @@ pub const IMPLEMENTED_VERBS: &[&str] = &[
     "insert",
     "form",
     "flatten",
+    "encrypt",
+    "decrypt",
+    "permissions",
 ];
 
 /// Flattened handler table across every domain, in aggregation order.
