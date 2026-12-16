@@ -80,12 +80,12 @@ fn faults_on_thirty_percent_of_items_leave_no_partial_outputs() -> Result<()> {
         assert_eq!(std::fs::read(path)?, b"%PDF-1.7 injected");
         assert!(!path.to_string_lossy().contains("partial"));
     }
-    let recorded = work_dirs
+    let observed_dirs = work_dirs
         .lock()
         .map(|dirs| dirs.clone())
         .unwrap_or_default();
-    assert!(!recorded.is_empty());
-    for work_dir in &recorded {
+    assert!(!observed_dirs.is_empty());
+    for work_dir in &observed_dirs {
         assert!(
             !work_dir.exists(),
             "scratch dir was not removed: {}",
