@@ -24,6 +24,7 @@ pub mod config;
 pub mod error;
 pub mod key_store;
 pub mod logging;
+pub mod naming;
 pub mod registry;
 
 pub use error::{MpdfuError, Result, not_implemented};
