@@ -8,8 +8,16 @@
 
 /// Domain-owned CLI handlers for the conversion verbs.
 pub mod cli;
+/// Headless virtual-printer job handling (`mpdfu-printer` helper).
+pub mod printer;
 
 pub use cli::HANDLERS;
+pub use printer::{
+    ColorMode, JobFormat, Orientation, PrintJobOptions, PrintScaling, PrinterPaper,
+    WatchPassOutcome, collision_safe_path, default_output_dir, options_from_cups_argv,
+    parse_cups_options, parse_print_options, process_job_bytes, process_job_file,
+    process_job_reader, process_watch_dir_once, process_watch_file, sanitize_stem,
+};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 

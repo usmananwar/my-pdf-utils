@@ -1,0 +1,74 @@
+*PPD-Adobe: "4.3"
+*FormatVersion: "4.3"
+*FileVersion: "1.0"
+*LanguageEncoding: UTF-8
+*LanguageVersion: English
+*Manufacturer: "My PDF Utils"
+*Product: "(My PDF Utils Virtual Printer)"
+*ModelName: "My PDF Utils Virtual Printer"
+*NickName: "My PDF Utils Virtual Printer"
+*PSVersion: "(3010.000) 0"
+*cupsVersion: 1.6
+*1284DeviceID: "MFG:My PDF Utils;MDL:Virtual Printer;"
+*DefaultPageSize: A4
+*DefaultHWMargins: 0 0 0 0
+*DefaultColorModel: RGB
+*DefaultOrientation: Portrait
+
+*% The mpdfu backend accepts PDF and plain text directly and parses the
+*% job options itself, so job data is passed through unchanged: no
+*% filter or interpreter runs between the application and the backend.
+*cupsFilter2: "application/pdf application/vnd.cups-pdf 0 -"
+*cupsFilter2: "text/plain application/vnd.cups-text 10 -"
+
+*OpenGroup: PageSize/Printing Options
+
+*OpenUI *PageSize: PickOne
+*OrderDependency: 30 AnySetup *PageSize
+*PageSize Letter: "<<>>setpagedevice"
+*PageSize Legal: "<<>>setpagedevice"
+*PageSize A4: "<<>>setpagedevice"
+*PageSize A3: "<<>>setpagedevice"
+*PageSize Tabloid: "<<>>setpagedevice"
+*PageSize Executive: "<<>>setpagedevice"
+*ClosingUI *PageSize: AnySetup
+
+*OpenUI *ColorModel: PickOne
+*OrderDependency: 50 AnySetup *ColorModel
+*ColorModel RGB/Color: "<<>>setpagedevice"
+*ColorModel Gray/Grayscale: "<<>>setpagedevice"
+*ClosingUI *ColorModel: AnySetup
+
+*OpenUI *Orientation: PickOne
+*OrderDependency: 70 AnySetup *Orientation
+*Orientation Portrait: "<<>>setpagedevice"
+*Orientation Landscape: "<<>>setpagedevice"
+*ClosingUI *Orientation: AnySetup
+
+*CloseGroup: PageSize
+
+*DefaultPageRegion: A4
+*PageRegion Letter: "<<>>setpagedevice"
+*PageRegion Legal: "<<>>setpagedevice"
+*PageRegion A4: "<<>>setpagedevice"
+*PageRegion A3: "<<>>setpagedevice"
+*PageRegion Tabloid: "<<>>setpagedevice"
+*PageRegion Executive: "<<>>setpagedevice"
+
+*DefaultHWMargins: 0 0 0 0
+*HWMargins Letter: 0 0 0 0
+*HWMargins Legal: 0 0 0 0
+*HWMargins A4: 0 0 0 0
+*HWMargins A3: 0 0 0 0
+*HWMargins Tabloid: 0 0 0 0
+*HWMargins Executive: 0 0 0 0
+
+*DefaultPaperDimension: A4
+*PaperDimension Letter: "612 792"
+*PaperDimension Legal: "612 1008"
+*PaperDimension A4: "595 842"
+*PaperDimension A3: "842 1191"
+*PaperDimension Tabloid: "792 1224"
+*PaperDimension Executive: "522 756"
+
+*EndOfFile: True
