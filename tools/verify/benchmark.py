@@ -172,12 +172,16 @@ def measure(
         timed_out = True
     except OSError as exc:
         code = -1
+        launch_error = str(exc)
+    else:
+        launch_error = ""
     elapsed = time.perf_counter() - start
     return {
         "seconds": round(elapsed, 4),
         "peak_rss_kib": peak_rss_after(before),
         "exit_code": code,
         "timed_out": timed_out,
+        "launch_error": launch_error,
     }
 
 
@@ -268,10 +272,13 @@ def run_suite(
             samples: list[float] = []
             rss_values: list[int] = []
             codes: list[int] = []
+            launch_errors: list[str] = []
             for _ in range(repetitions):
                 sample = measure(command, timeout, work)
                 samples.append(sample["seconds"])
                 codes.append(sample["exit_code"])
+                if sample["launch_error"]:
+                    launch_errors.append(sample["launch_error"])
                 if sample["peak_rss_kib"] is not None:
                     rss_values.append(sample["peak_rss_kib"])
             summary = stats(samples)
@@ -285,7 +292,8 @@ def run_suite(
                 f"benchmark/{name}",
                 status,
                 f"median {summary['median_s']}s (budget {budget}s, mode={mode}), "
-                f"exit codes={codes}",
+                f"exit codes={codes}"
+                + (f"; launch errors={launch_errors[:1]}" if launch_errors else ""),
                 statistics=summary,
                 budget_s=budget,
                 peak_rss_kib=max(rss_values) if rss_values else None,
@@ -375,7 +383,9 @@ def main(argv: list[str] | None = None) -> int:
     report = Report("benchmark")
     report.metadata["mode"] = args.mode
     report.metadata["machine"] = machine_info()
-    binary = args.mpdfu
+    # Resolve before any child process is started with a different cwd: the
+    # benchmark intentionally runs commands from a temporary work directory.
+    binary = str(pathlib.Path(args.mpdfu).resolve())
     if not pathlib.Path(binary).is_file():
         report.fail("binary", f"not found: {binary}")
         return report.finish(str(out / "benchmark-summary.json"))
