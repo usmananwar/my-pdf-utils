@@ -98,7 +98,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Quality harnesses (fixtures, contract, offline, security, SBOM)
+      - name: Quality harnesses (fixtures, contract, equivalence, offline, security, SBOM)
         shell: bash
         run: |
           set -euo pipefail
@@ -114,6 +114,8 @@ jobs:
             --self-test --report-json "$QA_OUT/offline.json"
           python tools/verify/contract_suite.py \
             --mpdfu "$CLI" --report-json "$QA_OUT/contract.json"
+          python tools/verify/equivalence_suite.py \
+            --report-json "$QA_OUT/equivalence.json"
           python tools/verify/security_suite.py \
             --mpdfu "$CLI" --skip-cargo --fuzz-count 120 --timeout 5 \
             --report-json "$QA_OUT/security.json"
@@ -125,3 +127,14 @@ jobs:
           python tools/verify/sbom_audit.py \
             --out "$QA_OUT/sbom" --self-test --report-json "$QA_OUT/sbom.json"
           python tools/verify/docs_links.py --report-json "$QA_OUT/docs-links.json"
+
+      # Runtime offline check. The harness probes unshare -n and sudo -n
+      # unshare -n; if namespace privileges are unavailable it reports PENDING
+      # rather than failing the job, and still runs the suite with dead-end
+      # proxy variables. Static audit and its injection test remain mandatory.
+      - name: Offline runtime audit (Linux, egress-blocked when supported)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python tools/verify/offline_audit.py --runtime --runtime-timeout 900 \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa/offline-runtime.json"
