@@ -26,7 +26,12 @@ use eframe::egui;
 use mpdfu_editing::compare::model::{
     COMPARE_DPI, CompareReport, DiffRegion, PageDimensions, PageSide, PageStatus, PixelRect,
 };
+use mpdfu_editing::insert::controller::InsertForm;
+use mpdfu_editing::insert::model::{InsertObserver, InsertOperation, InsertOutcome, InsertTool};
+use mpdfu_editing::insert::ops::execute_job;
+use mpdfu_editing::insert::presets::InsertPresets;
 use mpdfu_editing::{CompareObserver, CompareOutcome, CompareSession, CompareTask};
+use mpdfu_engine::{LinkHighlight, StandardFont, TextPreset};
 use mpdfu_runtime::atomic_io::{WriteOptions, write_atomic_with};
 use mpdfu_runtime::error::ErrorCategory;
 use mpdfu_runtime::{MpdfuError, Result, ScreenSpec};
@@ -38,6 +43,9 @@ use crate::screens::{ScreenContext, ScreenRegistry, ScreenView};
 
 /// Shared slot the worker fills with its result before finishing.
 type SharedOutcome = Arc<Mutex<Option<Result<CompareOutcome>>>>;
+
+/// Shared slot for a finished Insert job.
+type SharedInsertOutcome = Arc<Mutex<Option<Result<InsertOutcome>>>>;
 
 /// Zoom limits for the page views.
 const MIN_ZOOM: f32 = 0.25;
@@ -61,6 +69,16 @@ pub enum CompareView {
     SideBySide,
     /// Both pages drawn on top of each other, right page at the opacity.
     Overlay,
+}
+
+/// Which workspace of the editing screen is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditingMode {
+    /// Visual document comparison.
+    #[default]
+    Compare,
+    /// Insert tools (watermark, header/footer, page numbers, content, flatten).
+    Insert,
 }
 
 /// Raw text fields of the compare form.
@@ -213,6 +231,31 @@ impl JobCompareObserver {
     }
 }
 
+/// Worker-side observer bridging Insert progress to a GUI job.
+struct JobInsertObserver {
+    ctx: JobContext,
+}
+
+impl InsertObserver for JobInsertObserver {
+    fn progress(&mut self, done: u32, total: u32, _message: &str) {
+        self.ctx.progress(done, total);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.ctx.is_cancelled()
+    }
+}
+
+impl JobInsertObserver {
+    fn finish(self, terminal: Terminal) {
+        match terminal {
+            Terminal::Succeeded => self.ctx.succeed(),
+            Terminal::Cancelled => self.ctx.cancelled(),
+            Terminal::Failed(message) => self.ctx.fail(message),
+        }
+    }
+}
+
 /// The editing screen, hosting the visual compare workspace.
 #[derive(Debug)]
 pub struct EditingScreen {
@@ -234,6 +277,17 @@ pub struct EditingScreen {
     textures: Option<PageTextures>,
     export_path: String,
     export_status: Option<ExportStatus>,
+    // ---- Insert workspace ----
+    mode: EditingMode,
+    insert_form: InsertForm,
+    insert_job: Option<JobId>,
+    insert_shared: Option<SharedInsertOutcome>,
+    insert_outcome: Option<InsertOutcome>,
+    insert_error: Option<ErrorReport>,
+    insert_cancelled: bool,
+    insert_presets: InsertPresets,
+    insert_recent: Vec<InsertOperation>,
+    insert_status: Option<String>,
 }
 
 impl EditingScreen {
@@ -259,6 +313,16 @@ impl EditingScreen {
             textures: None,
             export_path: String::new(),
             export_status: None,
+            mode: EditingMode::default(),
+            insert_form: InsertForm::default(),
+            insert_job: None,
+            insert_shared: None,
+            insert_outcome: None,
+            insert_error: None,
+            insert_cancelled: false,
+            insert_presets: InsertPresets::from_env(),
+            insert_recent: Vec::new(),
+            insert_status: None,
         }
     }
 
@@ -364,6 +428,125 @@ impl EditingScreen {
     fn request_cancel(&mut self) {
         if let Some(id) = self.job {
             self.jobs.request_cancel(id);
+        }
+    }
+
+    // ---- insert job plumbing --------------------------------------------
+
+    fn poll_insert_job(&mut self) {
+        self.jobs.poll();
+        let Some(id) = self.insert_job else {
+            return;
+        };
+        let Some(status) = self.jobs.get(id).map(Job::status) else {
+            return;
+        };
+        if !status.is_terminal() {
+            return;
+        }
+        let result = self
+            .insert_shared
+            .take()
+            .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+        self.insert_job = None;
+        match result {
+            Some(Ok(outcome)) => {
+                self.insert_outcome = Some(outcome);
+                self.insert_error = None;
+                self.insert_cancelled = false;
+                self.refresh_insert_recent();
+            }
+            Some(Err(error)) if error.category() == ErrorCategory::Cancelled => {
+                self.insert_cancelled = true;
+                self.insert_error = None;
+            }
+            Some(Err(error)) => {
+                self.insert_cancelled = false;
+                self.insert_error =
+                    Some(ErrorReport::from_error(&error, t(TextId::INSERT_JOB_LABEL)));
+            }
+            None => {}
+        }
+    }
+
+    fn start_insert(&mut self) {
+        let job = match self.insert_form.job() {
+            Ok(job) => job,
+            Err(error) => {
+                self.insert_error =
+                    Some(ErrorReport::from_error(&error, t(TextId::INSERT_JOB_LABEL)));
+                return;
+            }
+        };
+        let context = self.insert_form.context();
+        self.insert_outcome = None;
+        self.insert_error = None;
+        self.insert_cancelled = false;
+        let shared: SharedInsertOutcome = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let id = self.jobs.spawn(t(TextId::INSERT_JOB_LABEL), move |ctx| {
+            let mut observer = JobInsertObserver { ctx };
+            let result = execute_job(&job, &context, &mut observer);
+            let terminal = match &result {
+                Ok(_) => Terminal::Succeeded,
+                Err(error) if error.category() == ErrorCategory::Cancelled => Terminal::Cancelled,
+                Err(error) => Terminal::Failed(error.to_string()),
+            };
+            if let Ok(mut guard) = worker_slot.lock() {
+                *guard = Some(result);
+            }
+            observer.finish(terminal);
+        });
+        self.insert_shared = Some(shared);
+        self.insert_job = Some(id);
+    }
+
+    fn request_insert_cancel(&mut self) {
+        if let Some(id) = self.insert_job {
+            self.jobs.request_cancel(id);
+        }
+    }
+
+    fn save_insert_preset(&mut self) {
+        let name = self.insert_form.preset_name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let result = self
+            .insert_form
+            .operation()
+            .and_then(|operation| self.insert_presets.save(&name, &operation));
+        self.insert_status = Some(match result {
+            Ok(()) => t_args(TextId::INSERT_PRESET_SAVED, &[("name", &name)]),
+            Err(error) => error.to_string(),
+        });
+    }
+
+    fn load_insert_preset(&mut self) {
+        let name = self.insert_form.preset_name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        match self.insert_presets.load(&name) {
+            Ok(Some(operation)) => {
+                self.insert_form.apply_operation(&operation);
+                self.insert_status = Some(t_args(TextId::INSERT_PRESET_LOADED, &[("name", &name)]));
+            }
+            Ok(None) => {
+                self.insert_status =
+                    Some(t_args(TextId::INSERT_PRESET_MISSING, &[("name", &name)]));
+            }
+            Err(error) => self.insert_status = Some(error.to_string()),
+        }
+    }
+
+    fn refresh_insert_recent(&mut self) {
+        self.insert_recent = self.insert_presets.recent().unwrap_or_default();
+    }
+
+    fn load_recent_operation(&mut self, index: usize) {
+        if let Some(operation) = self.insert_recent.get(index).cloned() {
+            self.insert_form.apply_operation(&operation);
         }
     }
 
@@ -782,26 +965,646 @@ impl EditingScreen {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Insert workspace rendering
+// ---------------------------------------------------------------------------
+
+/// Every placement preset, in reading order.
+const POSITIONS: [TextPreset; 9] = [
+    TextPreset::TopLeft,
+    TextPreset::TopCenter,
+    TextPreset::TopRight,
+    TextPreset::MiddleLeft,
+    TextPreset::Center,
+    TextPreset::MiddleRight,
+    TextPreset::BottomLeft,
+    TextPreset::BottomCenter,
+    TextPreset::BottomRight,
+];
+
+/// Localized label of a tool.
+fn tool_label(tool: InsertTool) -> String {
+    t(match tool {
+        InsertTool::Watermark => TextId::INSERT_TOOL_WATERMARK,
+        InsertTool::HeaderFooter => TextId::INSERT_TOOL_HEADER_FOOTER,
+        InsertTool::PageNumbers => TextId::INSERT_TOOL_PAGE_NUMBERS,
+        InsertTool::InsertPages => TextId::INSERT_TOOL_INSERT_PAGES,
+        InsertTool::InsertImage => TextId::INSERT_TOOL_INSERT_IMAGE,
+        InsertTool::InsertLink => TextId::INSERT_TOOL_INSERT_LINK,
+        InsertTool::Flatten => TextId::INSERT_TOOL_FLATTEN,
+    })
+    .to_owned()
+}
+
+fn position_label(preset: TextPreset) -> String {
+    t(match preset {
+        TextPreset::TopLeft => TextId::INSERT_POSITION_TOP_LEFT,
+        TextPreset::TopCenter => TextId::INSERT_POSITION_TOP_CENTER,
+        TextPreset::TopRight => TextId::INSERT_POSITION_TOP_RIGHT,
+        TextPreset::MiddleLeft => TextId::INSERT_POSITION_MIDDLE_LEFT,
+        TextPreset::Center => TextId::INSERT_POSITION_CENTER,
+        TextPreset::MiddleRight => TextId::INSERT_POSITION_MIDDLE_RIGHT,
+        TextPreset::BottomLeft => TextId::INSERT_POSITION_BOTTOM_LEFT,
+        TextPreset::BottomCenter => TextId::INSERT_POSITION_BOTTOM_CENTER,
+        TextPreset::BottomRight => TextId::INSERT_POSITION_BOTTOM_RIGHT,
+    })
+    .to_owned()
+}
+
+fn font_label(font: StandardFont) -> String {
+    t(match font {
+        StandardFont::Helvetica => TextId::INSERT_FONT_HELVETICA,
+        StandardFont::HelveticaBold => TextId::INSERT_FONT_HELVETICA_BOLD,
+        StandardFont::HelveticaOblique => TextId::INSERT_FONT_HELVETICA_OBLIQUE,
+        StandardFont::TimesRoman => TextId::INSERT_FONT_TIMES,
+        StandardFont::TimesBold => TextId::INSERT_FONT_TIMES_BOLD,
+        StandardFont::TimesItalic => TextId::INSERT_FONT_TIMES_ITALIC,
+        StandardFont::Courier => TextId::INSERT_FONT_COURIER,
+        StandardFont::CourierBold => TextId::INSERT_FONT_COURIER_BOLD,
+    })
+    .to_owned()
+}
+
+fn highlight_label(highlight: LinkHighlight) -> String {
+    t(match highlight {
+        LinkHighlight::None => TextId::INSERT_HIGHLIGHT_NONE,
+        LinkHighlight::Invert => TextId::INSERT_HIGHLIGHT_INVERT,
+        LinkHighlight::Outline => TextId::INSERT_HIGHLIGHT_OUTLINE,
+        LinkHighlight::Push => TextId::INSERT_HIGHLIGHT_PUSH,
+    })
+    .to_owned()
+}
+
+fn position_combo(ui: &mut egui::Ui, id: &str, value: &mut TextPreset) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(position_label(*value))
+        .show_ui(ui, |ui| {
+            for preset in POSITIONS {
+                ui.selectable_value(value, preset, position_label(preset));
+            }
+        });
+}
+
+fn font_combo(ui: &mut egui::Ui, id: &str, value: &mut StandardFont) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(font_label(*value))
+        .show_ui(ui, |ui| {
+            for font in mpdfu_editing::insert::ops::FONT_CHOICES {
+                ui.selectable_value(value, *font, font_label(*font));
+            }
+        });
+}
+
+fn highlight_combo(ui: &mut egui::Ui, id: &str, value: &mut LinkHighlight) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(highlight_label(*value))
+        .show_ui(ui, |ui| {
+            for highlight in mpdfu_editing::insert::ops::HIGHLIGHT_CHOICES {
+                ui.selectable_value(value, *highlight, highlight_label(*highlight));
+            }
+        });
+}
+
+fn alignment_combo(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut mpdfu_editing::insert::model::TextAlignment,
+) {
+    use mpdfu_editing::insert::model::TextAlignment;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(match *value {
+            TextAlignment::Left => t(TextId::INSERT_ALIGN_LEFT),
+            TextAlignment::Center => t(TextId::INSERT_ALIGN_CENTER),
+            TextAlignment::Right => t(TextId::INSERT_ALIGN_RIGHT),
+        })
+        .show_ui(ui, |ui| {
+            for (option, label) in [
+                (TextAlignment::Left, TextId::INSERT_ALIGN_LEFT),
+                (TextAlignment::Center, TextId::INSERT_ALIGN_CENTER),
+                (TextAlignment::Right, TextId::INSERT_ALIGN_RIGHT),
+            ] {
+                ui.selectable_value(value, option, t(label));
+            }
+        });
+}
+
+fn color_row(ui: &mut egui::Ui, id: &str, color: &mut [f64; 3]) {
+    ui.horizontal(|ui| {
+        ui.label(t(TextId::INSERT_COLOR));
+        ui.push_id(id, |ui| {
+            for (index, label) in [
+                TextId::INSERT_COLOR_R,
+                TextId::INSERT_COLOR_G,
+                TextId::INSERT_COLOR_B,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.add(
+                    egui::DragValue::new(&mut color[index])
+                        .speed(0.01)
+                        .range(0.0..=1.0)
+                        .prefix(format!("{}: ", t(label))),
+                );
+            }
+        });
+    });
+}
+
+fn font_size_row(ui: &mut egui::Ui, id: &str, size: &mut f64) {
+    ui.label(t(TextId::INSERT_SIZE));
+    ui.push_id(id, |ui| {
+        ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=1000.0));
+    });
+}
+
+impl EditingScreen {
+    fn render_mode_selector(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::EDITING_MODE));
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Compare,
+                t(TextId::EDITING_MODE_COMPARE),
+            );
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Insert,
+                t(TextId::EDITING_MODE_INSERT),
+            );
+        });
+    }
+
+    fn render_compare(&mut self, ui: &mut egui::Ui) {
+        ui.label(t(TextId::COMPARE_SUBTITLE));
+        ui.separator();
+        self.render_inputs(ui);
+        self.render_actions(ui);
+        self.render_status(ui);
+        self.render_summary(ui);
+        if self.report.is_some() {
+            self.render_view_controls(ui);
+            self.render_view(ui);
+            self.render_difference_list(ui);
+            self.render_export(ui);
+        }
+        Self::render_help(ui);
+    }
+
+    fn render_insert_inputs(&mut self, ui: &mut egui::Ui) {
+        ui.heading(t(TextId::INSERT_INPUTS));
+        ui.add(
+            egui::TextEdit::multiline(&mut self.insert_form.inputs)
+                .hint_text(t(TextId::INSERT_INPUTS_HINT))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::INSERT_PASSWORD));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.insert_form.password)
+                    .password(true)
+                    .hint_text(t(TextId::INSERT_PASSWORD_HINT)),
+            );
+        });
+    }
+
+    fn render_insert_tool_selector(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::INSERT_TOOL));
+            for tool in InsertTool::ALL {
+                ui.selectable_value(&mut self.insert_form.tool, *tool, tool_label(*tool));
+            }
+        });
+    }
+
+    fn render_insert_watermark(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_watermark_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_TEXT));
+                ui.text_edit_singleline(&mut self.insert_form.watermark_text);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_IMAGE));
+                ui.text_edit_singleline(&mut self.insert_form.watermark_image);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.watermark_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_POSITION));
+                position_combo(ui, "wm_position", &mut self.insert_form.watermark_position);
+                ui.end_row();
+                font_size_row(ui, "wm_size", &mut self.insert_form.watermark_size);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_FONT));
+                font_combo(ui, "wm_font", &mut self.insert_form.watermark_font);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_OPACITY));
+                ui.add(egui::Slider::new(
+                    &mut self.insert_form.watermark_opacity,
+                    0.0..=1.0,
+                ));
+                ui.end_row();
+                ui.label(t(TextId::INSERT_ROTATION));
+                ui.add(
+                    egui::DragValue::new(&mut self.insert_form.watermark_rotation)
+                        .speed(1.0)
+                        .range(-360.0..=360.0),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_SCALE));
+                ui.add(egui::Slider::new(
+                    &mut self.insert_form.watermark_scale,
+                    0.05..=1.0,
+                ));
+                ui.end_row();
+            });
+        color_row(ui, "wm_color", &mut self.insert_form.watermark_color);
+    }
+
+    fn render_insert_header_footer(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_header_footer_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_HEADER));
+                ui.text_edit_singleline(&mut self.insert_form.header);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_FOOTER));
+                ui.text_edit_singleline(&mut self.insert_form.footer);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.header_footer_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_ALIGN));
+                alignment_combo(
+                    ui,
+                    "hf_align",
+                    &mut self.insert_form.header_footer_alignment,
+                );
+                ui.end_row();
+                font_size_row(ui, "hf_size", &mut self.insert_form.header_footer_size);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_FONT));
+                font_combo(ui, "hf_font", &mut self.insert_form.header_footer_font);
+                ui.end_row();
+                for (label, value) in [
+                    (
+                        TextId::INSERT_MARGIN_TOP,
+                        &mut self.insert_form.header_footer_margin_top,
+                    ),
+                    (
+                        TextId::INSERT_MARGIN_BOTTOM,
+                        &mut self.insert_form.header_footer_margin_bottom,
+                    ),
+                    (
+                        TextId::INSERT_MARGIN_LEFT,
+                        &mut self.insert_form.header_footer_margin_left,
+                    ),
+                    (
+                        TextId::INSERT_MARGIN_RIGHT,
+                        &mut self.insert_form.header_footer_margin_right,
+                    ),
+                ] {
+                    ui.label(t(label));
+                    ui.add(egui::DragValue::new(value).speed(1.0).range(0.0..=1000.0));
+                    ui.end_row();
+                }
+            });
+        color_row(ui, "hf_color", &mut self.insert_form.header_footer_color);
+    }
+
+    fn render_insert_page_numbers(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_page_numbers_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_NUMBER_FORMAT));
+                ui.text_edit_singleline(&mut self.insert_form.number_format);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_NUMBER_START));
+                ui.add(
+                    egui::DragValue::new(&mut self.insert_form.number_start).range(1..=u32::MAX),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_POSITION));
+                position_combo(ui, "pn_position", &mut self.insert_form.number_position);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.number_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                font_size_row(ui, "pn_size", &mut self.insert_form.number_size);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_FONT));
+                font_combo(ui, "pn_font", &mut self.insert_form.number_font);
+                ui.end_row();
+            });
+        color_row(ui, "pn_color", &mut self.insert_form.number_color);
+    }
+
+    fn render_insert_pages(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_pages_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_SOURCE));
+                ui.text_edit_singleline(&mut self.insert_form.insert_source);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_SOURCE_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.insert_source_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_INSERT_POSITION));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.insert_position)
+                        .hint_text(t(TextId::INSERT_POSITION_HINT)),
+                );
+                ui.end_row();
+            });
+    }
+
+    fn render_insert_image(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_image_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_IMAGE));
+                ui.text_edit_singleline(&mut self.insert_form.insert_image);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.insert_image_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_POSITION));
+                position_combo(
+                    ui,
+                    "ii_position",
+                    &mut self.insert_form.insert_image_placement,
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_WIDTH));
+                ui.text_edit_singleline(&mut self.insert_form.insert_image_width);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_HEIGHT));
+                ui.text_edit_singleline(&mut self.insert_form.insert_image_height);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_OPACITY));
+                ui.add(egui::Slider::new(
+                    &mut self.insert_form.insert_image_opacity,
+                    0.0..=1.0,
+                ));
+                ui.end_row();
+            });
+    }
+
+    fn render_insert_link(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("insert_link_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_URL));
+                ui.text_edit_singleline(&mut self.insert_form.link_url);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_REGION));
+                ui.text_edit_singleline(&mut self.insert_form.link_region);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_LINK_TEXT));
+                ui.text_edit_singleline(&mut self.insert_form.link_text);
+                ui.end_row();
+                ui.label(t(TextId::INSERT_PAGES));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.link_pages)
+                        .hint_text(t(TextId::INSERT_PAGES_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_BORDER_WIDTH));
+                ui.add(
+                    egui::DragValue::new(&mut self.insert_form.link_border_width)
+                        .speed(0.1)
+                        .range(0.0..=100.0),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_HIGHLIGHT));
+                highlight_combo(ui, "il_highlight", &mut self.insert_form.link_highlight);
+                ui.end_row();
+            });
+        color_row(ui, "il_color", &mut self.insert_form.link_border_color);
+        ui.checkbox(
+            &mut self.insert_form.link_flatten,
+            t(TextId::INSERT_FLATTEN_LINKS),
+        );
+    }
+
+    fn render_insert_flatten(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.insert_form.flatten_forms, t(TextId::INSERT_FORMS));
+        ui.checkbox(
+            &mut self.insert_form.flatten_annotations,
+            t(TextId::INSERT_ANNOTATIONS),
+        );
+        ui.checkbox(&mut self.insert_form.flatten_links, t(TextId::INSERT_LINKS));
+        ui.checkbox(
+            &mut self.insert_form.flatten_confirmed,
+            t(TextId::INSERT_FLATTEN_CONFIRM),
+        );
+    }
+
+    fn render_insert_output(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::INSERT_OUTPUT));
+        egui::Grid::new("insert_output_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::INSERT_OUT_DIR));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.out_dir)
+                        .hint_text(t(TextId::INSERT_OUT_DIR_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::INSERT_OUTPUT));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.insert_form.output)
+                        .hint_text(t(TextId::INSERT_OUTPUT_HINT)),
+                );
+                ui.end_row();
+            });
+        ui.checkbox(&mut self.insert_form.overwrite, t(TextId::INSERT_OVERWRITE));
+        ui.checkbox(&mut self.insert_form.dry_run, t(TextId::INSERT_DRY_RUN));
+        if self.insert_form.tool != InsertTool::Flatten {
+            ui.checkbox(&mut self.insert_form.flatten, t(TextId::INSERT_FLATTEN));
+        }
+    }
+
+    fn render_insert_presets(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::INSERT_PRESETS));
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::INSERT_PRESET_NAME));
+            ui.text_edit_singleline(&mut self.insert_form.preset_name);
+            if ui.button(t(TextId::INSERT_PRESET_SAVE)).clicked() {
+                self.save_insert_preset();
+            }
+            if ui.button(t(TextId::INSERT_PRESET_LOAD)).clicked() {
+                self.load_insert_preset();
+            }
+        });
+        if let Some(status) = &self.insert_status {
+            ui.label(status);
+        }
+        let mut clicked: Option<usize> = None;
+        ui.collapsing(t(TextId::INSERT_RECENT), |ui| {
+            if self.insert_recent.is_empty() {
+                ui.label(t(TextId::INSERT_NO_RECENT));
+                return;
+            }
+            for (index, operation) in self.insert_recent.iter().enumerate() {
+                if ui
+                    .selectable_label(false, tool_label(operation.tool()))
+                    .clicked()
+                {
+                    clicked = Some(index);
+                }
+            }
+        });
+        if let Some(index) = clicked {
+            self.load_recent_operation(index);
+        }
+    }
+
+    fn render_insert_preview(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::INSERT_PREVIEW));
+        let preview = self.insert_form.preview(
+            &mpdfu_editing::insert::text::SystemClock,
+            u32::try_from(self.insert_form.input_paths().len())
+                .unwrap_or(1)
+                .max(1),
+        );
+        ui.label(egui::RichText::new(preview).monospace());
+        ui.label(egui::RichText::new(t(TextId::INSERT_PREVIEW_NOTE)).weak());
+    }
+
+    fn render_insert_actions(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            let run = ui.add_enabled(
+                self.insert_job.is_none(),
+                egui::Button::new(t(TextId::INSERT_RUN)),
+            );
+            if run.clicked() {
+                self.start_insert();
+            }
+            let cancel = ui.add_enabled(
+                self.insert_job.is_some(),
+                egui::Button::new(t(TextId::INSERT_CANCEL)),
+            );
+            if cancel.clicked() {
+                self.request_insert_cancel();
+            }
+        });
+        match self.insert_job.and_then(|id| self.jobs.get(id)) {
+            Some(job) => match job.progress() {
+                JobProgress::Determinate { done, total } => {
+                    let fraction = job.progress().fraction().unwrap_or(0.0);
+                    ui.add(egui::ProgressBar::new(fraction).text(t_args(
+                        TextId::JOBS_PROGRESS,
+                        &[("done", &done.to_string()), ("total", &total.to_string())],
+                    )));
+                }
+                JobProgress::Indeterminate => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t(TextId::JOBS_INDETERMINATE));
+                    });
+                }
+            },
+            None => {
+                ui.label(egui::RichText::new(t(TextId::INSERT_IDLE)).weak());
+            }
+        }
+    }
+
+    fn render_insert_status(&mut self, ui: &mut egui::Ui) {
+        if self.insert_cancelled {
+            ui.label(t(TextId::INSERT_CANCELLED));
+        }
+        if let Some(error) = &self.insert_error {
+            ui.label(egui::RichText::new(t(error.title)).strong());
+            ui.label(&error.cause);
+            ui.label(&error.next_action);
+            ui.collapsing(t(TextId::ERROR_DETAILS), |ui| {
+                ui.code(&error.technical);
+            });
+        }
+        let Some(outcome) = &self.insert_outcome else {
+            return;
+        };
+        ui.separator();
+        ui.heading(t(TextId::INSERT_RESULT));
+        ui.label(&outcome.summary);
+        if outcome.planned {
+            ui.label(t(TextId::INSERT_PLAN_ONLY));
+        }
+        ui.label(t(TextId::INSERT_OUTPUTS));
+        if outcome.outputs.is_empty() {
+            ui.label(t(TextId::INSERT_NO_OUTPUTS));
+        } else {
+            for output in &outcome.outputs {
+                ui.label(output.display().to_string());
+            }
+        }
+        if !outcome.warnings.is_empty() {
+            ui.label(t(TextId::INSERT_WARNINGS));
+            for warning in &outcome.warnings {
+                ui.label(warning);
+            }
+        }
+    }
+
+    fn render_insert(&mut self, ui: &mut egui::Ui) {
+        ui.label(t(TextId::INSERT_SUBTITLE));
+        ui.separator();
+        self.render_insert_inputs(ui);
+        self.render_insert_tool_selector(ui);
+        ui.separator();
+        match self.insert_form.tool {
+            InsertTool::Watermark => self.render_insert_watermark(ui),
+            InsertTool::HeaderFooter => self.render_insert_header_footer(ui),
+            InsertTool::PageNumbers => self.render_insert_page_numbers(ui),
+            InsertTool::InsertPages => self.render_insert_pages(ui),
+            InsertTool::InsertImage => self.render_insert_image(ui),
+            InsertTool::InsertLink => self.render_insert_link(ui),
+            InsertTool::Flatten => self.render_insert_flatten(ui),
+        }
+        self.render_insert_output(ui);
+        self.render_insert_presets(ui);
+        self.render_insert_preview(ui);
+        self.render_insert_actions(ui);
+        self.render_insert_status(ui);
+    }
+}
+
 impl ScreenView for EditingScreen {
     fn render(&mut self, ui: &mut egui::Ui, _ctx: &mut ScreenContext<'_>) {
         self.poll_job();
+        self.poll_insert_job();
         egui::ScrollArea::vertical()
-            .id_salt("editing_compare_scroll")
+            .id_salt("editing_scroll")
             .show(ui, |ui| {
                 ui.heading(self.spec.title);
-                ui.label(t(TextId::COMPARE_SUBTITLE));
+                self.render_mode_selector(ui);
                 ui.separator();
-                self.render_inputs(ui);
-                self.render_actions(ui);
-                self.render_status(ui);
-                self.render_summary(ui);
-                if self.report.is_some() {
-                    self.render_view_controls(ui);
-                    self.render_view(ui);
-                    self.render_difference_list(ui);
-                    self.render_export(ui);
+                match self.mode {
+                    EditingMode::Compare => self.render_compare(ui),
+                    EditingMode::Insert => self.render_insert(ui),
                 }
-                Self::render_help(ui);
             });
     }
 }
@@ -1144,8 +1947,8 @@ impl EditingScreen {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompareView, DiffEntry, EditingScreen, ExportStatus, entries_from_report, entry_label,
-        write_report,
+        CompareView, DiffEntry, EditingMode, EditingScreen, ExportStatus, InsertPresets,
+        InsertTool, entries_from_report, entry_label, write_report,
     };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
@@ -1609,5 +2412,135 @@ mod tests {
         ] {
             assert!(!t(id).trim().is_empty());
         }
+    }
+
+    // ---- Insert workspace ------------------------------------------------
+
+    /// Poll the insert job bridge until the job is terminal.
+    fn wait_for_insert_job(screen: &mut EditingScreen) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while screen.insert_job.is_some() && std::time::Instant::now() < deadline {
+            screen.poll_insert_job();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn every_insert_tool_renders_headlessly() {
+        let mut screen = screen();
+        screen.mode = EditingMode::Insert;
+        for tool in InsertTool::ALL {
+            screen.insert_form.tool = *tool;
+            render(&mut screen);
+        }
+        // Flatten shows the destructive confirmation control.
+        screen.insert_form.tool = InsertTool::Flatten;
+        render(&mut screen);
+    }
+
+    #[test]
+    fn insert_watermark_job_completes_and_shows_the_result() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("input.pdf");
+        std::fs::write(&input, raw_pdf("0 0 0", 2))?;
+        let out = tempfile::tempdir()?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Insert;
+        screen.insert_form.inputs = input.display().to_string();
+        screen.insert_form.watermark_text = "GUI-MARK".to_owned();
+        screen.insert_form.out_dir = out.path().display().to_string();
+        screen.start_insert();
+        assert!(screen.insert_job.is_some(), "the tool must run as a job");
+        wait_for_insert_job(&mut screen);
+        assert!(
+            screen.insert_outcome.is_some(),
+            "worker result must be installed; error: {:?}",
+            screen.insert_error
+        );
+        let outcome = screen.insert_outcome.as_ref().ok_or("missing outcome")?;
+        assert_eq!(outcome.outputs.len(), 1);
+        assert!(outcome.outputs[0].is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn insert_job_cancels_cleanly() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("cancel.pdf");
+        std::fs::write(&input, raw_pdf("0 0 0", 40))?;
+        let out = tempfile::tempdir()?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Insert;
+        screen.insert_form.inputs = input.display().to_string();
+        screen.insert_form.out_dir = out.path().display().to_string();
+        screen.insert_form.watermark_text = "CANCEL".to_owned();
+        screen.start_insert();
+        screen.request_insert_cancel();
+        wait_for_insert_job(&mut screen);
+        assert!(screen.insert_job.is_none());
+        assert!(
+            screen.insert_cancelled || screen.insert_outcome.is_some(),
+            "a cancelled run reports cancellation (or finished first)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn flatten_runs_only_after_explicit_confirmation() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("flatten.pdf");
+        std::fs::write(&input, raw_pdf("0 0 0", 1))?;
+        let out = tempfile::tempdir()?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Insert;
+        screen.insert_form.tool = InsertTool::Flatten;
+        screen.insert_form.inputs = input.display().to_string();
+        screen.insert_form.out_dir = out.path().display().to_string();
+        screen.start_insert();
+        assert!(
+            screen.insert_job.is_none(),
+            "unconfirmed flatten must not run"
+        );
+        assert!(screen.insert_error.is_some());
+
+        screen.insert_form.flatten_confirmed = true;
+        screen.start_insert();
+        wait_for_insert_job(&mut screen);
+        assert!(
+            screen.insert_outcome.is_some(),
+            "confirmed flatten must run; error: {:?}",
+            screen.insert_error
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn presets_save_load_and_recent_history_roundtrip_through_the_screen() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Insert;
+        screen.insert_presets = InsertPresets::new(dir.path());
+        screen.insert_form.preset_name = "screen-preset".to_owned();
+        screen.insert_form.watermark_text = "SAVED-TEXT".to_owned();
+        screen.save_insert_preset();
+        assert!(
+            screen
+                .insert_presets
+                .list()?
+                .contains(&"screen-preset".to_owned())
+        );
+
+        let operation = screen.insert_form.operation()?;
+        screen.insert_presets.record_recent(&operation)?;
+        screen.refresh_insert_recent();
+        assert_eq!(screen.insert_recent.len(), 1, "recent settings are listed");
+
+        screen.insert_form.watermark_text = "CHANGED".to_owned();
+        screen.load_insert_preset();
+        assert_eq!(screen.insert_form.watermark_text, "SAVED-TEXT");
+
+        screen.load_recent_operation(0);
+        assert_eq!(screen.insert_form.watermark_text, "SAVED-TEXT");
+        Ok(())
     }
 }
