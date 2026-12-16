@@ -72,6 +72,13 @@ TEST_SPECS: list[dict[str, Any]] = [
         "note": "InsertForm job vs CLI dispatch, byte-equal output and inspect result",
     },
     {
+        "name": "batch_form_and_cli_are_equivalent",
+        "package": "mpdfu-gui",
+        "representative": "batch",
+        "family": "batch",
+        "note": "GUI BatchForm and CLI flags build the same spec; equal engine outcomes",
+    },
+    {
         "name": "cli_and_screen_contexts_agree_on_global_options",
         "package": "mpdfu-gui",
         "representative": "global-options",
@@ -84,6 +91,7 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "pages": {"merge", "split", "extract", "rotate", "mix"},
     "forms": {"form"},
     "insert": {"watermark", "header-footer", "page-numbers", "insert", "flatten"},
+    "batch": {"batch"},
     "global-options": set(),
 }
 

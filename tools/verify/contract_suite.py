@@ -12,16 +12,16 @@ Checks
     has its own help page;
   * JSON envelope and inspect-result schema validation using a dependency-free
     validator over the committed schemas, plus a validator self-test;
-  * the exit-code matrix reachable from the real binary (0, 2, 3, 4, 5, 6);
+  * the exit-code matrix reachable from the real binary (0, 1, 2, 3, 4, 5, 6, 7, 8);
   * password precedence and non-interactive / secret-free behaviour;
   * dry-run, overwrite, collision and deterministic-naming safety;
   * GUI/CLI equivalence is delegated to tools/verify/equivalence_suite.py, which
     runs the in-repo controller-vs-CLI tests.
 
-Codes 1 (verification-negative), 7 (batch partial failure), 8 (cancel) and 9
-(internal) require features or injected handlers that do not exist in this
-build; they are reported PENDING with reasons, never fabricated. The Rust
-contract tests already exercise them through dispatch.
+Codes 7 (batch partial failure) and 8 (cancel) are produced by real batch
+jobs below. Code 1 comes from a genuine signature verification, and code 9
+(internal) is covered by the Rust dispatch contract test; neither is
+fabricated here.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -34,6 +34,7 @@ import json
 import pathlib
 import re
 import tempfile
+import threading
 from typing import Any
 
 from verify_common import (
@@ -292,12 +293,45 @@ def exit_code_matrix(
             "exit-code/1 verification-negative",
             f"could not create a real signature (exit {sign.code})",
         )
-    for code, reason in (
-        (7, "batch partial failure requires the batch verb (feature issue #22)"),
-        (8, "cancellation is covered by the Rust dispatch contract test; no real job to cancel yet"),
-        (9, "internal errors are covered by the Rust dispatch contract test; not reachable intentionally"),
-    ):
-        report.pending(f"exit-code/{code}", reason)
+    # Code 7: a real batch with one missing input among successful items.
+    batch_out = work / "contract-batch-out"
+    batch_args = [
+        "batch", "--operation", "rotate",
+        "--input", str(pdf),
+        "--input", str(work / "absent-batch-input.pdf"),
+        "--arg", "--angle", "--arg", "90", "--arg", "{input}",
+        "--out-dir", str(batch_out), "--json",
+    ]
+    partial = run_cli(binary, batch_args, timeout=60)
+    report.check(
+        "exit-code/7 batch partial failure",
+        partial.code == 7 and '"status": "failed"' in partial.stdout,
+        f"expected 7 and a failed item, got {partial.code}",
+    )
+
+    # Code 8: a real cancellation through a file watched by the runner.
+    cancel_file = work / "contract-batch-cancel"
+    list_file = work / "contract-batch-inputs.txt"
+    list_file.write_text("\n".join([str(pdf)] * 25) + "\n", encoding="utf-8")
+    cancel_args = [
+        "batch", "--operation", "rotate", "--input-list", str(list_file),
+        "--arg", "--angle", "--arg", "90", "--arg", "{input}",
+        "--out-dir", str(work / "contract-batch-cancel-out"),
+        "--cancel-file", str(cancel_file), "--json",
+    ]
+    timer = threading.Timer(0.3, lambda: cancel_file.write_bytes(b"stop"))
+    timer.start()
+    cancelled = run_cli(binary, cancel_args, timeout=90)
+    timer.join()
+    report.check(
+        "exit-code/8 batch cancelled",
+        cancelled.code == 8 and '"cancelled": true' in cancelled.stdout,
+        f"expected 8 and a cancelled report, got {cancelled.code}",
+    )
+    report.pending(
+        "exit-code/9",
+        "internal errors are covered by the Rust dispatch contract test; not reachable intentionally",
+    )
 
 
 def password_checks(

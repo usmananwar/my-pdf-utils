@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-description = "Batch domain (stub): apply operations to many documents"
+description = "Batch domain: run non-interactive operations over many documents with reports and cancellation"
 
 [lints]
 workspace = true
@@ -15,3 +15,9 @@ workspace = true
 [dependencies]
 mpdfu-runtime.workspace = true
 mpdfu-engine.workspace = true
+# Pinned, permissive, Rust-1.88-compatible. `serde` derives the local report
+# format; `tempfile` provides unique per-batch scratch directories with
+# deterministic cleanup on every exit path. Neither adds a system dependency.
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+tempfile = "=3.14.0"

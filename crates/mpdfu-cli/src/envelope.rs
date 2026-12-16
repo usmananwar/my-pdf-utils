@@ -33,6 +33,24 @@ pub const EXIT_CODES: &[(u8, &str)] = &[
 /// Password environment variable name (re-exported from the parser).
 pub const PASSWORD_ENV_VAR: &str = crate::parser::PASSWORD_ENV;
 
+/// Reserved key in a handler's structured `data` for a *completed* run whose
+/// process exit code is non-zero (batch item failures use `7`, cancellation
+/// uses `8`). The handler still returns a successful outcome; the frontend
+/// renders one envelope with `ok: false` and this code.
+pub const DATA_EXIT_CODE_KEY: &str = "exit_code";
+/// Reserved `data` key for the structured category of that completion.
+pub const DATA_ERROR_CATEGORY_KEY: &str = "error_category";
+/// Reserved `data` key for the plain-language message of that completion.
+pub const DATA_ERROR_MESSAGE_KEY: &str = "error_message";
+
+/// Non-zero completion code requested by a handler, when present and valid.
+#[must_use]
+pub fn completed_exit_code(outcome: &CommandOutcome) -> Option<u8> {
+    let data = outcome.data.as_ref()?;
+    let value = data.get(DATA_EXIT_CODE_KEY)?.as_u64()?;
+    u8::try_from(value).ok().filter(|code| *code != 0)
+}
+
 /// Central mapping from a runtime error to its process exit code.
 ///
 /// Delegates to the runtime taxonomy ([`MpdfuError::exit_code`]); this
@@ -163,6 +181,42 @@ impl JsonEnvelope {
             errors: Vec::new(),
             result: outcome.data.clone().unwrap_or(Value::Null),
         }
+    }
+
+    /// Envelope for a handler that completed its work but reports a non-zero
+    /// process exit code. Exactly one envelope is still emitted on stdout;
+    /// `errors` carries the structured completion reason so scripts can use
+    /// the same field layout as a failure.
+    #[must_use]
+    pub fn completed(command: impl Into<String>, outcome: &CommandOutcome, exit_code: u8) -> Self {
+        let mut envelope = Self::success(command, outcome);
+        envelope.ok = exit_code == 0;
+        envelope.exit_code = exit_code;
+        if exit_code != 0 {
+            let category = outcome
+                .data
+                .as_ref()
+                .and_then(|data| data.get(DATA_ERROR_CATEGORY_KEY))
+                .and_then(Value::as_str)
+                .unwrap_or("internal")
+                .to_owned();
+            let message = outcome
+                .data
+                .as_ref()
+                .and_then(|data| data.get(DATA_ERROR_MESSAGE_KEY))
+                .and_then(Value::as_str)
+                .unwrap_or(&outcome.summary)
+                .to_owned();
+            envelope.errors = vec![CliError {
+                category,
+                exit_code,
+                message,
+                file: None,
+                cause: None,
+                next_step: None,
+            }];
+        }
+        envelope
     }
 
     /// Failure envelope for a runtime error.

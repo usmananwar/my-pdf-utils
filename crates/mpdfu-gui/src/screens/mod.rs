@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::path::PathBuf;
 
 use eframe::egui;
 use mpdfu_runtime::{DomainRegistration, ScreenSpec};
@@ -102,6 +103,13 @@ impl ScreenContext<'_> {
 pub trait ScreenView: std::fmt::Debug {
     /// Draw the screen into `ui`.
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut ScreenContext<'_>);
+
+    /// Accept files dropped while this screen is active.
+    ///
+    /// The default keeps every other screen unchanged: the shell only routes
+    /// a drop here when the active screen opts in (currently the batch
+    /// queue), so no other view needs to handle the new action.
+    fn accept_dropped_files(&mut self, _paths: &[PathBuf]) {}
 }
 
 /// Constructor for a screen, receiving the spec it was registered with.

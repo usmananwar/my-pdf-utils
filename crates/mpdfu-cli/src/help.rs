@@ -111,6 +111,19 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
     out.push_str("\nArguments:\n");
     if verb == "inspect" {
         out.push_str("  <INPUT>  Input PDF file to inspect\n");
+    } else if verb == "batch" {
+        out.push_str(concat!(
+            "  --operation <VERB>    Implemented operation to apply to every item\n",
+            "  --input <PATH>        Start a new item with this input (repeatable)\n",
+            "  --input-add <PATH>    Add a further input to the current item\n",
+            "  --input-list <FILE>   Read one input path per line (# comments)\n",
+            "  --arg <TOKEN>         Append one argv token to the item template (repeatable)\n",
+            "  --stop-on-error       Stop after the first failed item (default: continue)\n",
+            "  --report <PATH>       Write a local JSON/text report atomically\n",
+            "  --report-format       json (default) or text\n",
+            "  --cli-bin <PATH>      Explicit local mpdfu executable path\n",
+            "  --cancel-file <PATH>  Request cancellation while this file exists\n",
+        ));
     } else {
         let _ = writeln!(
             out,
@@ -134,6 +147,13 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
             "\nExamples:\n  \
              mpdfu inspect report.pdf\n  \
              mpdfu --json inspect report.pdf\n",
+        );
+    } else if verb == "batch" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu batch --operation rotate --input a.pdf --arg --angle --arg 90 --arg '{input}'\n  \
+             mpdfu batch --operation encrypt --input-list files.txt \\\n      \
+             --arg --user-password --arg open --arg '{input}' --report batch-report.json --json\n",
         );
     }
     Some(out)
@@ -210,6 +230,7 @@ pub fn grammar_json() -> Value {
         "unimplemented_exit_code": 2,
         "envelope_schema": "schemas/envelope.json",
         "inspect_result_schema": "schemas/inspect-result.json",
+        "batch_result_schema": "schemas/batch-result.json",
         "password_precedence": [
             "--password flag",
             "MPDFU_PASSWORD environment variable",

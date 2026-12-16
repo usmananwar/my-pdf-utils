@@ -12,7 +12,7 @@ use mpdfu_runtime::error::PasswordReason;
 use mpdfu_runtime::key_store::Secret;
 use mpdfu_runtime::{CommandInvocation, CommandOutcome, MpdfuError, VerbHandler};
 
-use crate::envelope::JsonEnvelope;
+use crate::envelope::{JsonEnvelope, completed_exit_code};
 use crate::help::{root_help_text, verb_help_text};
 use crate::parser::{GlobalOptions, json_mode_prescanned, parse_args};
 use crate::{HANDLER_TABLES, version_string};
@@ -398,8 +398,9 @@ fn emit_success(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> u8 {
+    let code = completed_exit_code(outcome).unwrap_or(0);
     if globals.json {
-        let envelope = JsonEnvelope::success(verb.to_owned(), outcome);
+        let envelope = JsonEnvelope::completed(verb.to_owned(), outcome, code);
         let text = match envelope.to_json_string() {
             Ok(text) => format!("{text}\n"),
             Err(err) => {
@@ -407,7 +408,7 @@ fn emit_success(
                 return err.exit_code();
             }
         };
-        if write_text(stdout, &text) { 0 } else { 9 }
+        if write_text(stdout, &text) { code } else { 9 }
     } else {
         if !globals.quiet {
             for warning in &outcome.warnings {
@@ -422,7 +423,7 @@ fn emit_success(
         if !text.ends_with('\n') {
             text.push('\n');
         }
-        if write_text(stdout, &text) { 0 } else { 9 }
+        if write_text(stdout, &text) { code } else { 9 }
     }
 }
 

@@ -65,6 +65,8 @@ pub enum Action {
     ToggleTheme,
     /// Start the synthetic demo job.
     DemoJob,
+    /// Add dropped files to the Batch screen's input queue (shell hook).
+    BatchAddInputs(Vec<PathBuf>),
     /// Cancel a background job.
     CancelJob(JobId),
     /// Remove finished jobs from the list.

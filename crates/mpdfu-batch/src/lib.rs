@@ -1,16 +1,30 @@
 //! Batch domain.
 //!
-//! Owns operations that apply a feature to many documents: the `batch`
-//! verb. This crate depends only on `mpdfu-engine` and `mpdfu-runtime`;
-//! it must not depend on either frontend or on other domain crates. Its
-//! CLI handler module ([`cli`]) owns the verb while it is a stub.
+//! Owns the generic job runner that applies one non-interactive operation to
+//! many documents. This crate depends only on `mpdfu-engine` and
+//! `mpdfu-runtime`; it must not depend on either frontend or on another
+//! domain. Any implemented CLI verb becomes batchable through the subprocess
+//! executor without editing this crate ([`runner::SubprocessExecutor`]).
+//!
+//! Layering choice: the batch core does **not** link feature domains. Instead
+//! it launches the local `mpdfu` executable with an explicit argv and reads
+//! its `--json` envelope. That keeps the strict dependency graph intact and
+//! makes the CLI and GUI share one execution path.
 
-/// Domain-owned CLI handlers for the batch verb.
+/// CLI handler and flag parsing for the `batch` verb.
 pub mod cli;
+/// Generic runner with deterministic naming, cancellation, and cleanup.
+pub mod engine;
+/// Local report model, redaction, and atomic report writing.
+pub mod report;
+/// Executor seam and the local subprocess implementation.
+pub mod runner;
+/// Job model, validation, and argument-template grammar.
+pub mod spec;
 
 pub use cli::HANDLERS;
 
-use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
+use mpdfu_runtime::{CommandSpec, DomainRegistration, ScreenSpec};
 
 /// CLI verbs registered by this domain.
 pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
@@ -32,33 +46,29 @@ pub const REGISTRATION: DomainRegistration = DomainRegistration {
     screens: SCREENS,
 };
 
-/// Run a stub batch operation. Kept for compatibility with older
-/// callers; new work goes through [`cli::dispatch`].
-///
-/// # Errors
-/// Always returns a "not implemented" error while this is a stub.
-pub fn run_stub(verb: &str) -> Result<()> {
-    let _engine = mpdfu_engine::PdfEngine::new();
-    Err(not_implemented(&format!("batch operation '{verb}'")))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{REGISTRATION, cli, run_stub};
+    use super::{REGISTRATION, cli};
 
     #[test]
     fn registration_covers_the_batch_verbs() {
         assert_eq!(REGISTRATION.domain, "batch");
-        let verbs: Vec<&str> = REGISTRATION.commands.iter().map(|c| c.verb).collect();
+        let verbs: Vec<&str> = REGISTRATION
+            .commands
+            .iter()
+            .map(|command| command.verb)
+            .collect();
         assert_eq!(verbs, vec!["batch"]);
         assert_eq!(REGISTRATION.screens.len(), 1);
         assert_eq!(REGISTRATION.screens[0].id, "batch");
-        let handler_verbs: Vec<&str> = cli::HANDLERS.iter().map(|h| h.verb).collect();
+        let handler_verbs: Vec<&str> = cli::HANDLERS.iter().map(|handler| handler.verb).collect();
         assert_eq!(handler_verbs, verbs);
     }
 
     #[test]
-    fn stub_returns_not_implemented() {
-        assert!(run_stub("batch").is_err());
+    fn handler_usage_documents_the_new_verb() {
+        let handler = cli::HANDLERS[0];
+        assert!(handler.usage.contains("--operation"));
+        assert!(handler.usage.contains("--input"));
     }
 }
