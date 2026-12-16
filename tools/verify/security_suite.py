@@ -18,8 +18,9 @@ Harnesses
   * redaction deep scan: scan raw bytes, Flate-decompressed streams and
     content-stream text of synthetic fixtures for sentinels (self-tested),
     with a hook for future feature-#12 output directories;
-  * signature verification matrix: parameterized helper that stays PENDING
-    until the ``verify`` verb exists, with the exact command to wire later.
+  * signature verification matrix: a real signature produced by the ``sign``
+    verb (with an exported local trust anchor) must verify with exit 0;
+    untrusted, corrupt, and unsigned cases must verify with exit 1.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -309,19 +310,63 @@ def signature_matrix(
         return
     with tempfile.TemporaryDirectory(prefix="verify-signature-") as temp:
         work = pathlib.Path(temp)
-        valid = work / "valid.pdf"
-        valid.write_bytes(build_pdf({"signature": True}))
-        invalid = work / "invalid.pdf"
-        invalid.write_bytes(build_pdf({"signature_invalid": True}))
         unsigned = work / "unsigned.pdf"
         unsigned.write_bytes(build_pdf({}))
-        expectations = [(valid, 0), (invalid, 1), (unsigned, 1)]
+        keys = work / "keys"
+        keys.mkdir()
+        passphrase = "qa-signing-passphrase"
+        valid = work / "valid.pdf"
+        signed = run_cli(
+            binary,
+            [
+                "sign", str(unsigned), "--generate-self-signed",
+                "--subject-cn", "QA Signer", "--key-algorithm", "ecdsa-p256",
+                "--keystore", str(keys), "--keystore-passphrase", passphrase,
+                "--invisible", "--out", str(valid),
+            ],
+            timeout=60,
+        )
+        report.check(
+            "signature/sign-real",
+            signed.code == 0 and valid.is_file(),
+            f"exit {signed.code}; output written={valid.is_file()}",
+        )
+        if signed.code != 0 or not valid.is_file():
+            return
+        report.check(
+            "signature/sign-secret-absent",
+            passphrase not in signed.stdout + signed.stderr,
+            "the key-store passphrase must never appear in CLI output",
+        )
+        trust = work / "trust.pem"
+        exported = run_cli(
+            binary,
+            [
+                "sign", "--keystore", str(keys), "--keystore-passphrase", passphrase,
+                "--export-certificate", "QA Signer", "--out", str(trust),
+            ],
+            timeout=30,
+        )
+        report.check(
+            "signature/export-trust",
+            exported.code == 0 and trust.is_file(),
+            f"exit {exported.code}; trust anchor written={trust.is_file()}",
+        )
+        invalid = work / "invalid.pdf"
+        invalid.write_bytes(build_pdf({"signature_invalid": True}))
+        expectations = [
+            (valid, 0, ["--trust", str(trust)]),
+            (valid, 1, []),
+            (invalid, 1, []),
+            (unsigned, 1, []),
+        ]
         results: list[str] = []
-        for path, expected in expectations:
-            result = run_cli(binary, ["verify", str(path)], timeout=30)
-            results.append(f"{path.name}: {result.code} (expected {expected})")
+        for path, expected, extra in expectations:
+            result = run_cli(binary, ["verify", str(path), *extra], timeout=30)
+            label = f"{path.stem}{'-trusted' if extra else '-negative'}"
+            results.append(f"{label}: {result.code} (expected {expected})")
             report.check(
-                f"signature/{path.stem}",
+                f"signature/{label}",
                 result.code == expected,
                 f"exit {result.code}, expected {expected}",
             )

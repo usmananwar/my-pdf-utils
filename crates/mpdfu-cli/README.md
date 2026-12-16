@@ -8,9 +8,10 @@ safety rules. Per-verb behaviour lands in the domain crates (see
 registered in help and the grammar, and running it exits `2` with a
 clear "not implemented yet" message. The pages verbs (`inspect`,
 `merge`, `split`, `extract`, `rotate`, `mix`), the editing Insert verbs
-(`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`) and
-the forms verb (`form`) are implemented in this build; the remaining
-verbs are registered stubs.
+(`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`), the
+forms verb (`form`), and the security verbs (`encrypt`, `decrypt`,
+`permissions`, `sign`, `verify`, `clear`) are implemented in this build;
+the remaining verbs are registered stubs.
 
 ## Usage
 
@@ -45,8 +46,7 @@ envelope to stdout.
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
 | `compress`, `redact` | editing | not yet |
 | `form` | forms | implemented |
-| `encrypt`, `decrypt`, `permissions` | security | implemented |
-| `sign`, `verify`, `clear` | security | not yet |
+| `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | implemented |
 | `batch` | batch | not yet |
 
 The machine-readable grammar (verbs, domains, usage placeholders,
@@ -255,6 +255,50 @@ mpdfu permissions <INPUT> [--out <PATH>] [--user-password <PW>]
 - The JSON `result` shape is described by
   [`schemas/security-result.json`](schemas/security-result.json).
 
+### Signing: `sign`, `verify`, `clear`
+
+These verbs create and check local PAdES Baseline B signatures (full
+guide: [docs/signing.md](../../docs/signing.md)). Everything is offline:
+no timestamp authority, no online certificate status, no hardware tokens.
+
+```
+mpdfu sign <INPUT> (--pkcs12 <FILE> [--pkcs12-password <PW>]
+      | --cert <PEM> --key <PEM> [--key-password <PW>]
+      | --keystore <DIR> --keystore-passphrase <PW>
+        (--cert-label <LABEL> | --generate-self-signed [SUBJECT FLAGS]))
+      [--field <NAME>] [--visible [--page <N>] [--rect X,Y,W,H]
+      [--image <FILE>] [--label <TEXT>] | --invisible]
+      [--reason <TEXT>] [--location <TEXT>] [--name <TEXT>] [--out <PATH>]
+mpdfu sign --keystore <DIR> --keystore-passphrase <PW>
+      (--list-certificates | --export-certificate <LABEL> --out <PEM>)
+mpdfu verify <INPUT> [--trust <PEM>]... [--revocation <JSON>]
+mpdfu clear <INPUT> (--all | --signature <INDEX|NAME>)... --yes [--out <PATH>]
+```
+
+- `sign` appends an incremental update, so earlier revisions and earlier
+  signatures stay byte-identical. The default output is `<stem>-sign.pdf`.
+  `--visible` draws the appearance (name, reason, location, date, optional
+  label and image); the default is invisible. Generated self-signed
+  certificates (RSA-2048 or ECDSA P-256, 365 days by default) and imported
+  identities are stored only in the passphrase-protected key store.
+- `verify` exits `0` only when every signature is cryptographically valid
+  **and** trusted against `--trust` anchors; a completed negative result
+  (invalid, untrusted, expired, revoked locally, modified after signing)
+  exits `1`. The JSON report uses the status vocabulary documented in
+  [docs/signing.md](../../docs/signing.md).
+- `clear` removes selected or all signature fields, widgets, and
+  dictionaries. It requires `--yes` (or the GUI confirmation checkbox) and
+  writes `<stem>-clear.pdf` by default; the output contains no signature
+  objects.
+- Certificate/key-store passwords are verb-specific flags and never appear
+  in output or errors. The document password is the global `--password`
+  source. Signed outputs of encrypted inputs are unencrypted (signatures
+  must cover the final bytes).
+- The JSON `result` shape of `sign`/`clear` is described by
+  [`schemas/signing-result.json`](schemas/signing-result.json); `verify`'s
+  positive result carries the verification report, and a negative result is
+  the `verification-negative` error envelope.
+
 ### Insert tools: `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`
 
 These five verbs share one engine and one set of conventions (full guide:
@@ -436,7 +480,9 @@ Fields:
   `flatten`) it is described by
   [`schemas/insert-result.json`](schemas/insert-result.json); for the
   security verbs (`encrypt`, `decrypt`, `permissions`) by
-  [`schemas/security-result.json`](schemas/security-result.json).
+  [`schemas/security-result.json`](schemas/security-result.json), and for
+  the signing verbs (`sign`, `clear`) by
+  [`schemas/signing-result.json`](schemas/signing-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`.
@@ -458,15 +504,12 @@ matches the envelope `exit_code`.
 
 Every code is produced through one central mapping from the runtime
 error taxonomy (`MpdfuError` category → exit code) and is covered by
-table-driven tests. Code `1` is reserved for a check that ran to
-completion and reported a negative result: the future `verify` verb
-returns the runtime `verification_negative` error (exit `1`) when
-verification completes but signatures are invalid, untrusted,
-expired, or modified after signing. In this build the mapping is
-proven by a contract test that injects a handler returning that error
-through the same dispatch path real verbs use. Exit `0` from
-`verify` will mean "all signatures valid and trusted"; input,
-password, and corrupt-file failures keep codes `3`/`4`/`5`.
+table-driven tests. Code `1` is produced by `verify` when the check ran
+to completion and reported a negative result: at least one signature is
+invalid, untrusted, expired, revoked locally, or was modified after
+signing. `verify` exits `0` only when every signature is valid and
+trusted; input, password, and corrupt-file failures keep codes
+`3`/`4`/`5`.
 
 Not-implemented verbs exit `2` (usage) in both text and JSON modes —
 a registered stub is a usage-level answer, not an internal error —
@@ -537,6 +580,10 @@ mpdfu encrypt report.pdf --user-password open --owner-password owner
 mpdfu permissions protected.pdf --password open
 mpdfu permissions protected.pdf --password owner --allow-copy --out relaxed.pdf
 mpdfu decrypt protected.pdf --password open
+mpdfu sign report.pdf --keystore keys --keystore-passphrase 'store pass' \
+      --cert-label 'Ada Lovelace' --visible --reason Approved
+mpdfu verify report-signed.pdf --trust trust.pem --json
+mpdfu clear report-signed.pdf --all --yes
 mpdfu --json merge a.pdf b.pdf
 ```
 
