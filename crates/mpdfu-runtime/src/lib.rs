@@ -14,12 +14,15 @@
 //! - [`logging`]: local rotating logs with redaction,
 //! - [`key_store`]: zeroizing [`key_store::Secret`] handling and encrypted
 //!   key storage,
-//! - [`registry`]: command/screen registration types for feature domains.
+//! - [`registry`]: command/screen registration types for feature domains,
+//! - [`command`]: the domain-owned CLI handler contract (invocation,
+//!   operation context, outcome, and handler tables).
 //!
 //! Everything fails soft with typed errors — never panics — so frontends
 //! can always present a clear message.
 
 pub mod atomic_io;
+pub mod command;
 pub mod config;
 pub mod error;
 pub mod key_store;
@@ -27,5 +30,9 @@ pub mod logging;
 pub mod naming;
 pub mod registry;
 
+pub use command::{
+    CommandFn, CommandInvocation, CommandOutcome, OperationContext, VerbHandler, WriteOutcome,
+    not_implemented_usage,
+};
 pub use error::{MpdfuError, Result, not_implemented};
 pub use registry::{CommandSpec, DomainRegistration, ScreenSpec};
