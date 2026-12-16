@@ -39,7 +39,7 @@ import tempfile
 import time
 from typing import Any, Callable
 
-from verify_common import PENDING, REPO_ROOT, Report, add_common_args, relative
+from verify_common import ADVISORY, PENDING, REPO_ROOT, Report, add_common_args, relative
 from fixtures import build_envelope, build_pdf
 
 REFERENCE = {
@@ -285,26 +285,36 @@ def run_suite(
             budget = budgets.get(name)
             within = budget is not None and summary["median_s"] <= budget
             all_ok = all(code == 0 for code in codes)
-            status = "PASS" if (all_ok and within) else "FAIL"
+            # Quick mode is a CI smoke measurement only: it never gates a
+            # release and its comparison is advisory, never a release PASS.
             if mode == "quick":
-                status = "PASS" if all_ok else "FAIL"
+                status = ADVISORY if all_ok else "FAIL"
+                budget_label = f"advisory budget {budget}s (NOT a release budget)"
+                budget_key = "advisory_within_budget"
+            else:
+                status = "PASS" if (all_ok and within) else "FAIL"
+                budget_label = f"release budget {budget}s"
+                budget_key = "within_budget"
             report.add(
                 f"benchmark/{name}",
                 status,
-                f"median {summary['median_s']}s (budget {budget}s, mode={mode}), "
+                f"median {summary['median_s']}s ({budget_label}, mode={mode}), "
                 f"exit codes={codes}"
                 + (f"; launch errors={launch_errors[:1]}" if launch_errors else ""),
                 statistics=summary,
                 budget_s=budget,
+                budget_kind="advisory" if mode == "quick" else "release",
                 peak_rss_kib=max(rss_values) if rss_values else None,
             )
             results[name] = {
                 "command": [relative(part) if part.startswith(str(REPO_ROOT)) else part for part in command],
                 **summary,
                 "budget_s": budget,
-                "within_budget": within,
+                "budget_kind": "advisory" if mode == "quick" else "release",
+                budget_key: within,
                 "exit_codes": codes,
                 "peak_rss_kib": max(rss_values) if rss_values else None,
+                "status": status,
             }
 
     for name, reason in PENDING_OPERATIONS:
@@ -336,7 +346,12 @@ def render_markdown(report: Report, results: dict[str, Any], mode: str) -> str:
     lines = [
         "# Verification benchmark report",
         "",
-        f"- Mode: `{mode}` (quick budgets are advisory; release budgets gate)",
+        f"- Mode: `{mode}`"
+        + (
+            " — **ADVISORY ONLY**: relaxed budgets, not release results and never a release PASS"
+            if mode == "quick"
+            else " — release budgets from the reference-class machine gate each operation"
+        ),
         f"- Reference class: {REFERENCE['cpu_cores']} cores / {REFERENCE['ram_gb']} GB RAM / "
         f"{REFERENCE['storage']} / {REFERENCE['display']}",
         "",
@@ -348,16 +363,22 @@ def render_markdown(report: Report, results: dict[str, Any], mode: str) -> str:
         "",
         "## Measured operations",
         "",
-        "| Operation | Samples | Median (s) | Mean (s) | Max (s) | Budget (s) | Peak RSS (KiB) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Operation | Status | Samples | Median (s) | Mean (s) | Max (s) | Budget (s) | Peak RSS (KiB) |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for name, data in results.items():
         if not isinstance(data, dict) or "median_s" not in data:
             continue
         peak = data.get("peak_rss_kib")
+        budget = data.get("budget_s")
+        if data.get("budget_kind") == "advisory" and budget is not None:
+            budget_text = f"{budget} (advisory)"
+        else:
+            budget_text = str(budget) if budget is not None else "N/A"
         lines.append(
-            f"| {name} | {data['samples']} | {data['median_s']} | {data['mean_s']} | "
-            f"{data['max_s']} | {data.get('budget_s')} | {peak if peak is not None else 'N/A'} |"
+            f"| {name} | {data.get('status', 'N/A')} | {data['samples']} | {data['median_s']} | "
+            f"{data['mean_s']} | {data['max_s']} | {budget_text} | "
+            f"{peak if peak is not None else 'N/A'} |"
         )
     lines += ["", "## Pending operations", ""]
     for name, reason in PENDING_OPERATIONS:
@@ -388,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     binary = str(pathlib.Path(args.mpdfu).resolve())
     if not pathlib.Path(binary).is_file():
         report.fail("binary", f"not found: {binary}")
-        return report.finish(str(out / "benchmark-summary.json"))
+        return report.finish(args.report_json or str(out / "benchmark-summary.json"))
 
     results = run_suite(
         report,
@@ -405,7 +426,13 @@ def main(argv: list[str] | None = None) -> int:
     markdown_path = out / "benchmark-report.md"
     markdown_path.write_text(render_markdown(report, results, args.mode), encoding="utf-8")
     print(f"wrote report: {relative(markdown_path)}")
-    return report.finish(str(summary_path))
+    # Keep the documented in-directory summary and also honour --report-json
+    # so aggregate runners can verify the advertised path exists.
+    if args.report_json and pathlib.Path(args.report_json) != summary_path:
+        summary_path.write_text(
+            json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    return report.finish(args.report_json or str(summary_path))
 
 
 if __name__ == "__main__":
