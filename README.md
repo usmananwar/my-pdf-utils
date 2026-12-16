@@ -4,12 +4,47 @@
 
 ## Status
 
-The project is in early development: the repository has been initialized and no application code is present yet.
+The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place, and every feature crate is currently a stub that reports "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI.
 
-## Planned capabilities
+## Workspace overview
 
-At a high level, the suite is intended to cover PDF viewing, creating, editing, conversion, OCR, forms, signing, and core page tools.
+The dependency direction is strict and acyclic — frontends depend on feature domains, domains depend on the shared document engine, and the engine depends on the runtime/safety layer:
+
+- `mpdfu-runtime` — errors, config/logging/atomic-I/O/key-store APIs, registration types
+- `mpdfu-engine` — shared document engine interface
+- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` — feature domains (stubs)
+- `mpdfu-cli` — CLI frontend, binary `mpdfu`
+- `mpdfu-gui` — GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
+
+## Build and test
+
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.88.0); rustup installs it automatically.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --workspace
+```
+
+On Linux, building the GUI additionally needs the usual windowing/GL development libraries (`pkg-config`, `libwayland-dev`, `libxkbcommon-dev`, `libx11-dev`, `libgl1-mesa-dev`, `libegl1-mesa-dev`).
+
+## Run
+
+```sh
+# CLI (exit 0, prints version / help listing the registered verbs)
+cargo run -p mpdfu-cli -- --version
+cargo run -p mpdfu-cli -- --help
+
+# GUI shell window
+cargo run -p mpdfu-gui
+
+# GUI headless smoke path (validates startup, exits 0, no display needed)
+cargo run -p mpdfu-gui -- --smoke-exit
+```
+
+After a build, the binaries are also available directly as `target/debug/mpdfu` and `target/debug/my-pdf-utils` (with `.exe` on Windows).
 
 ## License
 
-The project is dual-licensed under the MIT License or the Apache License, Version 2.0, at your option.
+The project is dual-licensed under the MIT License or the Apache License, Version 2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`.
