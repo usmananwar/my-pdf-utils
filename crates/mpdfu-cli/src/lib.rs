@@ -100,6 +100,7 @@ pub const IMPLEMENTED_VERBS: &[&str] = &[
     "sign",
     "verify",
     "clear",
+    "batch",
 ];
 
 /// Flattened handler table across every domain, in aggregation order.

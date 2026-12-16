@@ -47,7 +47,7 @@ envelope to stdout.
 | `compress`, `redact` | editing | not yet |
 | `form` | forms | implemented |
 | `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | implemented |
-| `batch` | batch | not yet |
+| `batch` | batch | implemented |
 
 The machine-readable grammar (verbs, domains, usage placeholders,
 global flags, exit codes, password precedence) is committed as
@@ -201,6 +201,62 @@ Default outputs are deterministic: `<stem>-form.pdf` for edits,
 exports. Inputs are never modified; an explicit `--out` naming the input
 is refused even with `--overwrite --yes`. The JSON `result` shape is
 described by [`schemas/form-result.json`](schemas/form-result.json).
+
+### `batch`
+
+`batch` applies one non-interactive verb to a queue of documents. It is a
+generic runner: it launches the **local** `mpdfu` executable with an explicit
+argv (never a shell or command string), reads the child's `--json` envelope,
+and commits each item's outputs atomically. The batch domain does not link any
+feature domain or frontend. The full offline guide is
+[docs/batch.md](../../docs/batch.md).
+
+```
+mpdfu batch --operation <VERB> --input <PATH>... [--arg <TOKEN>]...
+       [--input-list <FILE>] [--input-add <PATH>] [--stop-on-error]
+       [--report <PATH>] [--report-format json|text]
+       [--cli-bin <PATH>] [--cancel-file <PATH>]
+```
+
+- `--operation` (or `--verb`) names the verb to apply. Every implemented
+  single-input verb works; registered stubs run and record a per-item
+  `unsupported` outcome (exit `7`) with an actionable message.
+- `--input` starts a new item; repeat it for each document. `--input-add`
+  appends another input to the current item (needed by the multi-input verbs
+  `merge` and `mix`). `--input-list <FILE>` reads one input path per line
+  (`#` comments and blank lines ignored).
+- `--arg <TOKEN>` appends one verb-specific argv token to the per-item
+  template, in order. Tokens are never split on whitespace and never pass
+  through a shell. A token that is exactly `{input}` expands to the item's
+  inputs and **must be the last template token**; `{stem}`, `{filename}`,
+  `{dir}`, and `{index}` are also expanded as standalone tokens, and `{{`/`}}`
+  produce literal braces. Any other token (including a footer containing
+  `{page}`) is forwarded verbatim to the child verb. Explicit `--out` and
+  `--data-out` tokens are refused so every write stays in the staging area.
+- The global flags apply as usual: `--out-dir` relocates final outputs,
+  `--overwrite` permits replacing them, `--dry-run` plans without writing,
+  `--json` selects the envelope, `--quiet`/`--verbose` control stderr,
+  `--deterministic` fixes timestamps, and the password sources are forwarded
+  to children through the environment (never argv or logs).
+- `--stop-on-error` stops after the first failed item; the default continues.
+  `--report <PATH>` writes a local atomic JSON (default) or text report.
+  `--cli-bin`/`MPDFU_CLI_BIN` select the executable; `--cancel-file` requests
+  cooperative cancellation while the file exists.
+
+Final outputs are named `<index padded>_<child-output-name>` (for example
+`001_report-rotate.pdf`), so identical stems from different directories remain
+distinct and repeated runs with the same inputs are deterministic. Each item
+is staged separately; a failed or cancelled item commits nothing and removes
+its partial work, and inputs are never modified.
+
+Exit codes: `0` all items succeeded, `7` the batch finished with item failures
+(or unsupported verbs), `8` cancelled, `2` a bad spec or missing executable,
+`9` fatal setup/internal errors. With `--json`, stdout still contains exactly
+one envelope; a completed run with failures/cancellation sets `ok: false`,
+the corresponding exit code, and a structured entry in `errors`, while keeping
+the full per-item report under `result.report`
+([schema](schemas/batch-result.json)). Progress and per-item lines go to
+stderr at least once a second.
 
 ### Security: `encrypt`, `decrypt`, `permissions`
 
@@ -485,7 +541,14 @@ Fields:
   [`schemas/signing-result.json`](schemas/signing-result.json).
 
 Human-readable output is the default. The process exit code always
-matches the envelope `exit_code`.
+matches the envelope `exit_code`. A handler that finishes its work but reports
+item-level failure or cancellation (currently only `batch`) returns a normal
+outcome whose `data` carries `exit_code`, `error_category`, and `error_message`;
+the frontend renders one envelope with `ok: false` and that code, keeping the
+structured result available instead of discarding it into a bare error.
+
+For `batch`, `result` is described by
+[`schemas/batch-result.json`](schemas/batch-result.json).
 
 ## Exit codes
 
@@ -584,6 +647,10 @@ mpdfu sign report.pdf --keystore keys --keystore-passphrase 'store pass' \
       --cert-label 'Ada Lovelace' --visible --reason Approved
 mpdfu verify report-signed.pdf --trust trust.pem --json
 mpdfu clear report-signed.pdf --all --yes
+mpdfu batch --operation rotate --input a.pdf --input b.pdf \
+       --arg --angle --arg 90 --arg '{input}' --out-dir rotated --report batch.json
+mpdfu batch --operation encrypt --input-list files.txt \
+       --arg --user-password open --arg '{input}' --json
 mpdfu --json merge a.pdf b.pdf
 ```
 

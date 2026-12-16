@@ -1,4 +1,5 @@
 {
+  "batch_result_schema": "schemas/batch-result.json",
   "binary": "mpdfu",
   "envelope_schema": "schemas/envelope.json",
   "exit_codes": [
@@ -303,8 +304,8 @@
     {
       "about": "Apply an operation to many documents",
       "domain": "batch",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "--operation <VERB> --input <PATH> [--arg <TOKEN>]... [OPTIONS]",
       "verb": "batch"
     },
     {
