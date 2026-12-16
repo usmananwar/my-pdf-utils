@@ -2371,6 +2371,9 @@ version = "0.1.0"
 dependencies = [
  "mpdfu-engine",
  "mpdfu-runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
