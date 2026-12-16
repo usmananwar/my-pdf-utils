@@ -74,6 +74,7 @@
 //!   exhaustion. Files with no readable catalog/page tree are rejected
 //!   as unsupported even when lenient parsing recovers their objects.
 
+mod content_ops;
 pub mod document;
 pub mod model;
 pub mod render;
@@ -84,6 +85,11 @@ mod form_flatten;
 mod form_ops;
 mod page_ops;
 
+pub use content_ops::{
+    AnnotationFlattenOptions, AnnotationFlattenSummary, ImageColorSpace, ImageOverlay,
+    LinkAnnotation, LinkBorder, LinkHighlight, MAX_OVERLAY_IMAGE_PIXELS, OverlaySummary, PdfImage,
+    StandardFont, TextOverlay, TextPlacement, TextPreset, estimated_text_width,
+};
 pub use document::{Document, MAX_INPUT_BYTES};
 pub use model::{
     AcroFieldEdit, AcroFieldInfo, AcroFieldKind, AcroFormReport, AnnotationInfo,

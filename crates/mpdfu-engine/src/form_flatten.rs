@@ -522,7 +522,14 @@ fn placement_matrix(rect: PageBox, bbox: PageBox, matrix: [f64; 6]) -> [f64; 6] 
 
 /// Paint one annotation's appearance into its page; `false` when there is
 /// no usable appearance.
-fn paint_annotation(doc: &mut lopdf::Document, page_id: ObjectId, item: &Object) -> Result<bool> {
+///
+/// Shared with the content-insertion module, which flattens links and other
+/// annotations independently of the interactive form.
+pub(crate) fn paint_annotation(
+    doc: &mut lopdf::Document,
+    page_id: ObjectId,
+    item: &Object,
+) -> Result<bool> {
     let Some(annot) = resolved_dict_owned(doc, item) else {
         return Ok(false);
     };
@@ -642,7 +649,14 @@ fn add_xobject_resource(
 }
 
 /// Append a content snippet to a page, creating or extending its content.
-fn append_page_content(doc: &mut lopdf::Document, page_id: ObjectId, snippet: &[u8]) -> Result<()> {
+///
+/// Shared with the content-insertion module so overlays and flattened
+/// annotations extend page content exactly like form appearances do.
+pub(crate) fn append_page_content(
+    doc: &mut lopdf::Document,
+    page_id: ObjectId,
+    snippet: &[u8],
+) -> Result<()> {
     let existing = doc
         .get_dictionary(page_id)
         .ok()
