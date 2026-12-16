@@ -13,3 +13,14 @@ description = "Runtime and safety foundations: errors, config, logging, atomic I
 workspace = true
 
 [dependencies]
+# Third-party dependencies are limited to small, permissive, offline-safe
+# crates (see deny.toml for the license/audit policy): atomic staging of
+# output files, JSON configuration, and authenticated encryption for the
+# key store. Exact pins keep builds reproducible on the pinned toolchain.
+aes-gcm = "=0.10.3"
+argon2 = "=0.5.3"
+getrandom = "=0.2.15"
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
+tempfile = "=3.14.0"
+zeroize = "=1.8.1"
