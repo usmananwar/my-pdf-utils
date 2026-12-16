@@ -1,0 +1,17 @@
+[package]
+name = "mpdfu-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Security and signing domain (stub): encryption, permissions, signatures"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true

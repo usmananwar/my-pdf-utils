@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mpdfu-runtime",
+    "crates/mpdfu-engine",
+    "crates/mpdfu-pages",
+    "crates/mpdfu-editing",
+    "crates/mpdfu-conversion",
+    "crates/mpdfu-ocr",
+    "crates/mpdfu-forms",
+    "crates/mpdfu-security",
+    "crates/mpdfu-batch",
+    "crates/mpdfu-cli",
+    "crates/mpdfu-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/usmananwar/my-pdf-utils"
+homepage = "https://github.com/usmananwar/my-pdf-utils"
+publish = false
+
+[workspace.dependencies]
+mpdfu-runtime = { path = "crates/mpdfu-runtime" }
+mpdfu-engine = { path = "crates/mpdfu-engine" }
+mpdfu-pages = { path = "crates/mpdfu-pages" }
+mpdfu-editing = { path = "crates/mpdfu-editing" }
+mpdfu-conversion = { path = "crates/mpdfu-conversion" }
+mpdfu-ocr = { path = "crates/mpdfu-ocr" }
+mpdfu-forms = { path = "crates/mpdfu-forms" }
+mpdfu-security = { path = "crates/mpdfu-security" }
+mpdfu-batch = { path = "crates/mpdfu-batch" }
+mpdfu-cli = { path = "crates/mpdfu-cli" }
+mpdfu-gui = { path = "crates/mpdfu-gui" }
+# GUI toolkit: egui via eframe (pure Rust, no wgpu feature; glow renderer only).
+eframe = { version = "0.32", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -2 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
