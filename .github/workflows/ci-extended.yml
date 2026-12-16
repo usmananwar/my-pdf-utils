@@ -5,6 +5,12 @@ name: Extended verification
 # an on-demand 2000-page / 100 MB envelope benchmark, and an offline test run).
 # The full 500 MB envelope and release-mode benchmarks are manual, on the
 # reference-class machine described in docs/verification.md.
+#
+# GitHub only schedules `schedule` and enables `workflow_dispatch` for a
+# workflow file on the repository's DEFAULT branch. While this file exists
+# only on an integration branch the nightly trigger is inert and these checks
+# must be run manually; promotion to the default branch activates cron and
+# dispatch without further edits.
 
 on:
   schedule:

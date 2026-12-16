@@ -7,14 +7,16 @@ Usage (from the repository root, after ``cargo build --workspace``):
         [--report-json <FILE>]
 
 Checks
-  * grammar/help snapshot: every committed verb and global flag is reachable,
-    and each verb has its own help page;
+  * grammar/help snapshot: counts and verb names are derived from the committed
+    grammar and checked against the live binary in both directions; each verb
+    has its own help page;
   * JSON envelope and inspect-result schema validation using a dependency-free
     validator over the committed schemas, plus a validator self-test;
   * the exit-code matrix reachable from the real binary (0, 2, 3, 4, 5, 6);
   * password precedence and non-interactive / secret-free behaviour;
   * dry-run, overwrite, collision and deterministic-naming safety;
-  * GUI/CLI equivalence is reported PENDING with a concrete harness hook.
+  * GUI/CLI equivalence is delegated to tools/verify/equivalence_suite.py, which
+    runs the in-repo controller-vs-CLI tests.
 
 Codes 1 (verification-negative), 7 (batch partial failure), 8 (cancel) and 9
 (internal) require features or injected handlers that do not exist in this
@@ -30,6 +32,7 @@ import argparse
 import importlib.util
 import json
 import pathlib
+import re
 import tempfile
 from typing import Any
 
@@ -71,51 +74,117 @@ def _encrypted_fixture() -> tuple[bytes, str]:
     return data, module.USER_PASSWORD
 
 
-def grammar_snapshot(report: Report) -> dict[str, Any]:
+def grammar_snapshot(report: Report, binary: str) -> dict[str, Any]:
+    """Validate the grammar structurally and against the live binary.
+
+    Counts and specific verb names are deliberately NOT hard-coded: adding a
+    verb or a global flag to the committed grammar must pass as long as the
+    live help and the implemented flags agree with the grammar.
+    """
     grammar = load_json(GRAMMAR)
     verbs = grammar.get("verbs", [])
     flags = grammar.get("global_flags", [])
     codes = [entry.get("code") for entry in grammar.get("exit_codes", [])]
-    implemented = [verb["verb"] for verb in verbs if verb.get("implemented")]
-    ok = (
-        codes == list(range(10))
-        and len(verbs) >= 20
-        and len(flags) == 12
-        and "inspect" in implemented
-        and "verify" not in implemented
-    )
+    verb_names = [verb.get("verb") for verb in verbs if isinstance(verb, dict)]
+    flag_names = [flag.get("name") for flag in flags if isinstance(flag, dict)]
+    errors: list[str] = []
+    if not verb_names or len(verb_names) != len(set(verb_names)):
+        errors.append("verbs must be a non-empty list of unique names")
+    if not flag_names or len(flag_names) != len(set(flag_names)):
+        errors.append("global flags must be a non-empty list of unique names")
+    # The exit-code vocabulary is a fixed public contract, not an extensible
+    # list: it is safe to require 0..9 exactly.
+    if codes != list(range(10)):
+        errors.append(f"exit codes must be 0..9, got {codes}")
+    for verb in verbs:
+        missing = {"verb", "about", "usage_args", "domain", "implemented"} - verb.keys()
+        if missing:
+            errors.append(f"verb {verb.get('verb')!r} missing keys {sorted(missing)}")
+    for flag in flags:
+        missing = {"name", "description", "takes_value", "value_name"} - flag.keys()
+        if missing:
+            errors.append(f"flag {flag.get('name')!r} missing keys {sorted(missing)}")
     report.check(
-        "grammar-snapshot",
-        ok,
-        f"{len(verbs)} verbs ({len(implemented)} implemented), "
-        f"{len(flags)} global flags, exit codes 0-9",
-        implemented=implemented,
+        "grammar-snapshot/structure",
+        not errors,
+        f"{len(verbs)} verbs, {len(flags)} global flags, exit codes={codes}"
+        + (f"; errors={errors}" if errors else ""),
+        implemented=[verb["verb"] for verb in verbs if verb.get("implemented")],
+    )
+
+    # Derive implemented status from the grammar, then verify it against the
+    # live binary. No assumption that a particular verb is or is not present.
+    implemented_flags = {
+        verb["verb"]: bool(verb.get("implemented"))
+        for verb in verbs
+        if isinstance(verb.get("verb"), str)
+    }
+    mismatches: list[str] = []
+    for name, declared in implemented_flags.items():
+        result = run_cli(binary, ["--json", name], timeout=20)
+        message = ""
+        if result.stdout.strip().startswith("{"):
+            envelope = json.loads(result.stdout)
+            errs = envelope.get("errors", [])
+            if errs:
+                message = str(errs[0].get("message", ""))
+        claims_stub = "not implemented yet" in message.lower()
+        if claims_stub == declared or result.code != 2:
+            mismatches.append(
+                f"{name}: declared implemented={declared}, binary says stub={claims_stub}, exit={result.code}"
+            )
+    report.check(
+        "grammar-snapshot/implemented-flags",
+        not mismatches,
+        f"{len(implemented_flags)} verbs probed"
+        + (f"; mismatches={mismatches}" if mismatches else ""),
+        mismatches=mismatches,
     )
     return grammar
 
 
 def help_snapshot(report: Report, binary: str, grammar: dict[str, Any]) -> None:
+    """Compare the live root help with the grammar in both directions."""
     result = run_cli(binary, ["--help"], timeout=20)
     text = result.stdout
-    verbs = [verb["verb"] for verb in grammar.get("verbs", [])]
-    flags = [flag["name"] for flag in grammar.get("global_flags", [])]
-    missing_verbs = [verb for verb in verbs if verb not in text]
-    missing_flags = [flag for flag in flags if flag not in text]
-    missing_codes = [str(code) for code in range(10) if f"  {code} " not in text]
+    grammar_verbs = {
+        verb["verb"] for verb in grammar.get("verbs", []) if isinstance(verb.get("verb"), str)
+    }
+    grammar_flags = {
+        flag["name"] for flag in grammar.get("global_flags", []) if isinstance(flag.get("name"), str)
+    }
+    help_verbs = set(re.findall(r"^  ([a-z][a-z0-9-]*)\s{2,}", text, re.MULTILINE))
+    help_flags = set(
+        re.findall(r"^  (?:-[A-Za-z], )?(--[a-zA-Z0-9-]+)", text, re.MULTILINE)
+    )
+    codes = [entry.get("code") for entry in grammar.get("exit_codes", [])]
+    missing_codes = [str(code) for code in codes if f"  {code} " not in text]
+    problems: list[str] = []
+    for label, expected, actual in (
+        ("verbs", grammar_verbs, help_verbs),
+        ("flags", grammar_flags, help_flags),
+    ):
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        if missing or extra:
+            problems.append(f"{label}: missing={missing} extra={extra}")
+    if missing_codes:
+        problems.append(f"exit codes missing: {missing_codes}")
     report.check(
         "help-snapshot/root",
-        result.code == 0 and not (missing_verbs or missing_flags or missing_codes),
-        f"exit {result.code}; missing verbs={missing_verbs} flags={missing_flags} codes={missing_codes}",
+        result.code == 0 and not problems,
+        f"exit {result.code}; {len(grammar_verbs)} verbs, {len(grammar_flags)} flags"
+        + (f"; problems={problems}" if problems else ""),
     )
     bad: list[str] = []
-    for verb in verbs:
+    for verb in sorted(grammar_verbs):
         page = run_cli(binary, [verb, "--help"], timeout=20)
         if page.code != 0 or f"mpdfu {verb} -" not in page.stdout:
             bad.append(f"{verb}(exit {page.code})")
     report.check(
         "help-snapshot/per-verb",
         not bad,
-        f"{len(verbs)} verb help pages checked" + (f"; bad={bad}" if bad else ""),
+        f"{len(grammar_verbs)} verb help pages checked" + (f"; bad={bad}" if bad else ""),
     )
 
 
@@ -303,10 +372,9 @@ def safety_checks(report: Report, binary: str, pdf: pathlib.Path, work: pathlib.
         f"exit {overwrite.code}; replaced={collision.read_bytes() != b'keep'}",
     )
     report.pending(
-        "gui-cli-equivalence",
-        "harness hook: run the same operation through a future GUI automation driver "
-        "and compare the structural JSON envelope (command/exit_code/outputs/result) "
-        "to the CLI envelope; not runnable until GUI job automation exists",
+        "gui-cli-equivalence/os-automation",
+        "full OS-level GUI automation comparison is out of scope; controller/model "
+        "equivalence with byte-level output checks runs in equivalence_suite.py",
     )
 
 
@@ -320,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         report.fail("binary", f"not found: {binary} (run cargo build --workspace first)")
         return report.finish(args.report_json)
 
-    grammar = grammar_snapshot(report)
+    grammar = grammar_snapshot(report, binary)
     help_snapshot(report, binary, grammar)
 
     with tempfile.TemporaryDirectory(prefix="verify-contract-") as temp:

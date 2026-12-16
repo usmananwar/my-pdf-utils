@@ -34,6 +34,7 @@ from typing import Any
 PASS = "PASS"
 FAIL = "FAIL"
 PENDING = "PENDING"
+ADVISORY = "ADVISORY"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -309,7 +310,7 @@ class Report:
     def counts(self) -> dict[str, int]:
         return {
             status: sum(1 for c in self.checks if c["status"] == status)
-            for status in (PASS, FAIL, PENDING)
+            for status in (PASS, FAIL, PENDING, ADVISORY)
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -322,10 +323,13 @@ class Report:
 
     def finish(self, report_json: str | None = None) -> int:
         counts = self.counts()
-        print(
+        summary = (
             f"\n{self.title}: "
             f"{counts[PASS]} pass, {counts[FAIL]} fail, {counts[PENDING]} pending"
         )
+        if counts[ADVISORY]:
+            summary += f", {counts[ADVISORY]} advisory (not release gates)"
+        print(summary)
         if report_json:
             out = pathlib.Path(report_json)
             out.parent.mkdir(parents=True, exist_ok=True)

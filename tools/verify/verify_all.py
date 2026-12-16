@@ -6,10 +6,12 @@ Usage (from the repository root):
     python tools/verify/verify_all.py --out <DIR> [--mpdfu target/debug/mpdfu] \
         [--fast] [--envelope]
 
-``--fast`` skips nested cargo test invocations (the main CI test job already
-covers them). Each child script also writes its own ``<name>.json`` report into
-the output directory. A child FAIL makes this wrapper exit non-zero; PENDING
-items are printed verbatim and counted but never treated as passes.
+``--fast`` skips the redundant full cargo-test invocations inside the security
+and accessibility harnesses (the main CI test job already covers them); the
+equivalence suite still runs because it executes only named tests. Every child
+writes its own ``<name>.json`` report and the wrapper verifies the file exists
+before citing it. A child FAIL makes this wrapper exit non-zero; PENDING and
+ADVISORY items are printed verbatim and never treated as release passes.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -24,7 +26,7 @@ import sys
 
 from verify_common import FAIL, PASS, PENDING, REPO_ROOT, Report, default_cli_path, relative
 
-SUMMARY_RE = re.compile(r"(\d+) pass, (\d+) fail, (\d+) pending")
+SUMMARY_RE = re.compile(r"(\d+) pass, (\d+) fail, (\d+) pending(?:, (\d+) advisory)?")
 
 
 def run_child(
@@ -33,6 +35,7 @@ def run_child(
     argv: list[str],
     out: pathlib.Path,
     timeout: float,
+    report_path: pathlib.Path | None = None,
 ) -> None:
     print(f"\n===== {name}: {' '.join(argv)} =====")
     try:
@@ -56,14 +59,18 @@ def run_child(
     for line in reversed(lines):
         found = SUMMARY_RE.search(line)
         if found:
-            summary = tuple(int(value) for value in found.groups())
+            summary = tuple(int(value) if value else 0 for value in found.groups())
             break
     if proc.returncode == 0 and summary and summary[1] == 0:
-        report.ok(
-            name,
-            f"{summary[0]} pass, {summary[1]} fail, {summary[2]} pending",
-            report=relative(out / f"{name}.json"),
-        )
+        detail = f"{summary[0]} pass, {summary[1]} fail, {summary[2]} pending"
+        if summary[3]:
+            detail += f", {summary[3]} advisory (not release gates)"
+        if report_path is not None:
+            if not report_path.is_file():
+                report.fail(name, f"child report not written: {relative(report_path)}")
+                return
+            detail += f"; report={relative(report_path)}"
+        report.ok(name, detail, report=relative(report_path) if report_path else "")
     else:
         report.fail(
             name,
@@ -85,22 +92,22 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     python = sys.executable
     script = lambda name: str(REPO_ROOT / "tools" / "verify" / name)
-    common = ["--report-json", str(out / "placeholder.json")]
     report = Report("verify-all")
 
     def child(name: str, parts: list[str], timeout: float = 600.0) -> None:
-        parts = [*parts]
-        if "--report-json" in parts:
-            index = parts.index("--report-json")
-            parts[index + 1] = str(out / f"{name}.json")
-        run_child(report, name, [python, *parts], out, timeout)
+        # Every child supports --report-json; verify the file was actually
+        # written so the summary never advertises a report that does not exist.
+        report_path = out / f"{name}.json"
+        parts = [*parts, "--report-json", str(report_path)]
+        run_child(report, name, [python, *parts], out, timeout, report_path)
 
     corpus = out / "fixtures"
     child("fixtures-build", [script("fixtures.py"), "build", "--out", str(corpus)])
     child("fixtures-determinism", [script("fixtures.py"), "check", "--out", str(corpus)])
-    child("offline-audit", [script("offline_audit.py"), *common])
-    child("contract-suite", [script("contract_suite.py"), "--mpdfu", args.mpdfu, *common])
-    security = [script("security_suite.py"), "--mpdfu", args.mpdfu, *common]
+    child("offline-audit", [script("offline_audit.py")])
+    child("contract-suite", [script("contract_suite.py"), "--mpdfu", args.mpdfu])
+    child("equivalence-suite", [script("equivalence_suite.py")])
+    security = [script("security_suite.py"), "--mpdfu", args.mpdfu]
     if args.fast:
         security.append("--skip-cargo")
     child("security-suite", security)
@@ -112,20 +119,19 @@ def main(argv: list[str] | None = None) -> int:
         args.mpdfu,
         "--mode",
         "quick",
-        *common,
     ]
     if args.envelope:
         benchmark.append("--envelope")
     child("benchmark-quick", benchmark)
-    accessibility = [script("accessibility.py"), *common]
+    accessibility = [script("accessibility.py")]
     if args.fast:
         accessibility.append("--skip-cargo")
     child("accessibility", accessibility)
     child(
         "sbom-audit",
-        [script("sbom_audit.py"), "--out", str(out / "sbom"), "--self-test", *common],
+        [script("sbom_audit.py"), "--out", str(out / "sbom"), "--self-test"],
     )
-    child("docs-links", [script("docs_links.py"), *common])
+    child("docs-links", [script("docs_links.py")])
 
     print(f"\nChild reports: {relative(out)}")
     return report.finish(str(out / "verify-all-summary.json"))

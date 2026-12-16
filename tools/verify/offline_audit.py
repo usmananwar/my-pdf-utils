@@ -19,9 +19,11 @@ Static audit
     empty) may exempt a specific file/token with a written reason.
 
 Runtime audit (--runtime, opt-in because it re-runs the test suite)
-  * On Linux, uses ``unshare -n`` when available for a hard egress block.
-  * Elsewhere, sets dead-end proxy environment variables and reports clearly
-    that this is a best-effort block, not a packet-capture guarantee.
+  * On Linux, probes ``unshare -n`` and ``sudo -n unshare -n`` with a network
+    connection attempt. A blocked probe proves egress is impossible, then the
+    test suite runs inside the same wrapper with a dead-end proxy environment.
+  * Where namespace privileges are unavailable, the suite still runs with
+    dead-end proxies and the hard guarantee is reported PENDING, not failed.
 
 Injection self-test (--self-test)
   * Creates a temporary crate tree with a forbidden import and asserts that
@@ -71,6 +73,29 @@ SOURCE_PATTERNS: dict[str, str] = {
 }
 COMPILED = {name: re.compile(pattern) for name, pattern in SOURCE_PATTERNS.items()}
 BANNED_DEPS = set(SOURCE_PATTERNS)
+# Crate names that provide network capability. This is a different namespace
+# from the source API patterns above: `tokio::net` is not a crate name, and
+# `tokio` itself is present transitively through the GUI toolkit's WASM path.
+LOCKFILE_NETWORK_HINTS: dict[str, str] = {
+    "tokio": "async runtime; in this lockfile it is a WASM-only transitive GUI dependency",
+    "reqwest": "HTTP client",
+    "ureq": "HTTP client",
+    "hyper": "HTTP engine",
+    "curl": "HTTP client binding",
+    "curl-sys": "HTTP client binding",
+    "isahc": "HTTP client",
+    "attohttpc": "HTTP client",
+    "native-tls": "TLS stack",
+    "openssl": "TLS/crypto stack",
+    "openssl-sys": "TLS/crypto binding",
+    "rustls": "TLS stack",
+    "sentry": "telemetry client",
+    "sentry-core": "telemetry client",
+    "opentelemetry": "telemetry framework",
+    "self_update": "self-update client",
+    "update-informer": "update-check client",
+    "webbrowser": "OS browser handoff helper, transitive via the GUI toolkit",
+}
 DEPENDENCY_KEYS = ("dependencies", "dev-dependencies", "build-dependencies")
 ALLOWLIST_PATH = REPO_ROOT / "tools" / "verify" / "offline_allowlist.json"
 
@@ -163,13 +188,80 @@ def scan_manifests(root: pathlib.Path, allowlist: list[dict[str, str]]) -> list[
     return violations
 
 
-def lockfile_findings(root: pathlib.Path) -> list[str]:
+def workspace_names(root: pathlib.Path) -> set[str]:
+    names: set[str] = set()
+    for manifest in sorted((root / "crates").glob("*/Cargo.toml")):
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        name = data.get("package", {}).get("name")
+        if isinstance(name, str):
+            names.add(name)
+    return names
+
+
+def _chain_to_workspace(
+    crate: str, parents: dict[str, set[str]], roots: set[str]
+) -> list[str]:
+    """Shortest dependency path workspace root -> ... -> crate."""
+    from collections import deque
+
+    queue: deque[list[str]] = deque([[crate]])
+    seen = {crate}
+    while queue:
+        path = queue.popleft()
+        current = path[-1]
+        if current in roots:
+            return list(reversed(path))
+        for parent in sorted(parents.get(current, set())):
+            if parent not in seen:
+                seen.add(parent)
+                queue.append([*path, parent])
+    return []
+
+
+def lockfile_findings(root: pathlib.Path) -> list[dict[str, Any]]:
     """Informational only: transitive crates are not product-originated code."""
     lock = root / "Cargo.lock"
     if not lock.is_file():
         return []
-    names = set(re.findall(r'^name = "([^"]+)"', lock.read_text(encoding="utf-8"), re.MULTILINE))
-    return sorted(name for name in names if name.lower() in BANNED_DEPS)
+    try:
+        data = tomllib.loads(lock.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    packages = data.get("package", [])
+    parents: dict[str, set[str]] = {}
+    versions: dict[str, set[str]] = {}
+    for pkg in packages:
+        name = pkg.get("name")
+        if not isinstance(name, str):
+            continue
+        versions.setdefault(name, set()).add(str(pkg.get("version", "?")))
+        for dependency in pkg.get("dependencies", []):
+            parent_name = str(dependency).split()[0]
+            parents.setdefault(parent_name, set()).add(name)
+    roots = workspace_names(root)
+    findings: list[dict[str, Any]] = []
+    for name, hint in LOCKFILE_NETWORK_HINTS.items():
+        if name not in versions:
+            continue
+        chain = _chain_to_workspace(name, parents, roots)
+        findings.append(
+            {
+                "name": name,
+                "versions": sorted(versions[name]),
+                "hint": hint,
+                "workspace_path": " -> ".join(chain) if chain else "no workspace path found",
+                "scope": (
+                    "WASM-only transitive GUI dependency"
+                    if "wasm-bindgen-futures" in chain
+                    else "transitive dependency (no direct declaration)"
+                ),
+                "direct_declared": False,
+            }
+        )
+    return sorted(findings, key=lambda item: item["name"])
 
 
 def emit_violations(report: Report, violations: list[dict[str, str]]) -> None:
@@ -183,9 +275,48 @@ def emit_violations(report: Report, violations: list[dict[str, str]]) -> None:
         )
 
 
+EGRESS_PROBE = "import socket; socket.create_connection(('203.0.113.1', 81), 2)"
+PRIVILEGE_MARKERS = (
+    "operation not permitted",
+    "unshare failed",
+    "password is required",
+    "sudo:",
+    "must be run as root",
+)
+BLOCK_MARKERS = (
+    "network is unreachable",
+    "errno 101",
+    "connection refused",
+    "timed out",
+)
+
+
+def _probe_egress_block(wrapper: list[str], timeout: float) -> tuple[bool, str]:
+    """True when a connection attempt from inside the wrapper is blocked."""
+    try:
+        proc = subprocess.run(
+            [*wrapper, sys.executable, "-c", EGRESS_PROBE],
+            capture_output=True,
+            timeout=min(timeout, 20.0),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+    text = (proc.stdout + proc.stderr).decode("utf-8", "replace").lower()
+    if any(marker in text for marker in PRIVILEGE_MARKERS):
+        return False, text
+    return proc.returncode != 0 and any(marker in text for marker in BLOCK_MARKERS), text
+
+
 def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
-    """Best-effort offline test run; never claims a hard guarantee it cannot give."""
-    unshare = shutil.which("unshare")
+    """Run the offline suite under a hard egress block when the host permits it.
+
+    Probes ``unshare -n`` and, if that needs privileges, ``sudo -n unshare -n``.
+    A blocked network probe proves the namespace has no egress; the test suite
+    then runs inside the same wrapper. If neither form is permitted, the suite
+    still runs with dead-end proxy variables and the guarantee is reported as
+    PENDING, never as a packet-capture assertion.
+    """
     env = os.environ.copy()
     for key in (
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
@@ -194,8 +325,33 @@ def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
         env[key] = "http://127.0.0.1:9"
     env["NO_PROXY"] = ""
     base = ["cargo", "test", "--locked", "--offline", "--workspace"]
-    hard_block = bool(unshare and sys.platform.startswith("linux"))
-    command = [unshare, "-n", *base] if hard_block else base
+
+    wrappers: list[tuple[str, list[str]]] = []
+    if sys.platform.startswith("linux"):
+        unshare = shutil.which("unshare")
+        sudo = shutil.which("sudo")
+        if unshare:
+            wrappers.append(("unshare -n", [unshare, "-n"]))
+        if unshare and sudo:
+            wrappers.append(("sudo -n unshare -n", [sudo, "-n", unshare, "-n"]))
+
+    wrapper: list[str] | None = None
+    wrapper_label = ""
+    probe_text = ""
+    for label, candidate in wrappers:
+        blocked, text = _probe_egress_block(candidate, timeout)
+        if blocked:
+            wrapper, wrapper_label, probe_text = candidate, label, text
+            break
+    if wrapper is None:
+        report.pending(
+            "hard egress block",
+            "unshare -n / sudo -n unshare -n unavailable or refused here "
+            "(hosted runners often lack namespace privileges); using dead-end "
+            "proxy variables only, which is not a packet-capture guarantee",
+        )
+
+    command = [*wrapper, *base] if wrapper else base
     try:
         proc = subprocess.run(
             command, cwd=str(root), env=env, capture_output=True, timeout=timeout, check=False
@@ -204,33 +360,34 @@ def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
         report.fail("offline runtime suite", str(exc))
         return
     stderr = proc.stderr.decode("utf-8", "replace")
-    if hard_block and proc.returncode != 0 and "Operation not permitted" in stderr:
-        # Hosted runners commonly lack CAP_SYS_ADMIN. Retry transparently and
-        # report the weaker guarantee instead of failing on a tooling limit.
-        hard_block = False
-        try:
-            proc = subprocess.run(
-                base, cwd=str(root), env=env, capture_output=True, timeout=timeout, check=False
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            report.fail("offline runtime suite", str(exc))
-            return
-        stderr = proc.stderr.decode("utf-8", "replace")
-        report.pending(
-            "hard egress block",
-            "unshare -n lacks CAP_SYS_ADMIN here; used dead-end proxy variables instead",
-        )
+    tail = stderr.strip().splitlines()[-5:]
     mode = (
-        "hard egress block via unshare -n (Linux)"
-        if hard_block
+        f"hard egress block via {wrapper_label}"
+        if wrapper
         else "dead-end proxy variables (best effort; not a packet-capture guarantee)"
     )
-    tail = stderr.strip().splitlines()[-5:]
     report.check(
         "offline runtime suite",
         proc.returncode == 0,
         f"{mode}; exit {proc.returncode}" + (f"; tail: {' | '.join(tail)}" if tail else ""),
     )
+    if wrapper:
+        evidence = next((m for m in BLOCK_MARKERS if m in probe_text.lower()), "blocked probe")
+        report.ok(
+            "offline/egress-block",
+            f"network probe inside {wrapper_label} failed as expected ({evidence})",
+        )
+        report.ok(
+            "offline/no-product-connections",
+            "product test suite ran with no network namespace egress; by construction "
+            "no product-originated connection could leave the host (not packet capture)",
+        )
+    else:
+        report.pending(
+            "offline/no-product-connections",
+            "no hard egress block and no packet capture available; static source audit "
+            "is the authoritative check on this host",
+        )
 
 
 def self_test(report: Report) -> None:
@@ -286,14 +443,16 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     findings = lockfile_findings(root)
-    report.pending(
-        "transitive lockfile crates",
-        (
-            "informational: "
-            + (", ".join(findings) if findings else "none")
-            + "; transitive crates are policy-checked by cargo deny, not product source"
-        ),
-    )
+    if not findings:
+        report.ok("transitive lockfile scan", "no network-capable crate names in Cargo.lock")
+    else:
+        for item in findings:
+            report.pending(
+                f"transitive lockfile/{item['name']}",
+                f"v{', '.join(item['versions'])}: {item['hint']}; "
+                f"scope={item['scope']}; path={item['workspace_path']}; "
+                "not a direct/product dependency and policy-checked by cargo deny",
+            )
 
     if args.runtime:
         runtime_audit(report, root, args.runtime_timeout)
