@@ -1,17 +1,43 @@
 //! GUI frontend library (binary: `my-pdf-utils`).
 //!
-//! This crate is the aggregation point for screen registration: it lists
-//! each domain's [`DomainRegistration`](mpdfu_runtime::DomainRegistration)
-//! and renders their screens as navigation entries. A domain adds a screen
-//! by extending its own `SCREENS` table; this file only gains one entry in
-//! [`DOMAINS`]. Domain crates never depend on this crate.
+//! This crate is the aggregation point for screen registration: it lists each
+//! domain's [`DomainRegistration`] and hosts their screens in one shell. A
+//! domain adds a screen by extending its own `SCREENS` table plus its own
+//! module under [`screens`]; this crate's `screens/mod.rs` only lists domain
+//! modules, so feature work never edits another domain's screen.
+//!
+//! Architecture overview (details in `crates/mpdfu-gui/README.md` and the
+//! module docs):
+//!
+//! - [`app`]: the shell - layout, actions, dialogs, command palette, picker.
+//! - [`model`]: toolkit-independent state machines (tabs, jobs, recent files,
+//!   settings, error mapping) with headless tests.
+//! - [`screens`]: the [`screens::ScreenView`] registration seam and one module
+//!   per domain.
+//! - [`i18n`]: every user-visible string, keyed by stable identifiers.
+//! - [`locale`]: OS-locale-aware number/date/file-size formatting.
+//! - [`theme`]: original color/spacing/type tokens and contrast tests.
+//! - [`branding`]: painter-drawn original mark and glyphs (no image assets).
 //!
 //! Toolkit: `eframe`/`egui` (glow renderer, no `wgpu` feature), chosen for
-//! being pure Rust, cross-platform, high-DPI aware via the platform windowing
-//! layer, and accessibility-capable through AccessKit (the `accesskit`
-//! eframe feature is enabled). See `docs/architecture.md`.
+//! being pure Rust, cross-platform, high-DPI aware, and accessibility-capable
+//! through AccessKit (the `accesskit` eframe feature is enabled). See
+//! `docs/architecture.md` for the workspace-level decision.
+
+pub mod action;
+pub mod app;
+pub mod branding;
+pub mod i18n;
+pub mod locale;
+pub mod model;
+pub mod screens;
+pub mod theme;
+
+use std::path::PathBuf;
 
 use mpdfu_runtime::{DomainRegistration, ScreenSpec};
+
+pub use app::{Shell, ShellApp};
 
 /// Every domain registration aggregated by the GUI frontend, in menu order.
 pub const DOMAINS: &[DomainRegistration] = &[
@@ -27,6 +53,7 @@ pub const DOMAINS: &[DomainRegistration] = &[
 /// Version line printed by `--version`.
 #[must_use]
 pub fn version_string() -> String {
+    // i18n-exempt: CLI output, not GUI copy (the CLI is English-only).
     format!("my-pdf-utils {}", env!("CARGO_PKG_VERSION"))
 }
 
@@ -36,7 +63,9 @@ pub fn help_text() -> String {
     format!(
         "my-pdf-utils {}\n\
          \n\
-         Usage: my-pdf-utils [OPTIONS]\n\
+         Usage: my-pdf-utils [OPTIONS] [FILES]...\n\
+         \n\
+         FILES are opened as tabs in the GUI (PDF documents or .csv path lists).\n\
          \n\
          Options:\n  \
          -h, --help        Show this help\n  \
@@ -56,48 +85,51 @@ pub fn screens() -> Vec<ScreenSpec> {
 }
 
 /// Message printed by the headless `--smoke-exit` path.
+///
+/// Builds the real screen registry (no window) to prove every declared screen
+/// is hosted, then reports the ids.
 #[must_use]
 pub fn smoke_message() -> String {
+    let registry = screens::default_registry();
+    let ids: Vec<&str> = registry.ids().collect();
+    // i18n-exempt: CLI/CI output, not GUI copy.
     format!(
-        "my-pdf-utils smoke: ok ({} screens registered)",
-        screens().len()
+        "my-pdf-utils smoke: ok ({} screens registered: {})",
+        ids.len(),
+        ids.join(", ")
     )
 }
 
-/// Minimal shell window listing the registered screens. No feature screens
-/// are implemented yet; each entry is a placeholder for its domain.
-#[derive(Debug, Default)]
-pub struct ShellApp;
-
-impl eframe::App for ShellApp {
-    fn update(&mut self, ctx: &eframe::egui::Context, _frame: &mut eframe::Frame) {
-        eframe::egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("my-pdf-utils");
-            ui.label("Offline PDF utility suite — bootstrap shell.");
-            ui.separator();
-            for domain in DOMAINS {
-                for screen in domain.screens {
-                    ui.label(format!("{} — {}", screen.title, screen.about));
-                }
-            }
-            if screens().is_empty() {
-                ui.label("No screens registered yet.");
-            }
-        });
-    }
-}
-
-/// Open the shell window. Only reached without `--smoke-exit`,
-/// `--help`, or `--version`, so CI never needs a display.
+/// Open the shell window.
 ///
 /// # Errors
 /// Returns an error when the graphics context or window cannot be created.
 pub fn run_gui() -> eframe::Result {
-    let options = eframe::NativeOptions::default();
+    run_gui_with_files(Vec::new())
+}
+
+/// Open the shell window and open `files` as tabs.
+///
+/// # Errors
+/// Returns an error when the graphics context or window cannot be created.
+pub fn run_gui_with_files(files: Vec<PathBuf>) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title(i18n::t(i18n::TextId::APP_TITLE))
+            .with_min_inner_size(theme::minimum_window_size())
+            .with_app_id("my-pdf-utils"),
+        ..Default::default()
+    };
     eframe::run_native(
         "my-pdf-utils",
         options,
-        Box::new(|_creation_context| Ok(Box::new(ShellApp))),
+        Box::new(move |_creation_context| {
+            let mut shell = Shell::production();
+            if !files.is_empty() {
+                shell.open_files(&files);
+            }
+            Ok(Box::new(ShellApp::new(shell)))
+        }),
     )
 }
 
@@ -119,8 +151,17 @@ mod tests {
 
     #[test]
     fn smoke_message_reports_registered_screens() {
-        assert!(smoke_message().contains("smoke: ok"));
+        let message = smoke_message();
+        assert!(message.contains("smoke: ok"));
+        for spec in screens() {
+            assert!(
+                message.contains(spec.id),
+                "missing {} in {message}",
+                spec.id
+            );
+        }
         assert!(help_text().contains("--smoke-exit"));
+        assert!(help_text().contains("[FILES]"));
         assert!(version_string().starts_with("my-pdf-utils "));
     }
 }
