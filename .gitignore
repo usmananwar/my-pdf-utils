@@ -31,3 +31,7 @@ Thumbs.db
 # Temporary files
 *.tmp
 *~
+
+# Python bytecode / cache (QA scripts import shared helpers)
+__pycache__/
+*.py[cod]

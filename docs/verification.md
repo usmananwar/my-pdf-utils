@@ -31,6 +31,7 @@ python tools/verify/fixtures.py build --out <OUTPUT_DIR>
 python tools/verify/fixtures.py check --out <OUTPUT_DIR>
 python tools/verify/offline_audit.py --self-test
 python tools/verify/contract_suite.py --mpdfu target/debug/mpdfu
+python tools/verify/equivalence_suite.py
 python tools/verify/security_suite.py --mpdfu target/debug/mpdfu --skip-cargo
 python tools/verify/benchmark.py --out <OUTPUT_DIR> --mode quick
 python tools/verify/accessibility.py --skip-cargo
@@ -38,10 +39,12 @@ python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test
 python tools/verify/docs_links.py
 ```
 
-Each script prints a structured `N pass, M fail, K pending` summary, can write
-a JSON report with `--report-json`, and exits non-zero **only** on real
-failures. A `PENDING` line always carries a reason; absent features are never
-silently skipped and are never reported as passes.
+Most scripts print a structured `N pass, M fail, K pending` summary (benchmark
+quick mode adds an `advisory` count), can write a JSON report with
+`--report-json`, and exit non-zero **only** on real failures. A `PENDING` line
+always carries a reason; absent features are never silently skipped and are
+never reported as passes. Quick-mode benchmark numbers are `ADVISORY`, never
+release PASS results.
 
 On Windows, substitute `target\debug\mpdfu.exe` for the binary path. The
 scripts auto-detect the correct default binary name.
@@ -52,10 +55,11 @@ scripts auto-detect the correct default binary name.
 | --- | --- |
 | `verify_common.py` | Shared helpers: CLI runner with timeouts, PASS/FAIL/PENDING report accumulator, dependency-free JSON Schema validator, repo-relative paths |
 | `fixtures.py` | Deterministic fixture/corpus builders, hash manifest, rebuild check, cleanup |
-| `offline_audit.py` | Static network/update import and direct-dependency audit, optional egress-blocked runtime, injection self-test |
-| `contract_suite.py` | Grammar/help snapshot, JSON schema validation, exit-code matrix, password precedence, safety flags, GUI/CLI equivalence hook |
+| `offline_audit.py` | Static network/update import and direct-dependency audit, transitive lockfile context, optional egress-blocked runtime, injection self-test |
+| `contract_suite.py` | Dynamically derived grammar/help snapshot, JSON schema validation, exit-code matrix, password precedence, safety flags |
+| `equivalence_suite.py` | Runs the in-repo controller-vs-CLI equivalence tests, verifies test discovery, reports per-operation PASS and explicit coverage gaps |
 | `security_suite.py` | Malformed-input fuzz runner, fault-injection aggregation, secret sentinel sweep, redaction deep scan, signature matrix helper |
-| `benchmark.py` | Machine/OS/cache/corpus/repetitions/statistics, measured-vs-budget report, PENDING for unmeasurable operations |
+| `benchmark.py` | Machine/OS/cache/corpus/repetitions/statistics, advisory quick mode vs release budgets, PENDING for unmeasurable operations |
 | `accessibility.py` | String-bundle lint, bundle structure, GUI theme tests, manual audit template check |
 | `sbom_audit.py` | Deterministic SPDX-style inventory, license policy against `deny.toml`, notices, reproducibility, injection self-test |
 | `docs_links.py` | Relative Markdown link check |
@@ -73,7 +77,7 @@ never committed.
 
 | Category | Generated now | Notes |
 | --- | --- | --- |
-| `core` | yes | basic and multi-page; PDF versions 1.4/1.5/1.7/2.0; letter/A4/custom geometry; rotation; outlines; annotations; forms; synthetic valid and cryptographically invalid signatures; image-only scans; tagged; attachment; RC4-encrypted sample (reusing `tools/fixtures/generate_fixtures.py`) |
+| `core` | yes | basic and multi-page; PDF versions 1.4/1.5/1.7/2.0; letter/A4/custom geometry; rotation; outlines; annotations; forms; structural dummy signature objects (no key material; the second has an inconsistent `/ByteRange`); image-only scans; tagged; attachment; RC4-encrypted sample (reusing `tools/fixtures/generate_fixtures.py`). Cryptographic signature verification is PENDING. |
 | `malformed` | yes | 120 deterministic truncated/mutated files by default (count is a parameter) |
 | `images` | yes | PNG, BMP and PPM generated with `zlib`/`struct` only |
 | `containers` | partial | ePub (stored `mimetype` + OCF container) and CBZ (stored ZIP of images) generated; CBR emits `cbr-pending.json` because a deterministic, legal pure-Python RAR writer is not available from the standard library |
@@ -93,17 +97,24 @@ The standard workflow (`.github/workflows/ci.yml`) runs on Windows x64, macOS
 and Linux x86_64 with least-privilege `contents: read` permissions. Each
 platform runs format, clippy with `-D warnings`, cargo-deny, tests, build, CLI
 and GUI smokes, followed by the fast quality harnesses: fixture build plus
-determinism check, offline source audit, CLI contract suite, security suite
-(with nested cargo tests skipped, since the main test step covers them), quick
-benchmark, accessibility lint and SBOM/license audit. The standard suite stays
-well inside the 30-minute-per-platform budget; its scale is a smoke run, not a
-release measurement.
+determinism check, offline source audit, CLI contract suite, equivalence suite,
+security suite (with nested cargo tests skipped, since the main test step
+covers them), quick benchmark, accessibility lint and SBOM/license audit. Linux
+additionally runs the offline runtime audit: it probes `unshare -n` and
+`sudo -n unshare -n`, asserts a connection attempt is blocked, and runs the
+test suite inside that namespace; if namespace privileges are unavailable the
+step reports PENDING instead of failing. The standard suite stays well inside
+the 30-minute-per-platform budget; its scale is a smoke run, not a release
+measurement.
 
-The nightly/extended workflow (`.github/workflows/ci-extended.yml`) is
-manually dispatchable and scheduled. It runs a larger malformed corpus with a
-60-second per-file bound, the envelope benchmark on demand, and the offline
-runtime suite. Its documented budget is 60 minutes; it is advisory and never
-blocks the standard merge gate.
+The nightly/extended workflow (`.github/workflows/ci-extended.yml`) runs a
+larger malformed corpus with a 60-second per-file bound, the envelope benchmark
+on demand, and the offline runtime suite. Its documented budget is 60 minutes;
+it is advisory and never blocks the standard merge gate. **GitHub only
+schedules `schedule` and exposes `workflow_dispatch` for a workflow file on the
+default branch.** While this file lives on an integration branch the nightly
+trigger is inert and these checks must be run manually; after promotion to the
+default branch cron and dispatch become active without edits.
 
 X11 and Wayland smoke tests are documented as manual platform gates. The
 automated GUI smoke uses the headless `--smoke-exit` path so it does not
@@ -116,9 +127,12 @@ The contract suite discovers implemented verbs from `crates/mpdfu-cli/cli-gramma
 at run time, so a newly implemented feature is picked up automatically and an
 absent one is reported PENDING. Current coverage:
 
-- grammar snapshot: verb order, 12 global flags, exit codes 0-9, password
-  precedence declaration;
-- help snapshot: root help plus one help page per verb;
+- grammar snapshot: the verb/flag lists are derived from the committed grammar
+  and compared to live `--help` in both directions; counts and specific verb
+  names are never hard-coded, so additive verbs/flags pass. Implemented flags
+  are probed against the binary's JSON error category; the fixed exit-code
+  vocabulary 0-9 is the only required constant;
+- help snapshot: root help plus one help page per verb, derived from grammar;
 - JSON schemas: envelope and inspect results validated with a stdlib
   validator, including a validator self-test that rejects a mutated envelope;
 - real exit codes 0, 2, 3, 4, 5 and 6 (success, usage, missing input,
@@ -131,29 +145,47 @@ absent one is reported PENDING. Current coverage:
 Exit code 1 (verification-negative), 7 (batch partial failure), 8 (cancel)
 and 9 (internal error) are exercised by the Rust dispatch contract tests with
 injected handlers. The black-box suite reports them PENDING until the
-corresponding real verbs exist. The GUI/CLI equivalence harness is a documented
-hook: compare the structural JSON envelope (`command`, `exit_code`, `outputs`,
-`result`) of the same operation driven through GUI job automation once that
-automation exists.
+corresponding real verbs exist.
+
+`equivalence_suite.py` runs the real in-repo controller/model-vs-CLI tests:
+`gui_controller_and_cli_produce_equivalent_documents` and
+`screen_controller_matches_cli_dispatch` (page tools),
+`gui_controller_and_cli_produce_identical_outputs` (forms),
+`gui_form_and_cli_dispatch_produce_equivalent_documents` (insert tools) and
+`cli_and_screen_contexts_agree_on_global_options` (global options). It
+discovers tests with `cargo test -- --list`, fails if a required test is
+missing or fails, and reports PASS per implemented verb that shares the tested
+controller family. This is **controller/model equivalence plus byte-level
+output equality, not full OS GUI automation**: a representative operation is
+exercised per family and the exact evidence test is named in each result.
+Verbs without a dedicated test are listed in `equivalence/coverage-gaps` and
+reported PENDING, not claimed as fully verified. Full OS-level GUI automation
+remains a manual future gate.
 
 ## Offline and privacy
 
 `offline_audit.py` scans Rust sources for socket/network/HTTP/TLS/telemetry/
 update APIs and scans *direct* dependencies declared in manifests. Identifiers
 such as a hyperlink colour constant do not false-positive because patterns are
-word-boundary matched. Entries in `Cargo.lock` are reported as informational:
-they are transitive and are policy-checked by `cargo deny check`, not
-product-originated network code. A per-file/per-token allowlist with a written
-reason is supported at `tools/verify/offline_allowlist.json` (empty by
-default). `--self-test` injects a forbidden import and dependency into a
-temporary crate tree and must fail.
+word-boundary matched. The lockfile is scanned by **package name** (not by
+source API token): network-capable crate names such as `tokio` are reported
+informationally with their versions, a reverse-dependency path back to the
+workspace root and a scope note (for this build `tokio` is a WASM-only
+transitive GUI dependency via `wasm-bindgen-futures`). These entries are not
+direct declarations, are not product-originated source, and remain covered by
+`cargo deny check`; they never fail the direct-dependency audit. A
+per-file/per-token allowlist with a written reason is supported at
+`tools/verify/offline_allowlist.json` (empty by default). `--self-test` injects
+a forbidden import and dependency into a temporary crate tree and must fail.
 
-`--runtime` re-runs the test suite with `--offline`. On Linux it uses
-`unshare -n` when available for a hard egress block; elsewhere it sets
-dead-end proxy variables and states plainly that this is best effort, not a
-packet-capture guarantee. A packet-capture assertion of "zero product-originated
-connections" is therefore a manual platform gate, not a claimed automated
-result. The link-click path (handing external URLs to the OS browser rather
+`--runtime` re-runs the test suite with `--offline`. On Linux it probes
+`unshare -n` and `sudo -n unshare -n` with a connection attempt: a blocked
+probe proves the namespace has no egress, and the suite runs in the same
+wrapper. If namespace privileges are unavailable, the script reports PENDING
+for the hard guarantee and still runs with dead-end proxy variables. A
+packet-capture assertion of "zero product-originated connections" remains a
+manual platform gate, not a claimed automated result. The link-click path
+(handing external URLs to the OS browser rather
 than opening them in-process) is reported PENDING until the reader feature
 lands.
 
@@ -189,10 +221,13 @@ resident memory is reported where a standard-library child-process RSS API is
 available, otherwise `N/A`.
 
 Reference-class machine for the published budgets: **4 cores, 16 GB RAM, SSD,
-1080p**. Quick mode (CI) uses advisory 120 s budgets so slow hosted runners do
-not create flaky gates; release mode uses the documented per-operation budgets
-and is meant to be run manually on the reference class. The Markdown report is
-written to `<OUTPUT_DIR>/benchmark-report.md` and the structured data to
+1080p**. Quick mode (CI) is labelled `ADVISORY`: it uses relaxed 120 s budgets
+purely to catch launch/hang failures, records `advisory_within_budget`, and its
+numbers are explicitly **not** release results and never count as release
+PASS. Release mode uses the documented per-operation budgets with real
+`within_budget` gating and is meant to be run manually on the reference class.
+The Markdown report has an explicit Status column and advisory annotations, and
+is written to `<OUTPUT_DIR>/benchmark-report.md`, with structured data in
 `<OUTPUT_DIR>/benchmark-summary.json`.
 
 These operations are explicitly PENDING, never fabricated: GUI first-page
@@ -242,12 +277,12 @@ a harness hook is waiting.
 | #10 | Printing | Manual hardware checklist under `tools/print/`; no automated hardware assertion |
 | #11 | Conversion | TXT/HTML/RTF input corpus generated; output comparison PENDING until conversion verbs land |
 | #12 | Redaction | Deep-scan harness ready with `--redacted-dir`; feature output check PENDING until redaction lands |
-| #13 | Insert tools | Implemented verbs covered by CLI grammar/help, JSON contracts and crate tests |
+| #13 | Insert tools | Implemented verbs covered by CLI grammar/help, JSON contracts and crate tests; `equivalence_suite.py` runs the shared insert-controller byte-equality test |
 | #14 | Compression / editing | Hook PENDING until its verb is implemented; harness will pick it up from grammar |
 | #16 | Scanning / image import | Image corpus generated; end-to-end check PENDING until the verb lands |
-| #17 | Form tools | `form` fixtures and JSON contract covered by the contract suite and crate tests |
+| #17 | Form tools | `form` fixtures and JSON contract covered by the contract suite and crate tests; equality with the GUI form controller test runs in `equivalence_suite.py` |
 | #18 | Security / permissions | Encrypted corpus and password precedence covered; verb-level checks PENDING where stubs remain |
-| #19 | Signature verification | Signature fixtures generated; `--verify-command` matrix PENDING until `verify` exists |
+| #19 | Signature verification | Structural dummy signature objects generated (no key material); `--verify-command` matrix PENDING until `verify` exists |
 | #20 | OCR | Bitmap-font ground-truth corpus generated; accuracy check PENDING until `ocr` lands |
 | #21 | This toolkit | All harnesses in this document |
 | #22 | Batch / packaging | Batch cadence benchmark and package notice inspection PENDING until those capabilities land |
@@ -270,20 +305,25 @@ a harness hook is waiting.
   cancel/UI-stall, OCR accuracy, session restore and package-content notice
   verification.
 - Exit codes 1/7/8/9 in the black-box suite (covered by Rust dispatch tests).
-- GUI/CLI structural equivalence automation.
-- Hard egress blocking off Linux and packet-capture assertions.
+- Per-verb dedicated equivalence tests for operations that currently inherit
+  coverage from a shared controller family (listed by
+  `equivalence/coverage-gaps`); full OS GUI automation.
+- Hard egress blocking where namespace privileges are refused and all
+  packet-capture assertions.
 - Real-window X11/Wayland smoke in CI.
-- Release benchmarks on reference hardware.
+- Release benchmarks on reference hardware (quick mode is advisory only).
 
 ## Release-gate checklist
 
 1. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace`, `cargo check --workspace`, `cargo deny check`.
 2. `python tools/check_workspace.py` and `python tools/check_gui_strings.py`.
-3. `python tools/verify/verify_all.py --out <OUTPUT_DIR> --fast` with zero fails.
+3. `python tools/verify/verify_all.py --out <OUTPUT_DIR> --fast` with zero fails
+   (includes the equivalence suite; quick benchmark results are advisory).
 4. `python tools/verify/offline_audit.py --self-test` and `--runtime` where supported.
 5. `python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test` with zero fails.
-6. Standard CI green on all three OS jobs.
+6. Standard CI green on all three OS jobs, including the Linux offline runtime
+   step (PENDING is acceptable there when namespace privileges are unavailable).
 7. Manual hardware, platform, accessibility and egress-capture gates recorded.
 8. Release benchmark on the reference class attached; PENDING items signed off
    or explicitly deferred.
