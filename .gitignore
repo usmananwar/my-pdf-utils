@@ -1,0 +1,33 @@
+# Rust build output
+/target/
+
+# Rust backup files
+**/*.rs.bk
+
+# IDE directories
+.idea/
+.vscode/
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Coverage and profiling artifacts
+*.gcov
+*.lcov
+*.prof
+*.profraw
+*.coverage
+
+# Debug artifacts
+*.pdb
+*.log
+
+# Temporary files
+*.tmp
+*~
