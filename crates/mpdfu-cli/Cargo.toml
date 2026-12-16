@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-description = "Command-line frontend binary `mpdfu` (stub): aggregates domain command registrations"
+description = "Command-line frontend binary `mpdfu`: verb grammar, global flags, JSON envelope, exit codes, and dispatch to domain handlers"
 
 [lints]
 workspace = true
@@ -18,7 +18,6 @@ path = "src/main.rs"
 
 [dependencies]
 mpdfu-runtime.workspace = true
-mpdfu-engine.workspace = true
 mpdfu-pages.workspace = true
 mpdfu-editing.workspace = true
 mpdfu-conversion.workspace = true
@@ -26,3 +25,12 @@ mpdfu-ocr.workspace = true
 mpdfu-forms.workspace = true
 mpdfu-security.workspace = true
 mpdfu-batch.workspace = true
+# JSON envelope and grammar serialisation (MIT/Apache-2.0). Exact pins
+# match the rest of the workspace and its Rust 1.88 toolchain.
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+mpdfu-engine.workspace = true
+lopdf = { version = "=0.42.0", default-features = false }
+tempfile = "=3.14.0"

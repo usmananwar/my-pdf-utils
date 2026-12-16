@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/inspect-result.json",
+  "title": "mpdfu inspect result",
+  "description": "The `result` object of the JSON envelope for `mpdfu inspect`: the engine DocumentInfo model.",
+  "type": "object",
+  "required": [
+    "page_count", "pages", "pdf_version", "linearized", "tagged", "encryption",
+    "outlines", "annotations", "form_fields", "has_form", "has_signatures",
+    "embedded_files", "metadata"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "page_count": { "type": "integer", "minimum": 0 },
+    "pages": { "type": "array", "items": { "$ref": "#/$defs/page" } },
+    "pdf_version": { "type": "string" },
+    "linearized": { "type": "boolean" },
+    "tagged": { "type": "boolean" },
+    "encryption": { "$ref": "#/$defs/encryption" },
+    "outlines": { "type": "array", "items": { "$ref": "#/$defs/outline" } },
+    "annotations": { "type": "array", "items": { "$ref": "#/$defs/annotation" } },
+    "form_fields": { "type": "array", "items": { "$ref": "#/$defs/form_field" } },
+    "has_form": { "type": "boolean" },
+    "has_signatures": { "type": "boolean" },
+    "embedded_files": { "type": "array", "items": { "$ref": "#/$defs/embedded_file" } },
+    "metadata": { "$ref": "#/$defs/metadata" }
+  },
+  "$defs": {
+    "box": {
+      "type": "object",
+      "required": ["x1", "y1", "x2", "y2"],
+      "additionalProperties": false,
+      "properties": {
+        "x1": { "type": "number" },
+        "y1": { "type": "number" },
+        "x2": { "type": "number" },
+        "y2": { "type": "number" }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["page_number", "media_box", "crop_box", "rotation_degrees", "width_points", "height_points", "annotation_count"],
+      "additionalProperties": false,
+      "properties": {
+        "page_number": { "type": "integer", "minimum": 1 },
+        "media_box": { "anyOf": [{ "$ref": "#/$defs/box" }, { "type": "null" }] },
+        "crop_box": { "anyOf": [{ "$ref": "#/$defs/box" }, { "type": "null" }] },
+        "rotation_degrees": { "type": "integer" },
+        "width_points": { "type": "number" },
+        "height_points": { "type": "number" },
+        "annotation_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "encryption": {
+      "type": "object",
+      "required": ["encrypted", "version", "revision", "key_length_bits"],
+      "additionalProperties": false,
+      "properties": {
+        "encrypted": { "type": "boolean" },
+        "version": { "type": ["integer", "null"] },
+        "revision": { "type": ["integer", "null"] },
+        "key_length_bits": { "type": ["integer", "null"] }
+      }
+    },
+    "outline": {
+      "type": "object",
+      "required": ["title", "page_number", "level"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string" },
+        "page_number": { "type": ["integer", "null"] },
+        "level": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "required": ["page_number", "subtype", "rect", "title", "contents"],
+      "additionalProperties": false,
+      "properties": {
+        "page_number": { "type": "integer", "minimum": 1 },
+        "subtype": { "type": "string" },
+        "rect": { "anyOf": [{ "$ref": "#/$defs/box" }, { "type": "null" }] },
+        "title": { "type": ["string", "null"] },
+        "contents": { "type": ["string", "null"] }
+      }
+    },
+    "form_field": {
+      "type": "object",
+      "required": ["name", "field_type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "field_type": { "type": "string" },
+        "value": { "type": ["string", "null"] }
+      }
+    },
+    "embedded_file": {
+      "type": "object",
+      "required": ["name", "description", "mime_type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": ["string", "null"] },
+        "mime_type": { "type": ["string", "null"] }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "title", "author", "subject", "keywords", "creator", "producer",
+        "creation_date", "modification_date", "trapped", "custom"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": ["string", "null"] },
+        "author": { "type": ["string", "null"] },
+        "subject": { "type": ["string", "null"] },
+        "keywords": { "type": ["string", "null"] },
+        "creator": { "type": ["string", "null"] },
+        "producer": { "type": ["string", "null"] },
+        "creation_date": { "type": ["string", "null"] },
+        "modification_date": { "type": ["string", "null"] },
+        "trapped": { "type": ["string", "null"] },
+        "custom": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  }
+}
