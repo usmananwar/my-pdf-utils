@@ -87,6 +87,19 @@ recent settings, and shows a parameter preview before running. The full guide,
 including flatten semantics and limitations, is
 [docs/insert.md](../../docs/insert.md).
 
+## Security workspace
+
+The security screen (`screens/security.rs`) manages document protection:
+input/output paths, masked current and new open/owner passwords, an
+inspection of the current encryption version/revision and permission bits,
+checkboxes for every standard permission with plain-language explanations,
+AES-256 encryption, permission updates, and confirmed removal of
+protection. Work runs through the shared `JobManager` with progress and
+cancel, and the operations are the same `mpdfu-security` requests the CLI
+uses, so equivalent settings produce equivalent documents. Passwords are
+held in redacted secret types, never logged, and every string is a
+`TextId`. The full guide is [docs/encryption.md](../../docs/encryption.md).
+
 ## File dialogs
 
 The shell uses a product-owned in-app file picker plus drag-and-drop, recent
