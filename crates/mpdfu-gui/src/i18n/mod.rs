@@ -768,6 +768,51 @@ text_ids! {
     A11Y_FOCUS_HINT = "a11y.focus_hint", "Accessibility note about focus indicators.";
     A11Y_PROGRESS = "a11y.progress", "Accessible name of a progress bar.";
     A11Y_CANCEL_JOB = "a11y.cancel_job", "Accessible name of a cancel button; placeholder {name}.";
+
+    BATCH_SUBTITLE = "batch.subtitle", "Batch screen introduction.";
+    BATCH_OPERATION = "batch.operation", "Operation selector label.";
+    BATCH_INPUTS = "batch.inputs", "Input queue heading.";
+    BATCH_INPUT_PATH = "batch.input_path", "Input row path field; placeholder {index}.";
+    BATCH_ADD_INPUT = "batch.add_input", "Add an empty input row.";
+    BATCH_ADD_FILES = "batch.add_files", "Add files button.";
+    BATCH_REMOVE_INPUT = "batch.remove_input", "Remove an input row.";
+    BATCH_MOVE_UP = "batch.move_up", "Move an input row up.";
+    BATCH_MOVE_DOWN = "batch.move_down", "Move an input row down.";
+    BATCH_DROP_HINT = "batch.drop_hint", "Hint that files can be dropped on the queue.";
+    BATCH_ARGUMENTS = "batch.arguments", "Argument template heading.";
+    BATCH_ARG_TOKEN = "batch.arg_token", "Argument token field; placeholder {index}.";
+    BATCH_ADD_ARG = "batch.add_arg", "Add an argument token.";
+    BATCH_REMOVE_ARG = "batch.remove_arg", "Remove an argument token.";
+    BATCH_ARG_HINT = "batch.arg_hint", "Explanation of the argument template.";
+    BATCH_OUTPUT_DIR = "batch.out_dir", "Output folder label.";
+    BATCH_OUTPUT_DIR_HINT = "batch.out_dir_hint", "Hint for the output folder field.";
+    BATCH_OVERWRITE = "batch.overwrite", "Overwrite checkbox.";
+    BATCH_DRY_RUN = "batch.dry_run", "Dry-run checkbox.";
+    BATCH_STOP_ON_ERROR = "batch.stop_on_error", "Stop-on-error checkbox.";
+    BATCH_PASSWORD = "batch.password", "Document password field label.";
+    BATCH_REPORT_PATH = "batch.report_path", "Local report path label.";
+    BATCH_REPORT_FORMAT = "batch.report_format", "Report format selector label.";
+    BATCH_REPORT_JSON = "batch.report.json", "Report format: JSON.";
+    BATCH_REPORT_TEXT = "batch.report.text", "Report format: text.";
+    BATCH_CLI_BIN = "batch.cli_bin", "Optional local CLI executable path label.";
+    BATCH_CANCEL_FILE = "batch.cancel_file", "Optional cancellation file path label.";
+    BATCH_RUN = "batch.run", "Start the batch job.";
+    BATCH_CANCEL = "batch.cancel", "Cancel the running batch job.";
+    BATCH_PROGRESS = "batch.progress", "Progress bar accessible name.";
+    BATCH_IDLE = "batch.idle", "Idle status line.";
+    BATCH_ITEMS = "batch.items", "Per-item status heading.";
+    BATCH_ITEM_ROW = "batch.item_row", "Item row; placeholders {index}, {status}, {input}.";
+    BATCH_SUMMARY = "batch.summary", "Final summary heading.";
+    BATCH_DONE = "batch.done", "Completed summary; placeholder {count}.";
+    BATCH_CANCELLED = "batch.cancelled", "Cancelled status.";
+    BATCH_ERRORS = "batch.errors", "Errors heading.";
+    BATCH_OUTPUTS = "batch.outputs", "Outputs heading.";
+    BATCH_NO_OUTPUTS = "batch.no_outputs", "Empty outputs placeholder.";
+    BATCH_REPORT_SAVED = "batch.report_saved", "Report saved status; placeholder {path}.";
+    BATCH_NEED_INPUT = "batch.need_input", "Validation message when no input is listed.";
+    BATCH_JOB_LABEL = "batch.job_label", "Background job label; placeholder {verb}.";
+    A11Y_BATCH_INPUT_LIST = "a11y.batch_input_list", "Accessible name of the batch input list.";
+    A11Y_BATCH_ARG_LIST = "a11y.batch_arg_list", "Accessible name of the argument token list.";
 }
 
 /// Parsed string bundle.

@@ -186,9 +186,21 @@ impl Shell {
                 .filter_map(|file| file.path.clone())
                 .collect()
         });
-        if !dropped.is_empty() {
-            self.actions.push(Action::OpenFiles(dropped));
+        if dropped.is_empty() {
+            return;
         }
+        // Minimal additive hook: when the Batch screen is active, dropped
+        // files become queue items instead of opened tabs. Every other view
+        // keeps the original drop behaviour.
+        let batch_active = matches!(
+            self.workspace.view(),
+            MainView::Screen(id) if id == "batch"
+        );
+        self.actions.push(if batch_active {
+            Action::BatchAddInputs(dropped)
+        } else {
+            Action::OpenFiles(dropped)
+        });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -730,6 +742,11 @@ impl Shell {
                 self.applied_theme = None;
             }
             Action::DemoJob => self.start_demo_job(),
+            Action::BatchAddInputs(paths) => {
+                if let Some(screen) = self.host.screen_mut(&self.registry, "batch") {
+                    screen.accept_dropped_files(&paths);
+                }
+            }
             Action::CancelJob(id) => {
                 let _ = self.jobs.request_cancel(id);
             }

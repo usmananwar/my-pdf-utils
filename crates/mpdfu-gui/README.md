@@ -112,6 +112,18 @@ are held in redacted secret types, never logged, and every string is a
 `TextId`. The full guide is [docs/signing.md](../../docs/signing.md); the
 encryption details remain in [docs/encryption.md](../../docs/encryption.md).
 
+## Batch workspace
+
+The batch screen (`screens/batch.rs`) hosts a queue of documents and applies
+one implemented non-interactive operation to all of them. Inputs can be typed
+or dropped onto the panel; a minimal shell hook routes drops there while the
+screen is active instead of opening them as tabs. `BatchForm` builds the same
+job specification the CLI parser does, the work runs on the shared
+`JobManager` with cooperative cancel, and per-item statuses, overall progress,
+a final summary, output paths, and a local report path are shown with bundle
+strings and accessible names. The full guide, including naming, reports,
+cancellation, and limitations, is [docs/batch.md](../../docs/batch.md).
+
 ## File dialogs
 
 The shell uses a product-owned in-app file picker plus drag-and-drop, recent
