@@ -3,7 +3,7 @@
 //! The OS spoolers invoke this binary with one finished print job:
 //!
 //! - CUPS (macOS/Linux) backends call it with the standard backend
-//!   arguments (`--cups-backend device-uri job-id user title copies
+//!   arguments (`--cups-backend job-id user title copies
 //!   options [file]`); job data arrives in the named file or on stdin.
 //! - The Windows watcher mode (`--watch-dir`) polls the spool folder
 //!   the print queue writes into and processes each stable file.
@@ -32,8 +32,8 @@ mpdfu-printer - headless virtual PDF printer helper (offline)
 
 Usage:
   mpdfu-printer [OPTIONS] [INPUT]
-  mpdfu-printer --cups-backend [OPTIONS] <device-uri> <job-id> <user> <title> <copies> <options> [file]
-  mpdfu-printer --watch-dir <DIR> [--out-dir <DIR>] [--interval-ms <N>] [--stable-polls <N>]
+  mpdfu-printer --cups-backend [OPTIONS] <job-id> <user> <title> <copies> <options> [file]
+  mpdfu-printer --watch-dir <DIR> [--once] [--out-dir <DIR>] [--interval-ms <N>] [--stable-polls <N>]
 
 INPUT is a PDF or plain-text print job file, '-' for stdin, or omitted
 to read the job from stdin (CUPS backend protocol).
@@ -59,6 +59,8 @@ Options:
   --user <NAME>          Submitting user (recorded, otherwise unused)
   --job-id <ID>          Spooler job id (recorded, otherwise unused)
   --watch-dir <DIR>       Poll a spool folder and process stable jobs
+  --once                 With --watch-dir: run one pass and exit (for
+                         scripts and smoke tests)
   --interval-ms <N>       Watch poll interval in milliseconds (default 500)
   --stable-polls <N>      Unchanged polls before a spool file is processed
   -h, --help             Show this help and exit 0
@@ -74,6 +76,7 @@ struct Cli {
     input: Option<PathBuf>,
     cups_args: Option<Vec<String>>,
     watch_dir: Option<PathBuf>,
+    watch_once: bool,
     interval_ms: u64,
     stable_polls: usize,
 }
@@ -185,6 +188,7 @@ fn parse_cli(args: &[OsString]) -> Result<ParseOutcome> {
         input: None,
         cups_args: None,
         watch_dir: None,
+        watch_once: false,
         interval_ms: 500,
         stable_polls: 3,
     };
@@ -277,6 +281,8 @@ fn parse_cli(args: &[OsString]) -> Result<ParseOutcome> {
         } else if let Some(hit) = flag_match(&token, &["--watch-dir"]) {
             let value = flag_value(args, &mut index, &hit, "--watch-dir")?;
             cli.watch_dir = Some(PathBuf::from(value));
+        } else if token == "--once" {
+            cli.watch_once = true;
         } else if let Some(hit) = flag_match(&token, &["--interval-ms"]) {
             let value = flag_value(args, &mut index, &hit, "--interval-ms")?;
             cli.interval_ms = parse_number(&value, "--interval-ms")?;
@@ -305,6 +311,9 @@ fn parse_cli(args: &[OsString]) -> Result<ParseOutcome> {
     }
     if cli.stable_polls == 0 {
         return Err(usage_err("--stable-polls must be at least 1"));
+    }
+    if cli.watch_once && cli.watch_dir.is_none() {
+        return Err(usage_err("--once is only valid with --watch-dir"));
     }
     Ok(ParseOutcome::Cli(Box::new(cli)))
 }
@@ -395,6 +404,9 @@ fn run_watch(cli: &Cli, out_dir: &Path) -> Result<()> {
                     }
                 }
             }
+        }
+        if cli.watch_once {
+            return Ok(());
         }
         std::thread::sleep(Duration::from_millis(cli.interval_ms));
     }

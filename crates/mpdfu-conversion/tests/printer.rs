@@ -60,6 +60,69 @@ fn make_pdf(width: i64, height: i64, title: &str, text: &str) -> Vec<u8> {
     out
 }
 
+/// Build a valid multi-page PDF whose pages have the given sizes.
+fn make_pdf_with_sizes(sizes: &[(i64, i64)]) -> Vec<u8> {
+    let font_id = 2_u32;
+    let pages_id = 3_u32;
+    let first_page_id = 4_u32;
+    let mut bodies: Vec<String> = vec![
+        "<< /Title (Mixed Sizes) /Producer (printer tests) >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_owned(),
+    ];
+    let mut page_ids: Vec<u32> = Vec::new();
+    let mut page_bodies: Vec<String> = Vec::new();
+    let mut content_bodies: Vec<String> = Vec::new();
+    for (index, (width, height)) in sizes.iter().enumerate() {
+        let page_obj = first_page_id + 2 * u32::try_from(index).unwrap_or(0);
+        let content_id = page_obj + 1;
+        page_ids.push(page_obj);
+        let content = format!(
+            "0 g BT /F1 18 Tf 50 {} Td (Page {}) Tj ET",
+            height - 60,
+            index + 1
+        );
+        page_bodies.push(format!(
+            "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {width} {height}] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>"
+        ));
+        content_bodies.push(format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ));
+    }
+    let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+    bodies.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        page_ids.len()
+    ));
+    for (page, content) in page_bodies.into_iter().zip(content_bodies) {
+        bodies.push(page);
+        bodies.push(content);
+    }
+    let catalog_id = first_page_id + 2 * u32::try_from(sizes.len()).unwrap_or(0);
+    bodies.push(format!("<< /Type /Catalog /Pages {pages_id} 0 R >>"));
+    let mut out: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref_start = out.len();
+    let size = bodies.len() + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(b"trailer\n");
+    out.extend_from_slice(
+        format!(
+            "<< /Size {size} /Root {catalog_id} 0 R /Info 1 0 R >>\nstartxref\n{xref_start}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 fn inspect(path: &Path) -> TestResult<mpdfu_engine::DocumentInfo> {
     let engine = PdfEngine::new();
     Ok(engine.inspect_document(path)?)
@@ -135,6 +198,26 @@ fn pdf_job_is_preserved_when_options_match() -> TestResult<()> {
     assert!(approx(info.pages[0].height_points, 792.0));
     // The preserved copy keeps the source document metadata.
     assert_eq!(info.metadata.title.as_deref(), Some("Source Title"));
+    Ok(())
+}
+
+#[test]
+fn mixed_page_sizes_are_preserved_without_requested_geometry() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("out");
+    let job = make_pdf_with_sizes(&[(612, 792), (200, 300)]);
+    let outcome = process_job_bytes(&job, &options_with("Mixed"), &out)?;
+    assert!(
+        outcome.warnings.is_empty(),
+        "preserve path warns: {:?}",
+        outcome.warnings
+    );
+    let info = inspect(&outcome.outputs[0])?;
+    assert_eq!(info.page_count, 2);
+    assert!(approx(info.pages[0].width_points, 612.0));
+    assert!(approx(info.pages[0].height_points, 792.0));
+    assert!(approx(info.pages[1].width_points, 200.0));
+    assert!(approx(info.pages[1].height_points, 300.0));
     Ok(())
 }
 
@@ -283,6 +366,23 @@ fn collisions_and_copies_never_overwrite() -> TestResult<()> {
 }
 
 #[test]
+fn output_write_failure_leaves_no_partial_pdf() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    // A file where the output directory should be makes every write fail.
+    let out = dir.path().join("blocked");
+    std::fs::write(&out, b"not a directory")?;
+    let result = process_job_bytes(b"hello\n", &options_with("Blocked"), &out);
+    assert!(result.is_err());
+    if let Err(err) = result {
+        assert_eq!(err.exit_code(), 9, "{err}");
+    }
+    assert_eq!(std::fs::read(&out)?, b"not a directory");
+    let entries: Vec<_> = std::fs::read_dir(dir.path())?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(entries.len(), 1, "a temp or partial file was left behind");
+    Ok(())
+}
+
+#[test]
 fn unsupported_and_corrupt_jobs_leave_no_pdf() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
     let out = dir.path().join("out");
@@ -415,8 +515,8 @@ fn watch_dir_processes_good_jobs_and_keeps_bad_ones() -> TestResult<()> {
 
 #[test]
 fn cups_argv_maps_to_options() -> TestResult<()> {
+    // CUPS calls a backend as: job-id user title copies options [file].
     let args: Vec<String> = [
-        "mpdfu://localhost/",
         "42",
         "alice",
         "My Document",
@@ -450,7 +550,7 @@ fn cups_argv_maps_to_options() -> TestResult<()> {
         assert_eq!(err.exit_code(), 2);
     }
     let mut bad_copies = args.clone();
-    bad_copies[4] = "many".to_owned();
+    bad_copies[3] = "many".to_owned();
     let result = options_from_cups_argv(&bad_copies);
     assert!(result.is_err());
     if let Err(err) = result {
@@ -513,6 +613,40 @@ fn binary_usage_and_missing_input_exit_codes() -> TestResult<()> {
     assert_eq!(missing.code, 3, "stderr: {}", missing.stderr);
     let no_values = run_printer(&["--paper"], None)?;
     assert_eq!(no_values.code, 2, "stderr: {}", no_values.stderr);
+    let once_without_watch = run_printer(&["--once"], None)?;
+    assert_eq!(
+        once_without_watch.code, 2,
+        "stderr: {}",
+        once_without_watch.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn binary_watch_once_processes_a_stable_spool_file() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let spool = dir.path().join("spool");
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&spool)?;
+    std::fs::write(spool.join("current.pdf"), b"watched text job\n")?;
+    let run = run_printer(
+        &[
+            "--watch-dir",
+            spool.to_str().unwrap_or_default(),
+            "--out-dir",
+            out.to_str().unwrap_or_default(),
+            "--once",
+            "--stable-polls",
+            "1",
+        ],
+        None,
+    )?;
+    assert_eq!(run.code, 0, "stdout: {} stderr: {}", run.stdout, run.stderr);
+    assert!(
+        !spool.join("current.pdf").exists(),
+        "spool file must be consumed"
+    );
+    assert!(out.join("print-job.pdf").exists());
     Ok(())
 }
 
@@ -567,7 +701,6 @@ fn binary_cups_backend_reads_stdin_job() -> TestResult<()> {
             "--out-dir",
             out.to_str().unwrap_or_default(),
             "--cups-backend",
-            "mpdfu://localhost/",
             "7",
             "alice",
             "CUPS Title",

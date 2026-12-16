@@ -218,8 +218,8 @@ impl Orientation {
     /// Usage error for anything else.
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "portrait" | "3" | "0" => Ok(Self::Portrait),
-            "landscape" | "4" | "1" => Ok(Self::Landscape),
+            "portrait" | "3" => Ok(Self::Portrait),
+            "landscape" | "4" => Ok(Self::Landscape),
             "reverse-landscape" | "reverselandscape" | "5" => Ok(Self::ReverseLandscape),
             "reverse-portrait" | "reverseportrait" | "6" => Ok(Self::ReversePortrait),
             other => Err(MpdfuError::usage(format!(
@@ -754,22 +754,24 @@ pub fn parse_cups_options(input: &str) -> Result<ParsedPrintOptions> {
 /// Map CUPS backend arguments to print options and an optional job file.
 ///
 /// CUPS invokes a backend as
-/// `backend device-uri job-id user title copies options [file]`; pass
-/// the arguments after the program name. The job data comes from
-/// `file` when present, otherwise from stdin. The numeric copies
-/// argument is authoritative over any `copies=` option.
+/// `backend job-id user title copies options [file]`; the device URI is
+/// passed as `argv[0]` (a shell wrapper sees it only through the
+/// `DEVICE_URI` environment variable), so pass the arguments after the
+/// program name. The job data comes from `file` when present, otherwise
+/// from stdin. The numeric copies argument is authoritative over any
+/// `copies=` option.
 ///
 /// # Errors
 /// Usage error (exit 2) for too few arguments, a non-numeric copies
 /// argument, an unusable job id, or invalid spooler options.
 pub fn options_from_cups_argv(args: &[String]) -> Result<(PrintJobOptions, Option<PathBuf>)> {
-    if args.len() < 6 {
+    if args.len() < 5 {
         return Err(MpdfuError::usage(format!(
-            "CUPS backend needs at least 6 arguments (device-uri job-id user title copies options), got {}",
+            "CUPS backend needs at least 5 arguments (job-id user title copies options), got {}",
             args.len()
         )));
     }
-    let job_id = &args[1];
+    let job_id = &args[0];
     if job_id.is_empty()
         || job_id.len() > 32
         || !job_id
@@ -781,23 +783,23 @@ pub fn options_from_cups_argv(args: &[String]) -> Result<(PrintJobOptions, Optio
             truncate_for_message(job_id, 32)
         )));
     }
-    let mut parsed = parse_cups_options(&args[5])?;
-    let copies: u32 = args[4].parse().map_err(|_| {
+    let mut parsed = parse_cups_options(&args[4])?;
+    let copies: u32 = args[3].parse().map_err(|_| {
         MpdfuError::usage(format!(
             "CUPS copies argument '{}' is not a whole number",
-            truncate_for_message(&args[4], 32)
+            truncate_for_message(&args[3], 32)
         ))
     })?;
     parsed.options.copies = copies;
-    if !args[3].is_empty() {
-        parsed.options.title = Some(args[3].clone());
-    }
     if !args[2].is_empty() {
-        parsed.options.user = Some(args[2].clone());
+        parsed.options.title = Some(args[2].clone());
+    }
+    if !args[1].is_empty() {
+        parsed.options.user = Some(args[1].clone());
     }
     parsed.options.job_id = Some(job_id.clone());
     parsed.options.validate()?;
-    let source = args.get(6).map(PathBuf::from);
+    let source = args.get(5).map(PathBuf::from);
     Ok((parsed.options, source))
 }
 
@@ -1168,9 +1170,15 @@ fn process_pdf_bytes(
     let target = target_size(options, first_size);
 
     let reverse_requested = options.orientation.is_some_and(Orientation::is_reverse);
-    let geometry_differs = info.pages.iter().any(|page| {
-        (page.width_points - target.0).abs() > 1.5 || (page.height_points - target.1).abs() > 1.5
-    });
+    // Only an explicitly requested paper size or orientation is a
+    // geometry change: with neither, each source page keeps its own
+    // size and a mixed-size document is preserved as-is.
+    let geometry_requested = options.paper.is_some() || options.orientation.is_some();
+    let geometry_differs = geometry_requested
+        && info.pages.iter().any(|page| {
+            (page.width_points - target.0).abs() > 1.5
+                || (page.height_points - target.1).abs() > 1.5
+        });
     let needs_raster = options.color != ColorMode::Color
         || !options.scaling.is_identity()
         || reverse_requested
@@ -1183,7 +1191,9 @@ fn process_pdf_bytes(
             warnings
                 .push("the source PDF was encrypted; the printed copy is not encrypted".to_owned());
         }
-        verify_generated(&generated, page_count, first_size)?;
+        // Preserved pages keep their individual sizes, so only the page
+        // count is checked here.
+        verify_generated(&generated, page_count, None)?;
         return Ok((generated, page_count, warnings));
     }
 
@@ -1323,6 +1333,15 @@ fn process_text_bytes(
     let lines_per_page = float_to_usize(((sheet_h - 2.0 * margin) / line_height).floor()).max(1);
 
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    if normalized
+        .chars()
+        .any(|c| !(' '..='~').contains(&c) && c != '\n')
+    {
+        warnings.push(
+            "non-ASCII characters in the text job are rendered as '?' by the built-in font"
+                .to_owned(),
+        );
+    }
     let mut wrapped: Vec<String> = Vec::new();
     for logical in normalized.split('\n') {
         let expanded = logical.replace('\t', "    ");
@@ -1380,7 +1399,7 @@ fn unsupported_format_error(format: JobFormat) -> MpdfuError {
             "the print job is PostScript, which the virtual printer does not interpret; print to PDF from the application or use a queue that submits PDF jobs",
         ),
         JobFormat::Unknown => MpdfuError::unsupported(
-            "the print job is not a PDF or plain-text job this printer can process; submit a PDF job instead",
+            "the print job is not a PDF or plain-text job this printer can process (EMF, XPS, and other binary spool formats are not interpreted); print to PDF from the application and submit that PDF",
         ),
         JobFormat::Pdf | JobFormat::Text => {
             MpdfuError::unsupported("the print job format is not supported by the virtual printer")
@@ -1598,7 +1617,7 @@ mod tests {
     use super::{
         ColorMode, JobFormat, Orientation, PrintJobOptions, PrintScaling, PrinterPaper,
         collision_safe_path, default_output_dir, parse_cups_options, parse_print_options,
-        percent_decode, resolve_default_output_dir, sanitize_stem, zlib_store,
+        percent_decode, process_text_bytes, resolve_default_output_dir, sanitize_stem, zlib_store,
     };
     use std::ffi::OsString;
 
@@ -1841,6 +1860,19 @@ mod tests {
         assert_eq!(len ^ nlen, u16::MAX);
         assert_eq!(&stored[7..24], b"hello hello hello");
         assert_eq!(stored.len(), 24 + 4);
+    }
+
+    #[test]
+    fn non_ascii_text_warns_about_the_builtin_font() -> Result<(), Box<dyn std::error::Error>> {
+        let (bytes, pages, warnings) =
+            process_text_bytes("café\n".as_bytes(), &PrintJobOptions::default(), "unicode")?;
+        assert_eq!(pages, 1);
+        assert!(
+            warnings.iter().any(|warning| warning.contains("non-ASCII")),
+            "expected a non-ASCII warning: {warnings:?}"
+        );
+        assert!(bytes.windows(5).any(|window| window == b"(caf?"));
+        Ok(())
     }
 
     #[test]
