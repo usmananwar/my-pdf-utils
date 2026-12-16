@@ -78,6 +78,7 @@ mod content_ops;
 pub mod document;
 pub mod model;
 pub mod render;
+pub mod security;
 
 mod form_appearance;
 mod form_field;
@@ -100,6 +101,7 @@ pub use model::{
     RenderOptions, RenderedPage, XfaInfo,
 };
 pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};
+pub use security::{EncryptionWriteOptions, Permission, PermissionSet};
 
 use std::path::Path;
 

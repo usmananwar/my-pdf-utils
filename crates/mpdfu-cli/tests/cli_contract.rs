@@ -1744,3 +1744,89 @@ fn insert_and_flatten_verbs_run_through_the_binary_contract() -> TestResult<()> 
     assert_eq!(code, 2, "stderr: {stderr}");
     Ok(())
 }
+
+// ---------------------------------------------------------------------
+// Security verbs
+// ---------------------------------------------------------------------
+
+#[test]
+fn security_verbs_encrypt_inspect_and_decrypt_with_json_contracts() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_arg = input.display().to_string();
+    let input_bytes = std::fs::read(&input)?;
+    let out = tempfile::tempdir()?;
+    let out_arg = out.path().display().to_string();
+
+    // Per-verb help documents the domain flags.
+    let (code, stdout, _) = run(&argv(&["encrypt", "--help"]));
+    assert_eq!(code, 0);
+    assert!(stdout.contains("--user-password"), "help: {stdout}");
+    assert!(stdout.contains("--deny-<PERM>"), "help: {stdout}");
+
+    // Text mode encryption with restrictions.
+    let (code, stdout, stderr) = run(&argv(&[
+        "encrypt",
+        input_arg.as_str(),
+        "--user-password",
+        "contract-open",
+        "--owner-password",
+        "contract-owner",
+        "--deny-copy",
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("Encrypted"), "stdout: {stdout}");
+    let protected = out.path().join("rich-encrypt.pdf");
+    assert!(protected.is_file());
+    assert_eq!(std::fs::read(&input)?, input_bytes, "input untouched");
+    let protected_arg = protected.display().to_string();
+
+    // JSON permission inspection validates against the result schema.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "permissions",
+        protected_arg.as_str(),
+        "--password",
+        "contract-open",
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    let envelope_schema = load_json(&schema_path("envelope.json"))?;
+    validate_against_schema(&envelope_schema, &envelope)?;
+    let security_schema = load_json(&schema_path("security-result.json"))?;
+    validate_against_schema(&security_schema, &envelope["result"])?;
+    assert_eq!(envelope["result"]["operation"], "inspect");
+    assert_eq!(envelope["result"]["permissions"]["copy"], false);
+    assert_eq!(envelope["result"]["permissions"]["print"], true);
+    assert!(envelope["result"]["output"].is_null());
+
+    // JSON decrypt produces a password-free output.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "decrypt",
+        protected_arg.as_str(),
+        "--password",
+        "contract-open",
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    validate_against_schema(&security_schema, &envelope["result"])?;
+    assert_eq!(envelope["result"]["output_encryption"]["encrypted"], false);
+    let decrypted = envelope["result"]["output"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or("missing output")?;
+    assert!(decrypted.is_file());
+
+    // Missing password on the protected input: exit 4, nothing leaked.
+    let (code, _stdout, stderr) = run(&argv(&["permissions", protected_arg.as_str()]));
+    assert_eq!(code, 4, "stderr: {stderr}");
+    for secret in ["contract-open", "contract-owner"] {
+        assert!(!stderr.contains(secret), "password leaked: {stderr}");
+    }
+    Ok(())
+}

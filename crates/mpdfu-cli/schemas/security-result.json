@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/security-result.json",
+  "title": "mpdfu security result",
+  "description": "The `result` object of the JSON envelope for the security verbs (`encrypt`, `decrypt`, `permissions`, including the permission inspection mode). It reports the operation, the input and planned output, the input/output protection facts, the effective permission set, and whether passwords or permissions changed. It never contains password or key material.",
+  "type": "object",
+  "required": [
+    "operation",
+    "input",
+    "output",
+    "input_encryption",
+    "output_encryption",
+    "permissions",
+    "permissions_changed",
+    "user_password_changed",
+    "owner_password_changed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": ["encrypt", "decrypt", "permissions", "inspect"],
+      "description": "`inspect` is the permission-report mode of `permissions` (no permission flags, no output)."
+    },
+    "input": { "type": "string" },
+    "output": {
+      "type": ["string", "null"],
+      "description": "Output path written (or planned in dry-run mode); null for inspection."
+    },
+    "input_encryption": { "$ref": "#/$defs/encryption" },
+    "output_encryption": {
+      "oneOf": [{ "$ref": "#/$defs/encryption" }, { "type": "null" }]
+    },
+    "permissions": {
+      "oneOf": [{ "$ref": "#/$defs/permissions" }, { "type": "null" }]
+    },
+    "permissions_changed": { "type": "boolean" },
+    "user_password_changed": {
+      "type": "boolean",
+      "description": "Whether a non-empty user (open) password now protects the output; never the password itself."
+    },
+    "owner_password_changed": {
+      "type": "boolean",
+      "description": "Whether an owner password now protects the output; never the password itself."
+    }
+  },
+  "$defs": {
+    "encryption": {
+      "type": "object",
+      "required": ["encrypted"],
+      "additionalProperties": false,
+      "properties": {
+        "encrypted": { "type": "boolean" },
+        "algorithm": { "type": "string", "enum": ["aes-256"] },
+        "version": { "type": ["integer", "null"] },
+        "revision": { "type": ["integer", "null"] },
+        "key_length_bits": { "type": ["integer", "null"] },
+        "permissions": { "$ref": "#/$defs/permissions" }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "required": [
+        "print",
+        "modify",
+        "copy",
+        "annotate",
+        "fill-forms",
+        "accessibility",
+        "assemble",
+        "high-quality-print",
+        "raw"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "print": { "type": "boolean" },
+        "modify": { "type": "boolean" },
+        "copy": { "type": "boolean" },
+        "annotate": { "type": "boolean" },
+        "fill-forms": { "type": "boolean" },
+        "accessibility": { "type": "boolean" },
+        "assemble": { "type": "boolean" },
+        "high-quality-print": { "type": "boolean" },
+        "raw": {
+          "type": "integer",
+          "description": "The 32-bit signed /P value including reserved bits."
+        }
+      }
+    }
+  }
+}

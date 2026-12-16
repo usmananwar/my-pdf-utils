@@ -45,7 +45,8 @@ envelope to stdout.
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
 | `compress`, `redact` | editing | not yet |
 | `form` | forms | implemented |
-| `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | not yet |
+| `encrypt`, `decrypt`, `permissions` | security | implemented |
+| `sign`, `verify`, `clear` | security | not yet |
 | `batch` | batch | not yet |
 
 The machine-readable grammar (verbs, domains, usage placeholders,
@@ -200,6 +201,59 @@ Default outputs are deterministic: `<stem>-form.pdf` for edits,
 exports. Inputs are never modified; an explicit `--out` naming the input
 is refused even with `--overwrite --yes`. The JSON `result` shape is
 described by [`schemas/form-result.json`](schemas/form-result.json).
+
+### Security: `encrypt`, `decrypt`, `permissions`
+
+These verbs manage PDF protection (full guide:
+[docs/encryption.md](../../docs/encryption.md)). New protection is always
+written with the standard security handler using AES-256 (PDF 2.0, `/V 5`,
+`/R 6`, crypt filter `AESV3`), an independent open (user) password and owner
+password, and an explicit permission set.
+
+```
+mpdfu encrypt <INPUT> [--out <PATH>] [--user-password <PW>]
+      [--owner-password <PW>] [--allow-<PERM> | --deny-<PERM>]...
+mpdfu decrypt <INPUT> [--out <PATH>]
+mpdfu permissions <INPUT> [--out <PATH>] [--user-password <PW>]
+      [--owner-password <PW>] [--allow-<PERM> | --deny-<PERM>]...
+```
+
+- The **current** password of the input is the global document password
+  (`--password`, `MPDFU_PASSWORD`, or `--password-stdin`, in that
+  precedence). A protected input without it exits `4`; a wrong one also
+  exits `4`. There is no cracking, guessing, or attempt loop.
+- `encrypt` writes AES-256 output named `<stem>-encrypt.pdf`. It accepts a
+  plain input and an already protected one (opened with the current
+  password). A new password that is omitted defaults to the current
+  password for protected inputs and to empty for plain inputs; an omitted
+  owner password follows the user password. Empty passwords are allowed:
+  an empty user password means the output opens without a password (the
+  permission restrictions then depend on viewer cooperation), and an empty
+  owner password falls back to the user password. At least one non-empty
+  password or one restriction is required.
+- `permissions` without permission flags inspects the protection of an
+  encrypted input (V/R, permission names, raw `/P`) and writes nothing.
+  With flags it re-encrypts to `<stem>-permissions.pdf` with the changed
+  flags; omitted new passwords default to the current password. An
+  unencrypted input is a usage error pointing at `encrypt`.
+- `decrypt` writes a password-free copy named `<stem>-decrypt.pdf`; the
+  output has no permission restrictions. An unencrypted input is a usage
+  error.
+- Permission flags are `--allow-<PERM>` and `--deny-<PERM>` with `PERM`
+  one of `print`, `modify`, `copy`, `annotate`, `fill-forms`, `assemble`,
+  `high-quality-print`; `extract` is an alias of `copy` (the PDF
+  permission model has one extraction bit). Conflicting flags for the same
+  permission exit `2`. Reserved permission bits are always written
+  correctly (set bit = allowed) and the accessibility bit stays allowed.
+- Inputs are never modified: an explicit `--out` naming the input is
+  refused even with `--overwrite --yes`, and every write is atomic with a
+  restrictive staged file, so a failure leaves no partial or plaintext
+  temporary output.
+- New passwords passed as `--user-password`/`--owner-password` are visible
+  in the process argument list, like any command-line value; the current
+  password can use the safer stdin/environment sources above.
+- The JSON `result` shape is described by
+  [`schemas/security-result.json`](schemas/security-result.json).
 
 ### Insert tools: `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`
 
@@ -380,7 +434,9 @@ Fields:
   [`schemas/inspect-result.json`](schemas/inspect-result.json). For the
   Insert verbs (`watermark`, `header-footer`, `page-numbers`, `insert`,
   `flatten`) it is described by
-  [`schemas/insert-result.json`](schemas/insert-result.json).
+  [`schemas/insert-result.json`](schemas/insert-result.json); for the
+  security verbs (`encrypt`, `decrypt`, `permissions`) by
+  [`schemas/security-result.json`](schemas/security-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`.
@@ -476,6 +532,11 @@ mpdfu insert pages report.pdf --source appendix.pdf --position after:2
 mpdfu insert image report.pdf --image logo.png --pages 1 --width 120
 mpdfu insert link report.pdf --url https://example.com --text 'Read more'
 mpdfu flatten report.pdf --forms on --links on
+mpdfu encrypt report.pdf --owner-password 'owner secret' --deny-copy --deny-modify
+mpdfu encrypt report.pdf --user-password open --owner-password owner
+mpdfu permissions protected.pdf --password open
+mpdfu permissions protected.pdf --password owner --allow-copy --out relaxed.pdf
+mpdfu decrypt protected.pdf --password open
 mpdfu --json merge a.pdf b.pdf
 ```
 
