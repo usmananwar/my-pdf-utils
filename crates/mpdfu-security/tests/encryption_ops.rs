@@ -397,10 +397,11 @@ fn wrong_missing_and_unknown_passwords_are_refused_without_leaking() -> TestResu
         }
     }
     // No output was produced next to the input.
-    let entries: Vec<String> = std::fs::read_dir(dir.path())?
+    let mut entries: Vec<String> = std::fs::read_dir(dir.path())?
         .filter_map(std::result::Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
+    entries.sort();
     assert_eq!(entries, vec!["plain.pdf", "protected.pdf"]);
     Ok(())
 }
