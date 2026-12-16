@@ -264,8 +264,35 @@ def exit_code_matrix(
         result.code == 6 and existing.read_bytes() == b"pre-existing output",
         f"exit {result.code}; existing file unchanged={existing.read_bytes() == b'pre-existing output'}",
     )
+    # Code 1 through a real, completed negative verification: a genuine
+    # signature made with a generated certificate is valid but untrusted
+    # without an explicit local trust anchor.
+    signed = work / "contract-signed.pdf"
+    keys = work / "contract-keys"
+    keys.mkdir()
+    sign = run_cli(
+        binary,
+        [
+            "sign", str(pdf), "--generate-self-signed", "--subject-cn", "Contract Signer",
+            "--key-algorithm", "ecdsa-p256", "--keystore", str(keys),
+            "--keystore-passphrase", "contract-signing-passphrase", "--invisible",
+            "--out", str(signed),
+        ],
+        timeout=60,
+    )
+    if sign.code == 0 and signed.is_file():
+        negative = run_cli(binary, ["verify", str(signed)], timeout=30)
+        report.check(
+            "exit-code/1 verification-negative",
+            negative.code == 1,
+            f"expected 1, got {negative.code}",
+        )
+    else:
+        report.fail(
+            "exit-code/1 verification-negative",
+            f"could not create a real signature (exit {sign.code})",
+        )
     for code, reason in (
-        (1, "verification-negative requires the signature verify verb (feature issue #19)"),
         (7, "batch partial failure requires the batch verb (feature issue #22)"),
         (8, "cancellation is covered by the Rust dispatch contract test; no real job to cancel yet"),
         (9, "internal errors are covered by the Rust dispatch contract test; not reachable intentionally"),
