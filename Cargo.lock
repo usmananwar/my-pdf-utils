@@ -2088,6 +2088,7 @@ dependencies = [
 name = "mpdfu-engine"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hayro",
  "lopdf",
  "md-5",
@@ -2095,6 +2096,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -2171,6 +2173,8 @@ version = "0.1.0"
 dependencies = [
  "mpdfu-engine",
  "mpdfu-runtime",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
