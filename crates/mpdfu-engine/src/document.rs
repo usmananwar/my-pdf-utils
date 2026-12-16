@@ -252,6 +252,9 @@ pub struct Document {
     pub(crate) inner: Ldoc,
     /// Path the document was opened from, when it came from a file.
     pub(crate) source_path: Option<PathBuf>,
+    /// Exact bytes the document was parsed from. Signature verification
+    /// and incremental updates need the original image, not a re-parse.
+    pub(crate) source_bytes: Option<Arc<Vec<u8>>>,
     /// Bumped by every mutation so caches can tell stale entries apart.
     pub(crate) generation: u64,
     /// Lazily serialised bytes for rendering, rebuilt per generation.
@@ -377,6 +380,7 @@ impl Document {
         Ok(Self {
             inner,
             source_path,
+            source_bytes: Some(Arc::new(bytes.to_vec())),
             generation: 0,
             serialized: Mutex::new(None),
             render_cache: Mutex::new(None),

@@ -79,6 +79,7 @@ pub mod document;
 pub mod model;
 pub mod render;
 pub mod security;
+pub mod signature;
 
 mod form_appearance;
 mod form_field;
@@ -102,6 +103,10 @@ pub use model::{
 };
 pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};
 pub use security::{EncryptionWriteOptions, Permission, PermissionSet};
+pub use signature::{
+    ClearReport, ClearedSignature, PreparedSignature, SIGNATURE_CONTENTS_CAPACITY,
+    SignatureAppearance, SignatureEntry, SignatureSelection, SignatureSpec,
+};
 
 use std::path::Path;
 

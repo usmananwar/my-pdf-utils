@@ -89,16 +89,28 @@ including flatten semantics and limitations, is
 
 ## Security workspace
 
-The security screen (`screens/security.rs`) manages document protection:
-input/output paths, masked current and new open/owner passwords, an
-inspection of the current encryption version/revision and permission bits,
-checkboxes for every standard permission with plain-language explanations,
-AES-256 encryption, permission updates, and confirmed removal of
-protection. Work runs through the shared `JobManager` with progress and
-cancel, and the operations are the same `mpdfu-security` requests the CLI
-uses, so equivalent settings produce equivalent documents. Passwords are
-held in redacted secret types, never logged, and every string is a
-`TextId`. The full guide is [docs/encryption.md](../../docs/encryption.md).
+The security screen (`screens/security.rs`) has three workspaces:
+
+- **Protection** manages document protection: input/output paths, masked
+  current and new open/owner passwords, an inspection of the current
+  encryption version/revision and permission bits, checkboxes for every
+  standard permission with plain-language explanations, AES-256 encryption,
+  permission updates, and confirmed removal of protection.
+- **Sign** manages local certificates and PAdES signing: key-store folder and
+  passphrase, PKCS#12 import, self-signed generation (subject, validity, key
+  algorithm/size), stored-certificate list/delete, input/output paths, page and
+  rectangle (or an invisible signature), reason, location, signer name, and an
+  appearance label. Signing runs on the shared `JobManager` with progress and
+  cancel.
+- **Verify** lists every signature with the shared status vocabulary
+  (integrity, trust, certificate, modification), signer and validity details,
+  trust-anchor and revocation paths, and the confirmed clear action.
+
+Work is done through the same `mpdfu-security` requests the CLI uses, so
+equivalent settings produce equivalent documents. Passwords and passphrases
+are held in redacted secret types, never logged, and every string is a
+`TextId`. The full guide is [docs/signing.md](../../docs/signing.md); the
+encryption details remain in [docs/encryption.md](../../docs/encryption.md).
 
 ## File dialogs
 

@@ -15,7 +15,8 @@ use eframe::egui;
 use mpdfu_engine::Permission;
 use mpdfu_runtime::command::CommandOutcome;
 use mpdfu_runtime::{MpdfuError, ScreenSpec};
-use mpdfu_security::controller::ProtectionSummary;
+use mpdfu_security::controller::{ProtectionSummary, SigningAction, SigningForm};
+use mpdfu_security::signing::verify_path;
 use mpdfu_security::{SecurityAction, SecurityForm, SecurityProgressObserver};
 
 use crate::i18n::{TextId, t, t_args};
@@ -115,14 +116,35 @@ impl JobObserver {
     }
 }
 
+/// Which workspace the security screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkspaceMode {
+    Protection,
+    Sign,
+    Verify,
+}
+
+/// Certificate management actions of the signing workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CertificateAction {
+    List,
+    Import,
+    Generate,
+    Delete,
+}
+
 /// The security screen.
 #[derive(Debug)]
 pub struct SecurityScreen {
     spec: ScreenSpec,
+    mode: WorkspaceMode,
     form: SecurityForm,
+    signing: SigningForm,
     jobs: JobManager,
     job: Option<JobId>,
     shared: Option<SharedResult>,
+    signing_job: Option<JobId>,
+    signing_shared: Option<SharedResult>,
     outcome: Option<CommandOutcome>,
     error: Option<ErrorReport>,
     cancelled: bool,
@@ -134,10 +156,14 @@ impl SecurityScreen {
     pub fn new(spec: ScreenSpec) -> Self {
         Self {
             spec,
+            mode: WorkspaceMode::Protection,
             form: SecurityForm::default(),
+            signing: SigningForm::default(),
             jobs: JobManager::new(),
             job: None,
             shared: None,
+            signing_job: None,
+            signing_shared: None,
             outcome: None,
             error: None,
             cancelled: false,
@@ -153,6 +179,17 @@ impl SecurityScreen {
     /// Mutable form access for tests and integration code.
     pub fn form_mut(&mut self) -> &mut SecurityForm {
         &mut self.form
+    }
+
+    /// The signing form behind the signing workspace (headless tests).
+    #[must_use]
+    pub fn signing_form(&self) -> &SigningForm {
+        &self.signing
+    }
+
+    /// Mutable signing form access.
+    pub fn signing_form_mut(&mut self) -> &mut SigningForm {
+        &mut self.signing
     }
 
     fn apply_outcome(&mut self, outcome: CommandOutcome) {
@@ -240,6 +277,512 @@ impl SecurityScreen {
         if let Some(id) = self.job {
             self.jobs.request_cancel(id);
         }
+        if let Some(id) = self.signing_job {
+            self.jobs.request_cancel(id);
+        }
+    }
+
+    fn poll_signing_job(&mut self) {
+        self.jobs.poll();
+        let Some(id) = self.signing_job else {
+            return;
+        };
+        let Some(status) = self.jobs.get(id).map(crate::model::jobs::Job::status) else {
+            return;
+        };
+        if !status.is_terminal() {
+            return;
+        }
+        let result = self
+            .signing_shared
+            .take()
+            .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+        self.signing_job = None;
+        match result {
+            Some(Ok(outcome)) => {
+                self.outcome = Some(outcome);
+                self.error = None;
+                self.cancelled = false;
+            }
+            Some(Err(err)) => self.apply_error(&err),
+            None => {
+                self.outcome = None;
+                self.error = None;
+            }
+        }
+    }
+
+    fn start_signing_job(&mut self, action: SigningAction) {
+        let request = match self.signing.build_request(action) {
+            Ok(request) => request,
+            Err(err) => {
+                self.apply_error(&err);
+                return;
+            }
+        };
+        let context = self.signing.operation_context();
+        let shared: SharedResult = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let label = t_args(
+            TextId::SECURITY_JOB_LABEL,
+            &[(
+                "action",
+                t(match action {
+                    SigningAction::Sign => TextId::SIGNING_SIGN_BUTTON,
+                    SigningAction::Verify => TextId::SIGNING_VERIFY_BUTTON,
+                    SigningAction::Clear => TextId::SIGNING_CLEAR_BUTTON,
+                }),
+            )],
+        );
+        let id = self.jobs.spawn(label, move |ctx| {
+            let mut observer = JobObserver { ctx };
+            let result =
+                mpdfu_security::signing::execute_signing_request(&request, &context, &mut observer);
+            let terminal = match &result {
+                Ok(_) => Terminal::Succeeded,
+                Err(err) if err.category() == mpdfu_runtime::error::ErrorCategory::Cancelled => {
+                    Terminal::Cancelled
+                }
+                Err(err) => Terminal::Failed(err.to_string()),
+            };
+            if let Ok(mut guard) = worker_slot.lock() {
+                *guard = Some(result);
+            }
+            observer.finish(terminal);
+        });
+        self.signing_shared = Some(shared);
+        self.signing_job = Some(id);
+        self.outcome = None;
+        self.error = None;
+        self.cancelled = false;
+    }
+
+    /// Verify synchronously and keep the full report (including negative
+    /// results, which the CLI reports as exit code 1).
+    fn run_verify(&mut self) {
+        let request = match self.signing.build_request(SigningAction::Verify) {
+            Ok(request) => request,
+            Err(err) => {
+                self.apply_error(&err);
+                return;
+            }
+        };
+        let mpdfu_security::signing::SigningRequest::Verify(request) = request else {
+            return;
+        };
+        let password = self.signing.operation_context().password_text();
+        match verify_path(
+            &request.input,
+            password.as_deref(),
+            &request.trust,
+            request.revocation.as_deref(),
+        ) {
+            Ok(report) => {
+                self.signing.set_verification(report);
+                self.error = None;
+                self.outcome = None;
+                self.cancelled = false;
+            }
+            Err(err) => self.apply_error(&err),
+        }
+    }
+
+    /// Certificate management actions run synchronously (explicit clicks
+    /// on short key-store operations).
+    fn manage_certificates(&mut self, action: CertificateAction) {
+        let result = match action {
+            CertificateAction::List => self.signing.list_certificates().map(|_| ()),
+            CertificateAction::Import => self.signing.import_pkcs12().map(|_| ()),
+            CertificateAction::Generate => self.signing.generate_certificate().map(|_| ()),
+            CertificateAction::Delete => self.signing.delete_certificate(),
+        };
+        match result {
+            Ok(()) => self.error = None,
+            Err(err) => self.apply_error(&err),
+        }
+    }
+
+    fn render_tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut self.mode,
+                WorkspaceMode::Protection,
+                t(TextId::SIGNING_TAB_PROTECTION),
+            );
+            ui.selectable_value(
+                &mut self.mode,
+                WorkspaceMode::Sign,
+                t(TextId::SIGNING_TAB_SIGN),
+            );
+            ui.selectable_value(
+                &mut self.mode,
+                WorkspaceMode::Verify,
+                t(TextId::SIGNING_TAB_VERIFY),
+            );
+        });
+        ui.separator();
+    }
+
+    fn render_signing_paths(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("signing_paths")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::SECURITY_INPUT));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.input)
+                        .hint_text(t(TextId::SECURITY_INPUT_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SECURITY_CURRENT_PASSWORD));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.current_password)
+                        .password(true)
+                        .hint_text(t(TextId::SECURITY_CURRENT_PASSWORD_HINT)),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SECURITY_OUTPUT));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.output)
+                        .hint_text(t(TextId::SECURITY_OUTPUT_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SECURITY_OUT_DIR));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.out_dir)
+                        .hint_text(t(TextId::SECURITY_OUT_DIR_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+            });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.signing.overwrite, t(TextId::SECURITY_OVERWRITE));
+            ui.checkbox(&mut self.signing.dry_run, t(TextId::SECURITY_DRY_RUN));
+        });
+    }
+
+    #[allow(clippy::too_many_lines)] // One cohesive certificate panel.
+    fn render_certificates(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_CERTIFICATES));
+        ui.label(
+            egui::RichText::new(t(TextId::A11Y_SIGNING_CERTIFICATES))
+                .small()
+                .weak(),
+        );
+        egui::Grid::new("signing_keystore")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::SIGNING_KEYSTORE));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.keystore_dir)
+                        .hint_text(t(TextId::SIGNING_KEYSTORE_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SIGNING_KEYSTORE_PASSPHRASE));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.keystore_passphrase)
+                        .password(true)
+                        .hint_text(t(TextId::SIGNING_KEYSTORE_PASSPHRASE_HINT)),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SIGNING_CERT_LABEL));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.cert_label)
+                        .hint_text(t(TextId::SIGNING_CERT_LABEL_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+            });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::SIGNING_LIST_CERTS)).clicked() {
+                self.manage_certificates(CertificateAction::List);
+            }
+            if ui.button(t(TextId::SIGNING_DELETE_CERT)).clicked() {
+                self.manage_certificates(CertificateAction::Delete);
+            }
+        });
+        if self.signing.certificates.is_empty() {
+            ui.label(egui::RichText::new(t(TextId::SIGNING_NO_CERTIFICATES)).weak());
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("signing_cert_list")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for info in &self.signing.certificates {
+                        ui.monospace(format!(
+                            "{} | {} | {} | {}",
+                            info.label, info.subject, info.key_algorithm, info.not_after
+                        ));
+                    }
+                });
+        }
+        if let Some(status) = &self.signing.management_message {
+            ui.label(t_args(
+                TextId::SIGNING_MANAGEMENT_STATUS,
+                &[("status", status)],
+            ));
+        }
+
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_IMPORT));
+        egui::Grid::new("signing_import")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::SIGNING_IMPORT_P12));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.import_pkcs12)
+                        .hint_text(t(TextId::SIGNING_IMPORT_P12_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+
+                ui.label(t(TextId::SIGNING_IMPORT_PASSWORD));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.import_password)
+                        .password(true)
+                        .hint_text(t(TextId::SIGNING_IMPORT_PASSWORD_HINT)),
+                );
+                ui.end_row();
+            });
+        if ui.button(t(TextId::SIGNING_IMPORT)).clicked() {
+            self.manage_certificates(CertificateAction::Import);
+        }
+
+        ui.separator();
+        ui.checkbox(&mut self.signing.generate, t(TextId::SIGNING_GENERATE));
+        if self.signing.generate {
+            egui::Grid::new("signing_generate")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, label: TextId, value: &mut String| {
+                        ui.label(t(label));
+                        ui.text_edit_singleline(value);
+                        ui.end_row();
+                    };
+                    row(ui, TextId::SIGNING_SUBJECT_CN, &mut self.signing.subject_cn);
+                    row(ui, TextId::SIGNING_SUBJECT_O, &mut self.signing.subject_o);
+                    row(ui, TextId::SIGNING_SUBJECT_OU, &mut self.signing.subject_ou);
+                    row(ui, TextId::SIGNING_SUBJECT_C, &mut self.signing.subject_c);
+                    row(ui, TextId::SIGNING_SUBJECT_ST, &mut self.signing.subject_st);
+                    row(ui, TextId::SIGNING_SUBJECT_L, &mut self.signing.subject_l);
+                    row(
+                        ui,
+                        TextId::SIGNING_SUBJECT_EMAIL,
+                        &mut self.signing.subject_email,
+                    );
+                    row(
+                        ui,
+                        TextId::SIGNING_VALIDITY_DAYS,
+                        &mut self.signing.validity_days,
+                    );
+                    row(
+                        ui,
+                        TextId::SIGNING_KEY_ALGORITHM,
+                        &mut self.signing.key_algorithm,
+                    );
+                    row(ui, TextId::SIGNING_KEY_BITS, &mut self.signing.key_bits);
+                });
+            if ui.button(t(TextId::SIGNING_GENERATE_BUTTON)).clicked() {
+                self.manage_certificates(CertificateAction::Generate);
+            }
+        }
+    }
+
+    fn render_signature_options(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_TAB_SIGN));
+        ui.checkbox(&mut self.signing.visible, t(TextId::SIGNING_VISIBLE));
+        egui::Grid::new("signing_options")
+            .num_columns(2)
+            .show(ui, |ui| {
+                if self.signing.visible {
+                    ui.label(t(TextId::SIGNING_PAGE));
+                    ui.text_edit_singleline(&mut self.signing.page);
+                    ui.end_row();
+                    ui.label(t(TextId::SIGNING_RECT));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.signing.rect)
+                            .hint_text(t(TextId::SIGNING_RECT_HINT)),
+                    );
+                    ui.end_row();
+                    ui.label(t(TextId::SIGNING_LABEL));
+                    ui.text_edit_singleline(&mut self.signing.label);
+                    ui.end_row();
+                }
+                ui.label(t(TextId::SIGNING_NAME));
+                ui.text_edit_singleline(&mut self.signing.name);
+                ui.end_row();
+                ui.label(t(TextId::SIGNING_REASON));
+                ui.text_edit_singleline(&mut self.signing.reason);
+                ui.end_row();
+                ui.label(t(TextId::SIGNING_LOCATION));
+                ui.text_edit_singleline(&mut self.signing.location);
+                ui.end_row();
+            });
+        let running = self.signing_job.is_some();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(!running, egui::Button::new(t(TextId::SIGNING_SIGN_BUTTON)))
+                .clicked()
+            {
+                self.start_signing_job(SigningAction::Sign);
+            }
+            if ui
+                .add_enabled(running, egui::Button::new(t(TextId::SECURITY_CANCEL)))
+                .clicked()
+            {
+                self.request_cancel();
+            }
+        });
+        self.render_signing_progress(ui);
+    }
+
+    fn render_verify_panel(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_TAB_VERIFY));
+        egui::Grid::new("verify_paths")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::SIGNING_TRUST));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.trust)
+                        .hint_text(t(TextId::SIGNING_TRUST_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+                ui.label(t(TextId::SIGNING_REVOCATION));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.signing.revocation)
+                        .hint_text(t(TextId::SIGNING_REVOCATION_HINT))
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+            });
+        if ui.button(t(TextId::SIGNING_VERIFY_BUTTON)).clicked() {
+            self.run_verify();
+        }
+        self.render_signing_report(ui);
+
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_CLEAR_BUTTON));
+        ui.checkbox(&mut self.signing.clear_all, t(TextId::SIGNING_CLEAR_ALL));
+        if !self.signing.clear_all {
+            ui.label(t(TextId::SIGNING_CLEAR_SELECTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.signing.clear_signatures)
+                    .hint_text(t(TextId::SIGNING_CLEAR_SELECTION_HINT)),
+            );
+        }
+        ui.checkbox(
+            &mut self.signing.confirmed_clear,
+            t(TextId::SIGNING_CONFIRM_CLEAR),
+        );
+        let running = self.signing_job.is_some();
+        if ui
+            .add_enabled(
+                !running && self.signing.confirmed_clear,
+                egui::Button::new(t(TextId::SIGNING_CLEAR_BUTTON)),
+            )
+            .clicked()
+        {
+            self.start_signing_job(SigningAction::Clear);
+        }
+        self.render_signing_progress(ui);
+    }
+
+    fn render_signing_progress(&mut self, ui: &mut egui::Ui) {
+        let progress = self.signing_job.and_then(|id| self.jobs.get(id));
+        match progress {
+            Some(job) => match job.progress() {
+                JobProgress::Determinate { done, total } => {
+                    let fraction = job.progress().fraction().unwrap_or(0.0);
+                    ui.add(egui::ProgressBar::new(fraction).text(t_args(
+                        TextId::JOBS_PROGRESS,
+                        &[("done", &done.to_string()), ("total", &total.to_string())],
+                    )));
+                }
+                JobProgress::Indeterminate => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t(TextId::JOBS_INDETERMINATE));
+                    });
+                }
+            },
+            None => {
+                ui.label(egui::RichText::new(t(TextId::SECURITY_IDLE)).weak());
+            }
+        }
+    }
+
+    fn render_signing_report(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading(t(TextId::SIGNING_REPORT_TITLE));
+        let Some(report) = &self.signing.verification else {
+            ui.label(egui::RichText::new(t(TextId::SIGNING_NO_REPORT)).weak());
+            return;
+        };
+        if report.no_signatures {
+            ui.label(t(TextId::SIGNING_REPORT_EMPTY));
+            return;
+        }
+        if report.all_valid_and_trusted {
+            ui.label(t(TextId::SIGNING_REPORT_ALL_OK));
+        } else {
+            ui.label(egui::RichText::new(t(TextId::SIGNING_REPORT_NEGATIVE)).strong());
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("signing_report")
+            .max_height(220.0)
+            .show(ui, |ui| {
+                for signature in &report.signatures {
+                    ui.monospace(format!(
+                        "#{} {}",
+                        signature.index,
+                        signature.field.as_deref().unwrap_or("(unnamed)")
+                    ));
+                    ui.label(format!(
+                        "{}: {}",
+                        t(TextId::SIGNING_SIGNER),
+                        signature.signer.as_deref().unwrap_or("(unknown)")
+                    ));
+                    ui.label(format!(
+                        "{}: {} | {}: {} | {}: {} | {}: {}",
+                        t(TextId::SIGNING_INTEGRITY_STATUS),
+                        signature.integrity,
+                        t(TextId::SIGNING_TRUST_STATUS),
+                        signature.trust,
+                        t(TextId::SIGNING_CERTIFICATE_STATUS),
+                        signature.certificate,
+                        t(TextId::SIGNING_MODIFICATION),
+                        signature.modification
+                    ));
+                    if let (Some(not_before), Some(not_after)) =
+                        (&signature.not_before, &signature.not_after)
+                    {
+                        ui.label(format!(
+                            "{}: {} - {}",
+                            t(TextId::SIGNING_VALIDITY),
+                            not_before,
+                            not_after
+                        ));
+                    }
+                    if let Some(time) = &signature.signing_time {
+                        ui.label(format!("{}: {}", t(TextId::SIGNING_SIGNING_TIME), time));
+                    }
+                    if let Some(detail) = &signature.detail {
+                        ui.label(egui::RichText::new(detail).small().weak());
+                    }
+                    ui.separator();
+                }
+            });
     }
 
     fn render_inputs(&mut self, ui: &mut egui::Ui) {
@@ -503,17 +1046,34 @@ impl SecurityScreen {
 impl ScreenView for SecurityScreen {
     fn render(&mut self, ui: &mut egui::Ui, _ctx: &mut ScreenContext<'_>) {
         self.poll_job();
+        self.poll_signing_job();
         egui::ScrollArea::vertical()
             .id_salt("security_screen_scroll")
             .show(ui, |ui| {
                 ui.heading(self.spec.title);
                 ui.label(t(TextId::SECURITY_SUBTITLE));
                 ui.separator();
-                self.render_inputs(ui);
-                self.render_passwords(ui);
-                self.render_permissions(ui);
-                self.render_actions(ui);
-                self.render_protection(ui);
+                self.render_tabs(ui);
+                match self.mode {
+                    WorkspaceMode::Protection => {
+                        self.render_inputs(ui);
+                        self.render_passwords(ui);
+                        self.render_permissions(ui);
+                        self.render_actions(ui);
+                        self.render_protection(ui);
+                    }
+                    WorkspaceMode::Sign => {
+                        ui.label(t(TextId::SIGNING_SUBTITLE));
+                        self.render_signing_paths(ui);
+                        self.render_certificates(ui);
+                        self.render_signature_options(ui);
+                    }
+                    WorkspaceMode::Verify => {
+                        ui.label(t(TextId::SIGNING_SUBTITLE));
+                        self.render_signing_paths(ui);
+                        self.render_verify_panel(ui);
+                    }
+                }
                 self.render_result(ui);
             });
     }
@@ -533,6 +1093,37 @@ impl SecurityScreen {
         }
         result
     }
+
+    /// Run one signing action synchronously and keep the verification
+    /// report even when the overall result is negative.
+    fn run_signing_blocking(
+        &mut self,
+        action: SigningAction,
+    ) -> mpdfu_runtime::Result<CommandOutcome> {
+        let request = self.signing.build_request(action)?;
+        let context = self.signing.operation_context();
+        if let mpdfu_security::signing::SigningRequest::Verify(verify) = &request {
+            if let Ok(report) = verify_path(
+                &verify.input,
+                context.password_text().as_deref(),
+                &verify.trust,
+                verify.revocation.as_deref(),
+            ) {
+                self.signing.set_verification(report);
+            }
+        }
+        let mut observer = mpdfu_security::NoopObserver;
+        let result =
+            mpdfu_security::signing::execute_signing_request(&request, &context, &mut observer);
+        match &result {
+            Ok(outcome) => {
+                self.outcome = Some(outcome.clone());
+                self.error = None;
+            }
+            Err(err) => self.apply_error(err),
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -546,6 +1137,8 @@ mod tests {
     use mpdfu_runtime::key_store::Secret;
     use mpdfu_runtime::{CommandInvocation, OperationContext};
     use mpdfu_security::SecurityAction;
+    use mpdfu_security::certificate::CertificateStore;
+    use mpdfu_security::controller::SigningAction;
 
     /// Minimal one-page PDF.
     fn raw_pdf() -> Vec<u8> {
@@ -822,5 +1415,94 @@ mod tests {
             Some(PermissionSet::all().with(Permission::Annotate, false))
         );
         Ok(())
+    }
+
+    #[test]
+    fn signing_workspace_signs_verifies_and_clears() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let input = plain_fixture(dir.path())?;
+        let keys = dir.path().join("keys");
+        let mut screen = screen();
+        screen.mode = super::WorkspaceMode::Sign;
+        {
+            let form = screen.signing_form_mut();
+            form.input = input.display().to_string();
+            form.keystore_dir = keys.display().to_string();
+            form.keystore_passphrase = "store-pass".to_owned();
+            form.subject_cn = "GUI Signer".to_owned();
+            form.generate = true;
+            form.visible = true;
+            form.reason = "gui test".to_owned();
+            form.location = "desk".to_owned();
+        }
+        screen.manage_certificates(super::CertificateAction::Generate);
+        assert!(screen.error.is_none(), "generation failed");
+        screen.signing_form_mut().generate = false;
+        screen.signing_form_mut().cert_label = "GUI Signer".to_owned();
+        render(&mut screen);
+
+        let signed = screen.run_signing_blocking(SigningAction::Sign)?;
+        let output = signed.outputs.first().cloned().ok_or("no signed output")?;
+        assert_eq!(
+            signed.data.as_ref().and_then(|data| data["field"].as_str()),
+            Some("Signature1")
+        );
+
+        // Verify through the same report the panel renders.
+        let material =
+            CertificateStore::new(&keys, &Secret::from_text("store-pass")).load("GUI Signer")?;
+        let trust = dir.path().join("trust.pem");
+        std::fs::write(&trust, material.chain_pem()?)?;
+        screen.mode = super::WorkspaceMode::Verify;
+        screen.signing_form_mut().input = output.display().to_string();
+        screen.signing_form_mut().trust = trust.display().to_string();
+        let _ = screen.run_signing_blocking(SigningAction::Verify)?;
+        render(&mut screen);
+        let report = screen
+            .signing_form()
+            .verification
+            .as_ref()
+            .ok_or("no verification report")?;
+        assert!(report.all_valid_and_trusted, "{report:?}");
+
+        // Clearing needs explicit confirmation, then removes the signature.
+        screen.signing_form_mut().input = output.display().to_string();
+        screen.signing_form_mut().clear_all = true;
+        assert!(
+            screen
+                .signing_form()
+                .build_request(SigningAction::Clear)
+                .is_err()
+        );
+        screen.signing_form_mut().confirmed_clear = true;
+        let cleared = screen.run_signing_blocking(SigningAction::Clear)?;
+        let cleared_path = cleared
+            .outputs
+            .first()
+            .cloned()
+            .ok_or("no cleared output")?;
+        let raw = std::fs::read(&cleared_path)?;
+        assert!(
+            !raw.windows(b"/ByteRange".len())
+                .any(|window| window == b"/ByteRange"),
+            "cleared output still carries a signature"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn signing_workspace_renders_the_error_state() {
+        let mut screen = screen();
+        screen.mode = super::WorkspaceMode::Sign;
+        {
+            let form = screen.signing_form_mut();
+            form.input = "definitely-missing.pdf".to_owned();
+            form.keystore_dir = "keys".to_owned();
+            form.keystore_passphrase = "x".to_owned();
+            form.cert_label = "none".to_owned();
+        }
+        assert!(screen.run_signing_blocking(SigningAction::Sign).is_err());
+        render(&mut screen);
+        assert!(screen.error.is_some());
     }
 }

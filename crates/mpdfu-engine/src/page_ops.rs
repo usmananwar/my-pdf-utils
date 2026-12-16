@@ -246,6 +246,7 @@ impl Document {
         let mut extracted = Document {
             inner: self.inner.clone(),
             source_path: None,
+            source_bytes: None,
             generation: 0,
             serialized: std::sync::Mutex::new(None),
             render_cache: std::sync::Mutex::new(None),

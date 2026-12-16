@@ -12,15 +12,21 @@
 //!   output planning, dry-run, and structured results).
 //! - [`controller`] is the frontend-neutral GUI form state for the
 //!   security screen.
-//! - [`cli`] owns the `encrypt`, `decrypt`, and `permissions` handlers;
-//!   `sign`, `verify`, and `clear` remain stubs.
+//! - [`cli`] owns the `encrypt`, `decrypt`, `permissions`, `sign`,
+//!   `verify`, and `clear` handlers.
 
+/// Certificates, private keys, protected key storage, and local trust.
+pub mod certificate;
 /// Domain-owned CLI handlers for the security verbs.
 pub mod cli;
+/// CMS SignedData construction and verification for PAdES signatures.
+pub mod cms;
 /// Frontend-neutral GUI state for the security screen.
 pub mod controller;
 /// Shared encryption and permission operations for both frontends.
 pub mod encryption;
+/// Signing, verification, and clearing requests shared by both frontends.
+pub mod signing;
 
 pub use cli::HANDLERS;
 pub use controller::{SecurityAction, SecurityForm};
