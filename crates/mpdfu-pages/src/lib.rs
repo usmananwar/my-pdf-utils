@@ -3,13 +3,35 @@
 //! Owns page-level operations: `inspect`, `merge`, `split`, `extract`,
 //! `rotate`, and `mix`. This crate depends only on `mpdfu-engine` and
 //! `mpdfu-runtime`; it must not depend on either frontend or on other
-//! domain crates. Its CLI handler module ([`cli`]) owns the verbs'
-//! parsing, human reports, and structured results.
+//! domain crates.
+//!
+//! Layout:
+//!
+//! - [`range`]: the shared 1-based page-range parser.
+//! - [`options`]: serializable tasks and per-tool options.
+//! - [`ops`]: planning and execution shared by every frontend, with
+//!   progress/cancellation hooks and atomic, rolled-back outputs.
+//! - [`cli`]: the domain-owned CLI handlers for the page verbs.
+//!
+//! The GUI pages screen drives the same [`ops`] functions through a
+//! controller, so CLI and GUI produce equivalent documents for
+//! equivalent options.
 
 /// Domain-owned CLI handlers for the page verbs.
 pub mod cli;
+/// Frontend-neutral form model shared by the GUI and tests.
+pub mod controller;
+/// Shared page-tool operations (plan + execute).
+pub mod ops;
+/// Serializable task and option types.
+pub mod options;
+/// 1-based page-range parsing.
+pub mod range;
 
 pub use cli::HANDLERS;
+pub use controller::PagesForm;
+pub use ops::{NoopObserver, ProgressObserver, TaskPlan, execute_task, plan_task};
+pub use options::{PageTask, PageTool};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 
@@ -56,10 +78,11 @@ pub const REGISTRATION: DomainRegistration = DomainRegistration {
 };
 
 /// Run a stub page operation. Kept for compatibility with older callers;
-/// new work goes through [`cli::dispatch`].
+/// new work goes through [`cli::dispatch`] or [`ops::execute_task`].
 ///
 /// # Errors
-/// Always returns a "not implemented" error while this is a stub.
+/// Always returns a "not implemented" error; the stub is retained only
+/// so older embeddings keep compiling.
 pub fn run_stub(verb: &str) -> Result<()> {
     let _engine = mpdfu_engine::PdfEngine::new();
     Err(not_implemented(&format!("pages operation '{verb}'")))
