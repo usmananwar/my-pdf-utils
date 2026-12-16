@@ -166,6 +166,9 @@ fn every_verb_has_its_own_help() {
     let (_, merge_help, _) = run(&argv(&["merge", "--help"]));
     assert!(merge_help.contains("implemented in this build"));
     assert!(merge_help.contains("--pages"));
+    let (_, form_help, _) = run(&argv(&["form", "--help"]));
+    assert!(form_help.contains("implemented in this build"));
+    assert!(form_help.contains("SUBCOMMAND"));
     let (_, convert_help, _) = run(&argv(&["convert", "--help"]));
     assert!(convert_help.contains("not implemented yet"));
     assert!(convert_help.contains("status 2"));
@@ -1376,5 +1379,136 @@ fn every_page_verb_speaks_json_and_honours_out_dir() -> TestResult<()> {
             assert!(path.is_file(), "{path:?}");
         }
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Forms: real `form` subcommands end to end
+// ---------------------------------------------------------------------
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one end-to-end walk through inspect, fill, export, import, flatten, and help"
+)]
+fn form_verb_inspects_fills_and_flattens_with_json_contracts() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let rich = write_rich_fixture(dir.path())?;
+    let rich_arg = rich.display().to_string();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir)?;
+    let out_arg = out_dir.display().to_string();
+    let form_schema = load_json(&schema_path("form-result.json"))?;
+
+    // inspect: the rich fixture has one text field named "name".
+    let (code, stdout, stderr) = run(&argv(&["--json", "form", "inspect", rich_arg.as_str()]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stderr.is_empty());
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["command"], "form");
+    assert_eq!(envelope["inputs"][0], rich_arg.as_str());
+    validate_against_schema(&form_schema, &envelope["result"])?;
+    let names: Vec<&str> = envelope["result"]["fields"]
+        .as_array()
+        .ok_or("fields")?
+        .iter()
+        .filter_map(|field| field["name"].as_str())
+        .collect();
+    assert!(names.contains(&"name"), "fields: {names:?}");
+
+    // fill: writes the deterministic <stem>-form.pdf into --out-dir.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "form",
+        "fill",
+        rich_arg.as_str(),
+        "--set",
+        "name=Grace Hopper",
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    validate_against_schema(&form_schema, &envelope["result"])?;
+    assert_eq!(envelope["result"]["subcommand"], "fill");
+    assert_eq!(envelope["result"]["written"], "written");
+    let filled = out_dir.join("rich-form.pdf");
+    assert!(filled.is_file(), "expected {filled:?}");
+    let (code, stdout, _) = run(&argv(&[
+        "--json",
+        "form",
+        "inspect",
+        filled.display().to_string().as_str(),
+    ]));
+    assert_eq!(code, 0);
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["fields"][0]["value"], "Grace Hopper");
+
+    // export then import round trip through the real CLI.
+    let data = out_dir.join("fields.json");
+    let data_arg = data.display().to_string();
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "form",
+        "export",
+        filled.display().to_string().as_str(),
+        "--format",
+        "json",
+        "--data-out",
+        data_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["format"], "json");
+    assert!(data.is_file());
+    let imported = out_dir.join("imported.pdf");
+    let imported_arg = imported.display().to_string();
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "form",
+        "import",
+        rich_arg.as_str(),
+        "--data",
+        data_arg.as_str(),
+        "--out",
+        imported_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(
+        envelope["result"]["mismatch"]["applied"],
+        serde_json::json!(["name"])
+    );
+    assert!(imported.is_file());
+
+    // flatten the filled copy: zero interactive fields afterwards.
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "form",
+        "flatten",
+        filled.display().to_string().as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["fields_after"], 0);
+    assert!(
+        envelope["result"]["widgets_flattened"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+
+    // Subcommand help and usage errors.
+    let (code, stdout, _) = run(&argv(&["form", "help", "fill"]));
+    assert_eq!(code, 0);
+    assert!(stdout.contains("mpdfu form fill"));
+    let (code, _, stderr) = run(&argv(&["form"]));
+    assert_eq!(code, 2);
+    assert!(stderr.contains("subcommand"));
+    let (code, _, _) = run(&argv(&["form", "bogus"]));
+    assert_eq!(code, 2);
     Ok(())
 }
