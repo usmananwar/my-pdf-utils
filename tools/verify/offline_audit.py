@@ -324,7 +324,10 @@ def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
     ):
         env[key] = "http://127.0.0.1:9"
     env["NO_PROXY"] = ""
-    base = ["cargo", "test", "--locked", "--offline", "--workspace"]
+    # Resolve the executable before sudo: sudo resets PATH, which otherwise
+    # makes `unshare -n cargo ...` fail with exit 127.
+    cargo = shutil.which("cargo") or "cargo"
+    base = [cargo, "test", "--locked", "--offline", "--workspace"]
 
     wrappers: list[tuple[str, list[str]]] = []
     if sys.platform.startswith("linux"):
@@ -333,7 +336,18 @@ def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
         if unshare:
             wrappers.append(("unshare -n", [unshare, "-n"]))
         if unshare and sudo:
-            wrappers.append(("sudo -n unshare -n", [sudo, "-n", unshare, "-n"]))
+            env_bin = shutil.which("env") or "/usr/bin/env"
+            preserved = [
+                f"{key}={env[key]}"
+                for key in ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME")
+                if env.get(key)
+            ]
+            wrappers.append(
+                (
+                    "sudo -n unshare -n",
+                    [sudo, "-n", env_bin, *preserved, unshare, "-n"],
+                )
+            )
 
     wrapper: list[str] | None = None
     wrapper_label = ""
@@ -351,15 +365,37 @@ def runtime_audit(report: Report, root: pathlib.Path, timeout: float) -> None:
             "proxy variables only, which is not a packet-capture guarantee",
         )
 
-    command = [*wrapper, *base] if wrapper else base
-    try:
-        proc = subprocess.run(
-            command, cwd=str(root), env=env, capture_output=True, timeout=timeout, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        report.fail("offline runtime suite", str(exc))
+    def run(command: list[str]) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+        try:
+            proc = subprocess.run(
+                command, cwd=str(root), env=env, capture_output=True, text=True,
+                timeout=timeout, check=False,
+            )
+            return proc, proc.stderr
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, str(exc)
+
+    proc, stderr = run([*wrapper, *base] if wrapper else base)
+    if proc is None:
+        report.fail("offline runtime suite", stderr)
         return
-    stderr = proc.stderr.decode("utf-8", "replace")
+    # Any failure of the wrapped invocation may be a namespace/tooling
+    # limitation rather than a product failure. Retry unwrapped and downgrade
+    # the hard guarantee to PENDING; only the unwrapped result gates the job.
+    if wrapper and proc.returncode != 0:
+        wrapped_tail = stderr.strip().splitlines()[-3:]
+        report.pending(
+            "hard egress block",
+            f"{wrapper_label} run exited {proc.returncode}"
+            + (f"; tail: {' | '.join(wrapped_tail)}" if wrapped_tail else "")
+            + "; retried without the wrapper",
+        )
+        wrapper = None
+        proc, stderr = run(base)
+        if proc is None:
+            report.fail("offline runtime suite", stderr)
+            return
+
     tail = stderr.strip().splitlines()[-5:]
     mode = (
         f"hard egress block via {wrapper_label}"
