@@ -1,54 +1,178 @@
-//! Shared document engine (stub).
+//! Shared PDF document engine: open, inspect, render, page primitives,
+//! and atomic save.
 //!
-//! Every feature domain talks to documents through this crate, and this
-//! crate talks to the runtime/safety layer. No PDF parsing or rendering is
-//! implemented yet: operations return a typed "not implemented" error from
-//! `mpdfu-runtime` instead of panicking or silently doing nothing.
+//! This crate is the single place where PDF bytes are parsed, rendered,
+//! and written. Feature domains and frontends talk to documents through
+//! [`Document`] and the plain-data [`DocumentInfo`] model, and every
+//! failure is reported as a `mpdfu-runtime` error with its stable exit
+//! code (password problems exit 4, malformed input exits 5, missing
+//! input exits 3, output collisions exit 6).
+//!
+//! ## Opening and inspecting
+//!
+//! ```no_run
+//! use std::path::Path;
+//! use mpdfu_engine::PdfEngine;
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let engine = PdfEngine::new();
+//!     let info = engine.inspect_document(Path::new("report.pdf"))?;
+//!     println!("{} page(s), PDF {}", info.page_count, info.pdf_version);
+//!     let mut doc = engine.open(Path::new("report.pdf"), None)?;
+//!     let summary = doc.save_as(Path::new("report-copy.pdf"), &Default::default())?;
+//!     println!("saved {} page(s); warnings: {:?}", summary.pages_after, summary.warnings);
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Password-protected files open with the correct user or owner
+//! password through [`PdfEngine::open`]; wrong or missing passwords
+//! return the runtime password error and no password or key material
+//! is retained in returned values, errors, or debug output.
+//!
+//! ## Rendering
+//!
+//! [`Document::render_page`] rasterises one page at a requested DPI to
+//! an RGBA8 buffer using the pure-Rust `hayro` rasterizer. Only the
+//! requested page is ever rasterised, sizes are capped, and repeated
+//! renders at the same scale are cached per document.
+//!
+//! ## Page operations and saving
+//!
+//! [`Document::remove_pages`], [`Document::reorder_pages`],
+//! [`Document::append_blank_pages`], [`Document::rotate_page`],
+//! [`Document::extract_pages`], and [`Document::import_pages`] edit the
+//! in-memory page tree while preserving outlines, annotations, forms,
+//! metadata, and attachments where the format allows; unavoidable loss
+//! is reported in [`OperationSummary::warnings`] rather than dropped
+//! silently. [`Document::save_as`] writes through the runtime
+//! atomic-write API, so the input file is never touched unless the
+//! caller explicitly enables overwrite.
+//!
+//! ## Known limitations
+//!
+//! - Saved copies of documents opened from encrypted files are written
+//!   unencrypted; the operation summary says so. (Re-encryption belongs
+//!   to the security domain.)
+//! - Outline entries are rebuilt during page surgery, so per-entry
+//!   styling (colour, bold/italic flags) may not survive; titles,
+//!   levels, and target pages do.
+//! - Duplicate outline titles may be merged by the table-of-contents
+//!   reader used for inspection.
+//! - Very large inputs over [`MAX_INPUT_BYTES`] and renders over the
+//!   caps in [`crate::render`] are rejected instead of risking memory
+//!   exhaustion. Files with no readable catalog/page tree are rejected
+//!   as unsupported even when lenient parsing recovers their objects.
+
+pub mod document;
+pub mod model;
+pub mod render;
+
+mod page_ops;
+
+pub use document::{Document, MAX_INPUT_BYTES};
+pub use model::{
+    AnnotationInfo, DEFAULT_RENDER_DPI, DocumentInfo, DocumentMetadata, EmbeddedFileInfo,
+    EncryptionInfo, FormFieldInfo, OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize,
+    RenderOptions, RenderedPage,
+};
+pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};
 
 use std::path::Path;
 
-use mpdfu_runtime::{Result, not_implemented};
+use mpdfu_runtime::Result;
 
-/// Stable identifier reported by the engine stub.
+/// Stable identifier reported by the engine.
 pub const ENGINE_NAME: &str = "mpdfu-engine";
 
-/// Summary information about a document. Populated by later work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DocumentInfo {
-    /// Number of pages in the document.
-    pub page_count: u32,
-}
-
-/// Handle to the shared document engine. Stub implementation.
+/// Handle to the shared document engine.
+///
+/// The engine itself is stateless; all document state lives in
+/// [`Document`]. Create one with [`PdfEngine::new`], the `Default`
+/// implementation, or the unit value `PdfEngine`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PdfEngine;
 
 impl PdfEngine {
-    /// Create a new engine handle. The stub keeps no state.
+    /// Create a new engine handle.
     #[must_use]
     pub fn new() -> Self {
         Self
     }
 
-    /// Inspect a document at `path`. Stub: not implemented yet.
+    /// Open the document at `path`.
+    ///
+    /// `password` is the user or owner password for protected files
+    /// (`None` for plain files, and also accepted for files whose user
+    /// password is empty).
     ///
     /// # Errors
-    /// Always returns a "not implemented" error while this is a stub.
-    pub fn inspect_document(&self, _path: &Path) -> Result<DocumentInfo> {
-        Err(not_implemented("engine document inspection"))
+    ///
+    /// - [`mpdfu_runtime::MpdfuError::InputUnavailable`] (exit 3) when
+    ///   the file cannot be read.
+    /// - Password category (exit 4) when a password is required but
+    ///   missing, or when the supplied password is wrong.
+    /// - [`mpdfu_runtime::MpdfuError::Unsupported`] (exit 5) when the
+    ///   file is malformed or uses an unsupported feature.
+    pub fn open(&self, path: &Path, password: Option<&str>) -> Result<Document> {
+        Document::open(path, password)
+    }
+
+    /// Inspect the document at `path` without a password.
+    ///
+    /// Equivalent to opening with no password and calling
+    /// [`Document::inspect`]; protected files with a non-empty user
+    /// password return the password-required error.
+    ///
+    /// # Errors
+    /// Same categories as [`PdfEngine::open`].
+    pub fn inspect_document(&self, path: &Path) -> Result<DocumentInfo> {
+        self.inspect_document_with_password(path, None)
+    }
+
+    /// Inspect the document at `path`, optionally supplying a password.
+    ///
+    /// # Errors
+    /// Same categories as [`PdfEngine::open`].
+    pub fn inspect_document_with_password(
+        &self,
+        path: &Path,
+        password: Option<&str>,
+    ) -> Result<DocumentInfo> {
+        let document = Document::open(path, password)?;
+        Ok(document.inspect())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ENGINE_NAME, PdfEngine};
+    use super::{DocumentInfo, ENGINE_NAME, PdfEngine};
     use std::path::Path;
 
     #[test]
-    fn engine_stub_reports_not_implemented() {
-        let engine = PdfEngine::new();
-        let result = engine.inspect_document(Path::new("example.pdf"));
-        assert!(result.is_err());
+    fn engine_name_is_stable() {
         assert_eq!(ENGINE_NAME, "mpdfu-engine");
+        let _engine = PdfEngine::new();
+    }
+
+    #[test]
+    fn document_info_default_is_constructible() {
+        let info = DocumentInfo {
+            page_count: 2,
+            ..DocumentInfo::default()
+        };
+        assert_eq!(info.page_count, 2);
+        assert!(info.pages.is_empty());
+        assert!(!info.encryption.encrypted);
+    }
+
+    #[test]
+    fn inspect_missing_file_is_input_unavailable() {
+        let engine = PdfEngine::new();
+        let err = engine.inspect_document(Path::new("definitely-missing-fixture.pdf"));
+        assert!(err.is_err(), "missing file must not inspect successfully");
+        if let Err(err) = err {
+            assert_eq!(err.exit_code(), 3);
+        }
     }
 }
