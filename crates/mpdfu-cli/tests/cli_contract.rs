@@ -1518,7 +1518,7 @@ fn form_verb_inspects_fills_and_flattens_with_json_contracts() -> TestResult<()>
 // ---------------------------------------------------------------------
 
 #[test]
-fn insert_verbs_honour_json_out_dir_dry_run_and_overwrite() -> TestResult<()> {
+fn insert_verbs_honour_json_out_dir_and_dry_run() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
     let input = write_rich_fixture(dir.path())?;
     let input_arg = input.display().to_string();
@@ -1584,8 +1584,33 @@ fn insert_verbs_honour_json_out_dir_dry_run_and_overwrite() -> TestResult<()> {
     let envelope = parse_envelope(&stdout)?;
     assert_eq!(envelope["result"]["planned"], true);
     assert!(!dry_target.exists(), "dry run must not write");
+    Ok(())
+}
 
-    // Collision: the watermark output exists, so a second run exits 6 ...
+#[test]
+fn insert_verbs_refuse_collisions_and_keep_error_codes() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_arg = input.display().to_string();
+    let out = tempfile::tempdir()?;
+    let out_arg = out.path().display().to_string();
+    let cfg = dir.path().join("cfg");
+    let cfg_arg = cfg.display().to_string();
+
+    // First run creates the deterministic output.
+    let (code, _stdout, stderr) = run(&argv(&[
+        "watermark",
+        input_arg.as_str(),
+        "--text",
+        "CLI",
+        "--config-dir",
+        cfg_arg.as_str(),
+        "--out-dir",
+        out_arg.as_str(),
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+
+    // Collision: the output exists, so a second run exits 6 ...
     let (code, _stdout, stderr) = run(&argv(&[
         "watermark",
         input_arg.as_str(),
