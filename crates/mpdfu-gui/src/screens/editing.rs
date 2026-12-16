@@ -324,6 +324,17 @@ impl EditingScreen {
         let task = CompareTask::new(PathBuf::from(left_path), PathBuf::from(right_path));
         let left_password = password_value(&self.form.left_password).map(str::to_owned);
         let right_password = password_value(&self.form.right_password).map(str::to_owned);
+        // A new run supersedes the previous result: clear it now so a failed
+        // or cancelled re-run can never leave an old report looking current.
+        self.report = None;
+        self.session = None;
+        self.entries.clear();
+        self.selected_entry = None;
+        self.textures = None;
+        self.export_status = None;
+        self.current_page = 1;
+        self.error = None;
+        self.cancelled = false;
         let shared: SharedOutcome = Arc::new(Mutex::new(None));
         let worker_slot = Arc::clone(&shared);
         let id = self.jobs.spawn(t(TextId::COMPARE_JOB_LABEL), move |ctx| {
@@ -738,9 +749,9 @@ impl EditingScreen {
         if path.as_os_str().is_empty() {
             return;
         }
-        if path == PathBuf::from(self.form.left_path.trim())
-            || path == PathBuf::from(self.form.right_path.trim())
-        {
+        let left_input = PathBuf::from(self.form.left_path.trim());
+        let right_input = PathBuf::from(self.form.right_path.trim());
+        if paths_equivalent(&path, &left_input) || paths_equivalent(&path, &right_input) {
             self.export_status = Some(ExportStatus::SameAsInput);
             return;
         }
@@ -1069,6 +1080,47 @@ fn write_report(report: &CompareReport, path: &Path) -> Result<()> {
     write_atomic_with(path, &bytes, &WriteOptions::default().overwrite())
 }
 
+/// Absolute, resolved form of a path for same-target checks.
+///
+/// Existing paths are canonicalised (which also resolves `.`/`..` and
+/// symlinks). A not-yet-created target has no canonical form, so its parent
+/// directory is canonicalised and the file name appended: `out/../out/x.pdf`
+/// and `out/x.pdf` compare equal even before `x.pdf` exists.
+fn normalized_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => match std::fs::canonicalize(parent) {
+            Ok(directory) => directory.join(name),
+            Err(_) => path.to_path_buf(),
+        },
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Windows path equality: case-insensitive and separator-insensitive,
+/// matching what the filesystem actually treats as one file.
+#[cfg(windows)]
+fn same_target(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().replace('/', "\\").to_lowercase()
+        == b.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// Non-Windows path equality: already compared exactly by the caller.
+#[cfg(not(windows))]
+fn same_target(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
+/// Whether two paths name the same file, tolerating `.`/`..`, relative
+/// spellings, symlinks (when both exist), and Windows case/separator variants.
+fn paths_equivalent(a: &Path, b: &Path) -> bool {
+    let a = normalized_path(a);
+    let b = normalized_path(b);
+    a == b || same_target(&a, &b)
+}
+
 #[cfg(test)]
 impl EditingScreen {
     /// Run the form synchronously, as the headless tests do.
@@ -1375,6 +1427,37 @@ mod tests {
     }
 
     #[test]
+    fn a_new_run_clears_the_previous_report() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let mut screen = loaded_screen(dir.path())?;
+        assert!(screen.report.is_some());
+        screen.start_compare();
+        assert!(
+            screen.report.is_none(),
+            "starting a run must clear the previous result"
+        );
+        assert!(screen.session.is_none());
+        assert!(screen.entries.is_empty());
+        wait_for_job(&mut screen);
+        assert!(screen.report.is_some(), "the new run installs its result");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_run_leaves_no_stale_report() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let mut screen = loaded_screen(dir.path())?;
+        assert!(screen.report.is_some());
+        screen.form.right_path = dir.path().join("missing.pdf").display().to_string();
+        screen.start_compare();
+        wait_for_job(&mut screen);
+        assert!(screen.report.is_none());
+        assert!(screen.session.is_none());
+        assert!(screen.error.is_some(), "the failure must be presented");
+        Ok(())
+    }
+
+    #[test]
     fn selecting_entries_jumps_to_their_page() {
         let mut screen = screen();
         screen.report = Some(sample_report());
@@ -1465,6 +1548,29 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut screen = loaded_screen(dir.path())?;
         screen.export_path = screen.form.left_path.clone();
+        screen.export_report();
+        assert_eq!(screen.export_status, Some(ExportStatus::SameAsInput));
+
+        // Alternate spelling through a `.` component names the same file.
+        let dotted = dir.path().join(".").join("left.pdf");
+        screen.export_path = dotted.display().to_string();
+        screen.export_report();
+        assert_eq!(screen.export_status, Some(ExportStatus::SameAsInput));
+
+        // A not-yet-existing report path in the same folder is allowed.
+        let target = dir.path().join("fresh-report.json");
+        screen.export_path = target.display().to_string();
+        screen.export_report();
+        assert_eq!(screen.export_status, Some(ExportStatus::Saved(target)));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_input_guard_ignores_windows_case() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let mut screen = loaded_screen(dir.path())?;
+        screen.export_path = dir.path().join("LEFT.PDF").display().to_string();
         screen.export_report();
         assert_eq!(screen.export_status, Some(ExportStatus::SameAsInput));
         Ok(())

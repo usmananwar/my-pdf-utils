@@ -337,7 +337,7 @@
   "compare.export_failed": "The report could not be saved: {detail}",
   "compare.export_same_as_input": "Choose an export path that is not one of the compared documents.",
   "compare.help_title": "How comparison works",
-  "compare.help_body": "Both documents are rendered at 150 dpi (sRGB, RGBA8) and aligned page by page. Page counts and page sizes are compared exactly; pixel differences are grouped into regions.",
+  "compare.help_body": "Both documents are rendered at 150 dpi in sRGB color as RGBA8 and aligned page by page. Page counts and page sizes are compared exactly; pixel differences are grouped into regions.",
   "compare.help_parameters": "Detection parameters: 150 dpi render; a pixel differs when any RGB channel differs by more than 16/255; differing pixels within 8 px are merged into one cluster; a qualifying region must be at least 20 x 20 px. Page-count and page-size differences have no tolerance.",
   "compare.help.limit_visual": "Visual and page-region based only: no semantic or word-level change tracking is guaranteed.",
   "compare.help.limit_antialias": "Small rendering or antialiasing differences may be flagged as regions.",
