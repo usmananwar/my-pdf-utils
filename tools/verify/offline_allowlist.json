@@ -1,0 +1,4 @@
+{
+  "_comment": "Scoped exceptions for the offline source/dependency audit. Empty by default. Add only with a written reason { 'path': '<repo-relative file>', 'token': '<pattern name>', 'reason': '<why>' }. Broad or product-code exemptions are not acceptable.",
+  "exceptions": []
+}
