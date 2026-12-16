@@ -4,7 +4,7 @@
 
 ## Status
 
-The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, and [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide.
+The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), the security domain implements AES-256 encryption and permission management, while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide, and [docs/encryption.md](docs/encryption.md) for the encryption and permissions guide.
 
 ## Workspace overview
 
