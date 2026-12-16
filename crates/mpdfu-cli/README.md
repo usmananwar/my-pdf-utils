@@ -1,0 +1,256 @@
+# `mpdfu` command-line contract
+
+`mpdfu` is the offline command-line frontend for my-pdf-utils. This
+document is the public contract shared by every verb: the grammar,
+global flags, JSON output, exit codes, password handling, and output
+safety rules. Per-verb behaviour lands in the domain crates (see
+"Recipe for feature workers" below); until a verb is implemented it is
+registered in help and the grammar, and running it exits `2` with a
+clear "not implemented yet" message. Only `inspect` is implemented in
+this build.
+
+## Usage
+
+```
+mpdfu [--json] [--out-dir <DIR>] [--overwrite] [--dry-run] [--yes]
+      [--quiet | --verbose] [--deterministic]
+      [--password <PASSWORD> | --password-stdin]
+      <COMMAND> [ARGS]...
+mpdfu --help            # root help: all commands, global flags, exit codes
+mpdfu <COMMAND> --help  # per-command help
+mpdfu --version         # version and build information
+```
+
+Global flags may appear **before or after** the command
+(`mpdfu --json inspect a.pdf` and `mpdfu inspect a.pdf --json` are
+equivalent). Global flag names are reserved: verb-specific flags must
+not reuse them. Use `--` to pass a following token verbatim as a
+positional argument instead of a flag. Value flags accept both
+`--out-dir out` and `--out-dir=out`.
+
+Running `mpdfu` with no command is a usage error (exit `2`): human
+mode prints the root help to stderr, `--json` mode prints the error
+envelope to stdout.
+
+## Commands
+
+| Command | Domain | Status |
+| --- | --- | --- |
+| `inspect` | pages | implemented |
+| `merge`, `split`, `extract`, `rotate`, `mix` | pages | not yet |
+| `image2pdf`, `scan`, `convert` | conversion | not yet |
+| `ocr`, `langpack` | ocr | not yet |
+| `compress`, `redact`, `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | not yet |
+| `form` | forms | not yet |
+| `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | not yet |
+| `batch` | batch | not yet |
+
+The machine-readable grammar (verbs, domains, usage placeholders,
+global flags, exit codes, password precedence) is committed as
+[`cli-grammar.json`](cli-grammar.json) and checked against the parser
+and registrations by tests, so unapproved verb or flag changes fail
+CI. Per-verb help is generated from the same registrations.
+
+### `inspect`
+
+```
+mpdfu inspect <INPUT> [--password <PASSWORD>] [--json] [--dry-run]
+```
+
+Prints page count, per-page sizes/boxes/rotation, PDF version,
+encryption status, signature presence, annotation and form-field
+inventory, outlines, embedded files, and metadata. Text mode prints
+the human report; `--json` puts the full document-info object in the
+envelope `result`. `--dry-run` is accepted and has no effect beyond a
+warning — inspection never writes files. `--out-dir`/`--overwrite`
+are accepted as global flags and ignored (there are no outputs).
+
+## Global flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--out-dir <DIR>` | Write outputs into `<DIR>` instead of beside the input (runtime naming policy). |
+| `--overwrite` | Allow replacing an existing output file. Without it, an existing target is refused with exit `6` and left unchanged. |
+| `--dry-run` | Plan and report outputs without writing any files. |
+| `--yes` | Suppress confirmation prompts only. It never enables overwriting and never permits silent input mutation. |
+| `--json` | Emit exactly one structured result object on stdout; logs, progress, and prompts go to stderr. |
+| `--quiet` | Suppress progress and warning messages on stderr (results are still printed). Conflicts with `--verbose`. |
+| `--verbose` | Print extra diagnostics on stderr. Conflicts with `--quiet`. |
+| `--deterministic` | Normalise timestamps and other varying metadata (handlers receive the fixed `D:20000101000000Z` timestamp via the operation context). |
+| `--password <PASSWORD>` | Document password (highest precedence). |
+| `--password-stdin` | Read the document password from the first line of stdin. |
+| `-h`, `--help` | Root help before the command, per-command help after it; `mpdfu help [COMMAND]` also works. |
+| `-V`, `--version` | `mpdfu 0.1.0` plus commit/feature build information, before the command. |
+
+## JSON output
+
+With `--json`, stdout contains **exactly one** JSON object — the
+envelope — and nothing else, on success and on failure. Logs,
+progress, warnings (also present in the envelope), and password
+prompts go to stderr. The envelope schema is committed as
+[`schemas/envelope.json`](schemas/envelope.json):
+
+```json
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "inspect",
+  "exit_code": 0,
+  "inputs": ["report.pdf"],
+  "outputs": [],
+  "warnings": [],
+  "errors": [],
+  "result": { }
+}
+```
+
+Fields:
+
+- `schema_version` — envelope schema version (currently `1`).
+- `ok` — `true` exactly when the exit code is `0`.
+- `command` — the verb that ran, or `null` when parsing failed first.
+- `exit_code` — the process exit code (`0`–`9`, see below).
+- `inputs` / `outputs` — paths the handler used (outputs are the
+  planned paths in `--dry-run` mode).
+- `warnings` — non-fatal warning strings.
+- `errors` — structured error objects (empty on success):
+  `category` (stable machine name), `exit_code`, `message` (the same
+  plain-language text human mode prints), `file` (related path or
+  `null`), `cause` (underlying cause or `null`), and `next_step`
+  (suggested action or `null`).
+- `result` — the verb's structured result object, or `null` on
+  failure. For `inspect` it is the document-info object described by
+  [`schemas/inspect-result.json`](schemas/inspect-result.json).
+
+Human-readable output is the default. The process exit code always
+matches the envelope `exit_code`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | success |
+| `1` | completed verification with a negative result |
+| `2` | usage (bad arguments, unknown command, or a registered verb that is not implemented yet in this build) |
+| `3` | missing or unreadable input |
+| `4` | password required or incorrect |
+| `5` | unsupported or corrupt input |
+| `6` | output collision (existing target, no `--overwrite`) |
+| `7` | batch completed with item failures |
+| `8` | cancelled |
+| `9` | internal error |
+
+Every code is produced through one central mapping from the runtime
+error taxonomy (`MpdfuError` category → exit code) and is covered by
+table-driven tests. Code `1` is reserved for a check that ran to
+completion and reported a negative result: the future `verify` verb
+returns the runtime `verification_negative` error (exit `1`) when
+verification completes but signatures are invalid, untrusted,
+expired, or modified after signing. In this build the mapping is
+proven by a contract test that injects a handler returning that error
+through the same dispatch path real verbs use. Exit `0` from
+`verify` will mean "all signatures valid and trusted"; input,
+password, and corrupt-file failures keep codes `3`/`4`/`5`.
+
+Not-implemented verbs exit `2` (usage) in both text and JSON modes —
+a registered stub is a usage-level answer, not an internal error —
+with the message `command '<verb>' is not implemented yet in this build`.
+
+## Passwords
+
+Sources are consulted in this precedence order, and the first one
+that supplies a value wins (later sources are not consulted, so a
+wrong `--password` does not fall back to the environment):
+
+1. `--password <PASSWORD>` flag (use the `--password=<PASSWORD>` form
+   when the password itself starts with `-`).
+2. `MPDFU_PASSWORD` environment variable (an empty value is ignored).
+3. `--password-stdin`: the first line of stdin.
+4. Interactive prompt — only when stdin is a terminal, only after a
+   handler reports that a password is required, and only once.
+
+Prompts are never shown when stdin is not a terminal, so piped or
+closed stdin never hangs. Passwords are never echoed by the CLI,
+never logged, and never included in JSON output or error messages;
+they live in a redacted, zeroizing secret type in memory for the
+duration of the run. `--yes` does not suppress the password prompt:
+it suppresses confirmations, not credential input.
+
+## Output safety
+
+- Without `--overwrite`, an existing output target is refused with
+  exit `6` and the existing file is unchanged, including in
+  `--dry-run` plans, which report the collision too.
+- `--dry-run` writes nothing; handlers report planned outputs in the
+  outcome (and in JSON `outputs`) instead.
+- `--yes` only suppresses confirmation prompts. It never enables
+  overwriting by itself, and handlers must refuse an output path that
+  names an input file even with `--overwrite --yes` (the operation
+  context provides this check).
+- Output names follow the runtime naming policy
+  (`<stem>-<operation><extension>`, optionally relocated with
+  `--out-dir`), and writes go through the runtime atomic-write API,
+  so a failed run leaves no partial output.
+
+## Examples
+
+```sh
+mpdfu --help
+mpdfu inspect report.pdf
+mpdfu --json inspect report.pdf
+mpdfu inspect protected.pdf --password-stdin < pw.txt
+mpdfu merge --json          # exit 2: not implemented yet in this build
+```
+
+## Recipe for feature workers
+
+Domain crates never depend on this crate. The handler contract lives
+in `mpdfu-runtime` (`src/command.rs`), so a domain implements its
+verbs entirely inside its own crate:
+
+1. In your domain's `src/lib.rs`, add the verb to `COMMANDS` with a
+   one-line `about`. Keep `SCREENS` as-is unless the GUI worker owns a
+   screen change.
+2. In your domain's `src/cli.rs` (create it if needed, and
+   `pub mod cli;` plus re-export `HANDLERS` from `lib.rs`), add a
+   `VerbHandler { verb, usage, handler }` entry per verb and implement
+   the handler functions. The CLI frontend aggregates one handler
+   table per domain (`HANDLER_TABLES` in `mpdfu-cli/src/lib.rs`), so
+   adding a verb to an existing domain requires **no** frontend edit
+   and no edit to any other domain.
+3. Parse `invocation.args` yourself. Global flags listed above are
+   already removed by the parser and are reserved names; everything
+   else (positionals, your own flags) reaches you verbatim, including
+   a `--` terminator token when present (tokens after it are
+   positionals). Add a
+   third-party argument parser to your own crate's `Cargo.toml` if
+   you want one.
+4. Use `invocation.context` (an `OperationContext`) for the shared
+   behaviour: `password_text()`, `plan_output(input, &Operation)` for
+   deterministic naming and collision policy, `ensure_output_writable`
+   / `ensure_output_not_input` for explicit paths,
+   `write_output(path, bytes)` for atomic dry-run-aware writes, and
+   `deterministic_timestamp()` in deterministic mode.
+5. Return a `CommandOutcome` on success: `inputs`, `outputs`,
+   `warnings`, a one-line `summary`, the human `detail` report, and
+   structured `data` (a JSON object) for `--json`. Never print to
+   stdout yourself — the frontend renders text detail or the JSON
+   envelope from the outcome, keeping stdout clean.
+6. Return `MpdfuError` values for failures so the exit code follows
+   the table above (`usage` → 2, `input_unavailable` → 3,
+   `password_*` → 4, `unsupported` → 5, `output_collision` → 6,
+   `batch_partial_failure` → 7, `cancelled` → 8, `internal` → 9,
+   `verification_negative` → 1). Until a verb is implemented, return
+   `mpdfu_runtime::command::not_implemented_usage(verb)` (exit `2`).
+7. Add tests in your domain crate for parsing, behaviour, and errors.
+8. Update the shared contract files in this crate — the only
+   cross-crate edits a new verb needs: set `implemented` for the verb
+   in `cli-grammar.json`, add specific usage/arguments text if the
+   placeholder changes, add the verb to `IMPLEMENTED_VERBS` in
+   `src/lib.rs` when it stops being a stub, and add a JSON Schema
+   under `schemas/` if the verb has a new `result` shape. The grammar
+   and schema tests will fail until these match the code.
+
+Example stub (pages domain, `crates/mpdfu-pages/src/cli.rs`) and the
+implemented `inspect` handler next to it in the same file show the
+shape end to end.
