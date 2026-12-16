@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-description = "Core page tools domain (stub): merge, split, reorder, rotate, extract, delete"
+description = "Core page tools domain: inspect, merge, split, extract, rotate, mix"
 
 [lints]
 workspace = true
@@ -15,3 +15,6 @@ workspace = true
 [dependencies]
 mpdfu-runtime.workspace = true
 mpdfu-engine.workspace = true
+# Structured JSON result data for the inspect handler (MIT/Apache-2.0);
+# same pin as the rest of the workspace.
+serde_json = "=1.0.157"
