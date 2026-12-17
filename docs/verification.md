@@ -37,6 +37,7 @@ python tools/verify/benchmark.py --out <OUTPUT_DIR> --mode quick
 python tools/verify/accessibility.py --skip-cargo
 python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test
 python tools/verify/docs_links.py
+python tools/verify/ocr/word_recall.py --out <OCR_OUTPUT_DIR>
 ```
 
 Most scripts print a structured `N pass, M fail, K pending` summary (benchmark
@@ -63,6 +64,7 @@ scripts auto-detect the correct default binary name.
 | `accessibility.py` | String-bundle lint, bundle structure, GUI theme tests, manual audit template check |
 | `sbom_audit.py` | Deterministic SPDX-style inventory, license policy against `deny.toml`, notices, reproducibility, injection self-test |
 | `docs_links.py` | Relative Markdown link check |
+| `ocr/word_recall.py` | 50-page clean English 300 dpi corpus, word-recall gate (>=95%) and failing self-test |
 | `verify_all.py` | Aggregate runner for the quick toolchain |
 
 ## Fixture corpus
@@ -283,7 +285,7 @@ a harness hook is waiting.
 | #17 | Form tools | `form` fixtures and JSON contract covered by the contract suite and crate tests; equality with the GUI form controller test runs in `equivalence_suite.py` |
 | #18 | Security / permissions | Encrypted corpus and password precedence covered; verb-level checks PENDING where stubs remain |
 | #19 | Signature verification | Structural dummy signature objects generated (no key material); `--verify-command` matrix PENDING until `verify` exists |
-| #20 | OCR | Bitmap-font ground-truth corpus generated; accuracy check PENDING until `ocr` lands |
+| #20 | OCR | `ocr`/`langpack` covered by CLI grammar/help, JSON schemas, real-helper pipeline tests and the committed word-recall gate; see [docs/ocr.md](ocr.md) |
 | #21 | This toolkit | All harnesses in this document |
 | #22 | Batch / packaging | Batch cadence benchmark and package notice inspection PENDING until those capabilities land |
 | #23 | Platform polish | Manual platform matrix in the release checklist |
@@ -302,8 +304,9 @@ a harness hook is waiting.
 ## Known pending items
 
 - CBR truth data, conversion outputs, batch cadence, first-page render,
-  cancel/UI-stall, OCR accuracy, session restore and package-content notice
-  verification.
+  cancel/UI-stall, session restore and package-content notice verification.
+  OCR accuracy is no longer pending: the clean English word-recall gate runs
+  locally with a real helper (see `tools/verify/ocr/`).
 - Exit codes 1/7/8/9 in the black-box suite (covered by Rust dispatch tests).
 - Per-verb dedicated equivalence tests for operations that currently inherit
   coverage from a shared controller family (listed by
