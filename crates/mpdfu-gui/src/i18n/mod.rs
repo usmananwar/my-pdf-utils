@@ -1012,6 +1012,7 @@ text_ids! {
     OCR_PROGRESS = "ocr.progress", "Progress bar accessible name.";
     OCR_IDLE = "ocr.idle", "Idle status line.";
     OCR_JOB_LABEL = "ocr.job_label", "Background job label.";
+    OCR_JOB_LABEL_FILES = "ocr.job_label_files", "Background job label for a multi-file run; placeholder {count}.";
     OCR_RESULT = "ocr.result", "Result section heading.";
     OCR_OUTPUTS = "ocr.outputs", "Outputs list heading.";
     OCR_NO_OUTPUTS = "ocr.no_outputs", "Empty outputs placeholder.";
