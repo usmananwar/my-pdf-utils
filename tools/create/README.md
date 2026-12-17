@@ -12,13 +12,15 @@ behaviour.
   `list`, `capabilities`, `acquire`. Output is a line protocol
   (`DEVICE|<id>|<name>`, `CAP|...`, `PAGE|<path>`). Arguments arrive as typed
   PowerShell parameters; no untrusted text is interpolated into a command
-  string. A small C# bridge copies the WIA `IStream` to a PNG file.
+  string. WIA 2.0 feeder/flatbed items are selected by their reported category,
+  settings are applied to the selected item, and bounded repeated transfers
+  stop at the page limit or the feeder-empty signal.
 - `backends/imagecapture.swift` — macOS Image Capture (ImageCaptureCore)
   helper with `list` and `acquire` modes and the same line protocol. It needs
   local Swift command-line tools and a real device; where those are absent the
   Rust adapter reports a clear unavailable diagnostic (it never fabricates a
-  scan). This helper is **not validated in CI** because CI runners have no
-  attached scanner.
+  scan). The helper is type-checked in macOS CI; the runner has no attached
+  scanner, so physical capture remains a manual release gate.
 
 SANE on Linux needs no bundled script: the adapter invokes a locally installed
 `scanimage` directly.

@@ -56,7 +56,7 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      # Parse-only checks for the locally staged scanner helpers. Hardware
+      # Static checks for the locally staged scanner helpers. Hardware
       # scanning remains a documented manual release gate on every platform.
       - name: Parse Windows scanner helper
         if: runner.os == 'Windows'
@@ -68,10 +68,15 @@ jobs:
             [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
 
-      - name: Syntax-check macOS scanner helper
+      - name: Type-check macOS scanner helper
         if: runner.os == 'macOS'
         shell: bash
-        run: swiftc -parse tools/create/backends/imagecapture.swift
+        run: |
+          set -euo pipefail
+          check_dir="$(mktemp -d)"
+          trap 'rm -rf "$check_dir"' EXIT
+          cp tools/create/backends/imagecapture.swift "$check_dir/main.swift"
+          swiftc -typecheck "$check_dir/main.swift"
 
       # Real OCR tests need a local open-source helper and English data.
       # Package-manager installs only; the product still makes zero network

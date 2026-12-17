@@ -7,8 +7,8 @@
 //   DEVICE|<persistent-id>|<name>
 //   SETTING|key=value
 //   PAGE|<path>
-// Physical scanning is a manual release gate: this helper is syntax-checked
-// on macOS CI, but no CI runner has a scanner attached.
+// Physical scanning is a manual release gate: this helper is type-checked on
+// macOS CI, but no CI runner has a scanner attached.
 
 import Foundation
 import ImageCaptureCore
@@ -20,10 +20,13 @@ final class CreateScanDelegate: NSObject, ICDeviceBrowserDelegate, ICScannerDevi
     var wantedPages = 1
     var multipage = true
     var duplex = false
+    var duplexMode = "single"
+    var hasFeeder = false
     var color = "color"
     var dpi = 300
     var pageSize = "a4"
     var pages: [URL] = []
+    var pagesAtRequestStart = 0
     var done = false
     var failure: String?
 
@@ -50,9 +53,48 @@ final class CreateScanDelegate: NSObject, ICDeviceBrowserDelegate, ICScannerDevi
 
     // MARK: ICDeviceDelegate
 
-    func device(_ device: ICDevice, didEncounterError error: Error) {
-        failure = "device error: \(error.localizedDescription)"
+    func device(_ device: ICDevice, didEncounterError error: (any Error)?) {
+        failure = "device error: \(error.map { $0.localizedDescription } ?? "unknown")"
         done = true
+    }
+
+    func device(_ device: ICDevice, didOpenSessionWithError error: (any Error)?) {
+        if let error {
+            failure = "session error: \(error.localizedDescription)"
+            done = true
+            return
+        }
+        guard let scanner = device as? ICScannerDevice else {
+            failure = "the selected device is not a scanner"
+            done = true
+            return
+        }
+        selectUnit(scanner)
+    }
+
+    /// Ask ImageCaptureCore to select the target functional unit. The
+    /// `didSelect` delegate callback is the *result* of this request; without
+    /// calling it configuration and `requestScan()` are unreachable.
+    func selectUnit(_ scanner: ICScannerDevice) {
+        let available = scanner.availableFunctionalUnitTypes
+        func reports(_ type: ICScannerFunctionalUnitType) -> Bool {
+            available.contains(NSNumber(value: type.rawValue))
+        }
+        let wantsFeeder = multipage || duplex
+        if wantsFeeder && reports(.documentFeeder) {
+            scanner.requestSelect(.documentFeeder)
+        } else if reports(.flatbed) {
+            if wantsFeeder {
+                print("SETTING|feeder=unsupported;using=flatbed")
+                if multipage {
+                    print("SETTING|multipage=unsupported_on_flatbed;captured=1")
+                }
+            }
+            scanner.requestSelect(.flatbed)
+        } else {
+            failure = "the scanner reports no usable functional unit"
+            done = true
+        }
     }
 
     // MARK: ICScannerDeviceDelegate
@@ -73,31 +115,39 @@ final class CreateScanDelegate: NSObject, ICDeviceBrowserDelegate, ICScannerDevi
         if let directory = outputDirectory {
             scanner.downloadsDirectory = directory
         }
-        scanner.documentName = "page"
+        scanner.documentName = "page-001"
         scanner.transferMode = .fileBased
+        pagesAtRequestStart = pages.count
         scanner.requestScan()
     }
 
     func scannerDevice(_ scanner: ICScannerDevice, didScanTo url: URL) {
         pages.append(url)
         print("PAGE|\(url.path)")
-        if pages.count >= wantedPages {
-            done = true
-        } else if multipage {
-            scanner.requestScan()
-        } else {
-            done = true
-        }
     }
 
     func scannerDevice(_ scanner: ICScannerDevice, didCompleteScanWithError error: Error?) {
         if let error {
             failure = "scan error: \(error.localizedDescription)"
             done = true
+            return
+        }
+        // ImageCaptureCore completes each request after its file callback.
+        // Request the next page only after that lifecycle callback; issuing a
+        // request from didScanTo races the outstanding transfer.
+        if pages.count >= wantedPages || !multipage || !hasFeeder {
+            done = true
+        } else if pages.count == pagesAtRequestStart {
+            done = true
+        } else {
+            pagesAtRequestStart = pages.count
+            scanner.documentName = String(format: "page-%03d", pages.count + 1)
+            scanner.requestScan()
         }
     }
 
     func configure(_ unit: ICScannerFunctionalUnit) {
+        hasFeeder = unit is ICScannerFunctionalUnitDocumentFeeder
         if unit.supportedResolutions.contains(dpi) {
             unit.resolution = dpi
         } else {
@@ -108,20 +158,35 @@ final class CreateScanDelegate: NSObject, ICDeviceBrowserDelegate, ICScannerDevi
         case "monochrome": unit.pixelDataType = .BW
         default: unit.pixelDataType = .RGB
         }
-        print("SETTING|color=\(color)|dpi=\(dpi)")
         guard let feeder = unit as? ICScannerFunctionalUnitDocumentFeeder else {
             if duplex { print("SETTING|duplex=unsupported_on_flatbed") }
+            if pageSize.lowercased() == "a4" || pageSize.lowercased() == "letter" {
+                print("SETTING|page_size=unsupported_on_flatbed;using=PDF_layout")
+            }
             return
         }
         feeder.duplexScanningEnabled = duplex && feeder.supportsDuplexScanning
-        print("SETTING|duplex=\(feeder.duplexScanningEnabled)")
+        if duplex && !feeder.supportsDuplexScanning {
+            print("SETTING|duplex=unsupported;using=single")
+        }
+        if duplex && duplexMode == "short-edge" {
+            print("SETTING|duplex_edge=unsupported_by_ImageCapture;using=driver_default")
+        }
         switch pageSize.lowercased() {
         case "a4", "isoa4":
             let type = Int(ICScannerDocumentType.typeA4.rawValue)
-            if feeder.supportedDocumentTypes.contains(type) { feeder.documentType = .typeA4 }
+            if feeder.supportedDocumentTypes.contains(type) {
+                feeder.documentType = .typeA4
+            } else {
+                print("SETTING|page_size=a4_unsupported;using=driver_default")
+            }
         case "letter", "usletter":
             let type = Int(ICScannerDocumentType.typeUSLetter.rawValue)
-            if feeder.supportedDocumentTypes.contains(type) { feeder.documentType = .typeUSLetter }
+            if feeder.supportedDocumentTypes.contains(type) {
+                feeder.documentType = .typeUSLetter
+            } else {
+                print("SETTING|page_size=letter_unsupported;using=driver_default")
+            }
         default:
             print("SETTING|page_size=applied_to_pdf_layout_only")
         }
@@ -149,7 +214,7 @@ if mode == "list" {
     exit(0)
 }
 
-guard arguments.count >= 9 else {
+guard arguments.count == 10 else {
     FileHandle.standardError.write(
         "acquire needs device, output dir, dpi, color, duplex, page size, multipage, max pages\n".data(using: .utf8)!
     )
@@ -159,7 +224,8 @@ let deviceID = arguments[2]
 delegate.outputDirectory = URL(fileURLWithPath: arguments[3], isDirectory: true)
 delegate.dpi = Int(arguments[4]) ?? 300
 delegate.color = arguments[5].lowercased()
-delegate.duplex = (arguments[6] as NSString).boolValue
+delegate.duplexMode = arguments[6].lowercased()
+delegate.duplex = delegate.duplexMode != "single"
 delegate.pageSize = arguments[7].lowercased()
 delegate.multipage = (arguments[8] as NSString).boolValue
 delegate.wantedPages = max(1, min(Int(arguments[9]) ?? 1, 100))
