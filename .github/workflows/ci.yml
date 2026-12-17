@@ -71,9 +71,12 @@ jobs:
             echo "TESSDATA_PREFIX=$(brew --prefix tesseract)/share/tessdata" >> "$GITHUB_ENV"
           else
             choco install tesseract -y --no-progress
-            echo "TESSDATA_PREFIX=C:\\Program Files\\Tesseract-OCR\\tessdata" >> "$GITHUB_ENV"
+            helper='C:/Program Files/Tesseract-OCR/tesseract.exe'
+            test -f "$helper"
+            echo "MPDFU_TESSERACT=$helper" >> "$GITHUB_ENV"
+            echo "TESSDATA_PREFIX=C:/Program Files/Tesseract-OCR/tessdata" >> "$GITHUB_ENV"
+            "$helper" --version | head -n 1
           fi
-          command -v tesseract
 
       - name: Check formatting
         run: cargo fmt --all --check
