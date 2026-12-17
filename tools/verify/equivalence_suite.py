@@ -44,6 +44,13 @@ TEST_LINE = re.compile(r"^(\S+):\s+test$", re.MULTILINE)
 # actually exercises; `family` lists the verbs sharing that controller path.
 TEST_SPECS: list[dict[str, Any]] = [
     {
+        "name": "cli_and_gui_forms_build_equivalent_tasks",
+        "package": "mpdfu-ocr",
+        "representative": "ocr",
+        "family": "ocr",
+        "note": "OCRForm and the CLI flag parser build identical searchable-PDF tasks",
+    },
+    {
         "name": "gui_controller_and_cli_produce_equivalent_documents",
         "package": "mpdfu-pages",
         "representative": "extract",
@@ -122,6 +129,7 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "compress": {"compress"},
     "redact": {"redact"},
     "batch": {"batch"},
+    "ocr": {"ocr", "langpack"},
     "global-options": set(),
 }
 

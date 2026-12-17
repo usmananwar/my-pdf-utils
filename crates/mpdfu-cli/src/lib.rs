@@ -103,6 +103,8 @@ pub const IMPLEMENTED_VERBS: &[&str] = &[
     "verify",
     "clear",
     "batch",
+    "ocr",
+    "langpack",
 ];
 
 /// Flattened handler table across every domain, in aggregation order.

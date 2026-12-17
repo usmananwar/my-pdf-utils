@@ -56,6 +56,25 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
+      # Real OCR tests need a local open-source helper and English data.
+      # Package-manager installs only; the product still makes zero network
+      # calls. Paths are exported for the test and QA steps below.
+      - name: Install local OCR helper and English data
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+            echo "TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            brew install tesseract
+            echo "TESSDATA_PREFIX=$(brew --prefix tesseract)/share/tessdata" >> "$GITHUB_ENV"
+          else
+            choco install tesseract -y --no-progress
+            echo "TESSDATA_PREFIX=C:\\Program Files\\Tesseract-OCR\\tessdata" >> "$GITHUB_ENV"
+          fi
+          command -v tesseract
+
       - name: Check formatting
         run: cargo fmt --all --check
 
@@ -127,6 +146,9 @@ jobs:
           python tools/verify/sbom_audit.py \
             --out "$QA_OUT/sbom" --self-test --report-json "$QA_OUT/sbom.json"
           python tools/verify/docs_links.py --report-json "$QA_OUT/docs-links.json"
+          python -m pip install --quiet pillow
+          python tools/verify/ocr/word_recall.py --out "$QA_OUT/ocr-corpus" \
+            --report-json "$QA_OUT/ocr-word-recall.json"
 
       # Runtime offline check. The harness probes unshare -n and sudo -n
       # unshare -n; if namespace privileges are unavailable it reports PENDING

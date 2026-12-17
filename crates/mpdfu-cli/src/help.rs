@@ -124,6 +124,29 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
             "  --cli-bin <PATH>      Explicit local mpdfu executable path\n",
             "  --cancel-file <PATH>  Request cancellation while this file exists\n",
         ));
+    } else if verb == "ocr" {
+        out.push_str(concat!(
+            "  <INPUT>                  Image or image-only PDF to recognize\n",
+            "  --pages <RANGE>          1-based range: 1-3,5,last, 4- (default: all)\n",
+            "  --lang <CODE>            Language code, repeatable or comma-separated (default: eng)\n",
+            "  --dpi <N>                Rasterisation DPI, 72..600 (default: 300)\n",
+            "  --orientation auto|on|off  Deskew/orientation mode (default: auto)\n",
+            "  --deskew auto|on|off     Alias for --orientation\n",
+            "  --helper <PATH>          Explicit local OCR helper executable\n",
+            "  --helper-sha256 <HEX>    Required helper SHA-256 (integrity check)\n",
+            "  --tessdata <DIR>         Explicit local language-data directory\n",
+            "  --config-dir <DIR>       Override the per-user config directory\n",
+            "  --out <PATH>             Explicit output path (default: <stem>-ocr.pdf)\n",
+        ));
+    } else if verb == "langpack" {
+        out.push_str(concat!(
+            "  install --dir <DIR>      Install packs from a local directory\n",
+            "          [--lang <CODE>]  Limit installation to these codes\n",
+            "  list                     List installed local packs with checksums\n",
+            "  remove <CODE>...         Remove installed local packs\n",
+            "  help                     Show this summary\n",
+            "  --config-dir <DIR>       Override the per-user config directory\n",
+        ));
     } else {
         let _ = writeln!(
             out,
@@ -154,6 +177,20 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
              mpdfu batch --operation rotate --input a.pdf --arg --angle --arg 90 --arg '{input}'\n  \
              mpdfu batch --operation encrypt --input-list files.txt \\\n      \
              --arg --user-password --arg open --arg '{input}' --report batch-report.json --json\n",
+        );
+    } else if verb == "ocr" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu ocr scan.pdf\n  \
+             mpdfu ocr scan.pdf --pages 1-3 --lang eng --orientation auto --json\n  \
+             mpdfu ocr photo.png --helper /local/bin/tesseract --tessdata /local/tessdata\n",
+        );
+    } else if verb == "langpack" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu langpack list\n  \
+             mpdfu langpack install --dir ./language-packs --lang fra\n  \
+             mpdfu langpack remove fra\n",
         );
     }
     Some(out)

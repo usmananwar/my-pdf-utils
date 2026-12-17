@@ -1,14 +1,29 @@
-//! OCR domain.
+//! OCR domain: offline searchable PDFs and local language packs.
 //!
-//! Owns optical character recognition operations: `ocr` and `langpack`.
-//! This crate depends only on `mpdfu-engine` and `mpdfu-runtime`; it
-//! must not depend on either frontend or on other domain crates. Its
-//! CLI handler module ([`cli`]) owns the verbs while they are stubs.
+//! Owns optical character recognition operations: `ocr` and `langpack`. This
+//! crate depends only on `mpdfu-engine` and `mpdfu-runtime`; it never depends
+//! on a frontend or another domain. The helper is a separate local process
+//! and all language data is read from local files.
+//!
+//! The CLI handler ([`cli`]), the GUI-facing task ([`controller`]) and the
+//! pack store ([`langpack`]) share the option model in [`options`], so both
+//! frontends produce equivalent searchable PDFs for the same inputs.
 
 /// Domain-owned CLI handlers for the OCR verbs.
 pub mod cli;
+/// Shared OCR task, progress seam and searchable-PDF pipeline.
+pub mod controller;
+/// Local OCR helper discovery, validation and invocation.
+pub mod helper;
+/// Offline local language-pack installation and inventory.
+pub mod langpack;
+/// Options and page-range parsing shared by the CLI and GUI.
+pub mod options;
 
 pub use cli::HANDLERS;
+pub use controller::{NoopObserver, OcrForm, OcrSummary, OcrTask, ProgressObserver, execute_task};
+pub use langpack::{LangpackInfo, LangpackInstall, LangpackStore};
+pub use options::{OcrOptions, OrientationMode, PageSelection, parse_page_range};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 
@@ -16,7 +31,7 @@ use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_imp
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         verb: "ocr",
-        about: "Add a searchable text layer with OCR",
+        about: "Add a searchable text layer with offline OCR",
     },
     CommandSpec {
         verb: "langpack",
@@ -38,11 +53,13 @@ pub const REGISTRATION: DomainRegistration = DomainRegistration {
     screens: SCREENS,
 };
 
-/// Run a stub OCR operation. Kept for compatibility with older callers;
-/// new work goes through [`cli::dispatch`].
+/// Legacy stub entry point kept for older callers.
+///
+/// New work goes through [`cli::dispatch`] or [`execute_task`].
 ///
 /// # Errors
-/// Always returns a "not implemented" error while this is a stub.
+/// Always returns a "not implemented" error; it is retained only for source
+/// compatibility and is not used by either frontend.
 pub fn run_stub(verb: &str) -> Result<()> {
     let _engine = mpdfu_engine::PdfEngine::new();
     Err(not_implemented(&format!("ocr operation '{verb}'")))
@@ -64,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn stub_returns_not_implemented() {
+    fn legacy_stub_still_returns_not_implemented() {
         assert!(run_stub("ocr").is_err());
     }
 }

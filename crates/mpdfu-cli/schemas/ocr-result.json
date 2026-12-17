@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/ocr-result.json",
+  "title": "mpdfu ocr result",
+  "description": "The `result` object of the JSON envelope for `ocr`. Dry-run results carry zero page/word counts and a planned output path; no helper is started.",
+  "type": "object",
+  "required": [
+    "pages_selected",
+    "pages_ocr",
+    "pages_skipped",
+    "words",
+    "helper_version",
+    "orientation",
+    "tessdata",
+    "max_observed_skew",
+    "max_residual_skew"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "pages_selected": { "type": "integer", "minimum": 0 },
+    "pages_ocr": { "type": "integer", "minimum": 0 },
+    "pages_skipped": { "type": "integer", "minimum": 0 },
+    "words": { "type": "integer", "minimum": 0 },
+    "helper_version": { "type": "string" },
+    "orientation": { "type": "string", "enum": ["auto", "on", "off"] },
+    "tessdata": { "type": "string" },
+    "max_observed_skew": { "type": "number", "minimum": 0 },
+    "max_residual_skew": { "type": "number", "minimum": 0 },
+    "dry_run": { "type": "boolean" },
+    "planned_output": { "type": "string" },
+    "page_range": { "type": "string" },
+    "languages": { "type": "array", "items": { "type": "string" } }
+  }
+}
