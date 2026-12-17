@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use mpdfu_engine::{
     AnnotationFilter, AnnotationId, AnnotationPatch, AnnotationRecord, AnnotationType, Document,
-    OperationSummary, RedactionSummary,
+    OperationSummary, PageBox, RedactionSummary,
 };
 use mpdfu_runtime::atomic_io::WriteOptions;
 use mpdfu_runtime::command::{DETERMINISTIC_PDF_TIMESTAMP, WriteOutcome};
@@ -126,6 +126,18 @@ impl AnnotationSession {
         !self.redo.is_empty()
     }
 
+    /// Serialised, unencrypted bytes of the current in-memory document.
+    ///
+    /// This is the safe way for a frontend background worker to operate on
+    /// edits that have not been saved yet: annotations added in the session
+    /// exist in these bytes even though the input file is untouched.
+    ///
+    /// # Errors
+    /// Serialisation errors from the engine.
+    pub fn snapshot_bytes(&mut self) -> Result<Vec<u8>> {
+        self.document.to_bytes()
+    }
+
     fn snapshot(&mut self) -> Result<Vec<u8>> {
         self.document.to_bytes()
     }
@@ -174,6 +186,26 @@ impl AnnotationSession {
     pub fn edit(&mut self, id: AnnotationId, patch: &AnnotationPatch) -> Result<()> {
         let before = self.begin()?;
         match self.document.update_annotation(id, patch) {
+            Ok(()) => {
+                self.undo.push(before);
+                Ok(())
+            }
+            Err(error) => {
+                self.rollback(&before)?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Move and/or resize an annotation, keeping its dependent geometry and
+    /// appearance consistent.
+    ///
+    /// # Errors
+    /// Engine validation errors for an invalid rectangle, unknown handle, or
+    /// a snapshot failure.
+    pub fn retarget(&mut self, id: AnnotationId, rect: PageBox) -> Result<()> {
+        let before = self.begin()?;
+        match self.document.retarget_annotation(id, rect) {
             Ok(()) => {
                 self.undo.push(before);
                 Ok(())

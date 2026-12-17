@@ -141,7 +141,7 @@ impl AnnotationType {
 }
 
 /// Line-end decoration for a `/Line` annotation (used for arrows).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum LineEnding {
     /// No decoration.
     #[default]
@@ -252,6 +252,12 @@ pub struct AnnotationRecord {
     pub quad_points: Vec<(f64, f64)>,
     /// Ink strokes from `/InkList`, each a list of page-space points.
     pub ink_points: Vec<Vec<(f64, f64)>>,
+    /// `/L` endpoints for line and arrow annotations (zero or two points).
+    pub line_endpoints: Vec<(f64, f64)>,
+    /// Polygon/polyline `/Vertices` in page space.
+    pub points: Vec<(f64, f64)>,
+    /// Line-ending decorations from `/LE`.
+    pub line_ends: Option<(LineEnding, LineEnding)>,
     /// Whether a normal appearance stream is present.
     pub has_appearance: bool,
     /// One-line human-readable summary for review lists.
@@ -397,6 +403,9 @@ pub struct AnnotationSpec {
     pub points: Vec<(f64, f64)>,
     /// Line-ending decorations for `/Line` annotations.
     pub line_ends: Option<(LineEnding, LineEnding)>,
+    /// Explicit `/L` endpoints for line and arrow annotations. When absent,
+    /// the endpoints are derived from the placement rectangle.
+    pub line_endpoints: Option<((f64, f64), (f64, f64))>,
     /// Zero-based occurrence of a markup phrase to anchor.
     pub occurrence: usize,
     /// Explicit modification date (`D:` PDF date). Generated when absent.
@@ -423,6 +432,7 @@ impl AnnotationSpec {
             strokes: Vec::new(),
             points: Vec::new(),
             line_ends: None,
+            line_endpoints: None,
             occurrence: 0,
             modified: None,
         }
@@ -509,6 +519,13 @@ impl AnnotationSpec {
     #[must_use]
     pub const fn with_line_ends(mut self, start: LineEnding, end: LineEnding) -> Self {
         self.line_ends = Some((start, end));
+        self
+    }
+
+    /// Set explicit `/L` endpoints in page coordinates.
+    #[must_use]
+    pub const fn with_line_endpoints(mut self, start: (f64, f64), end: (f64, f64)) -> Self {
+        self.line_endpoints = Some((start, end));
         self
     }
 
@@ -608,6 +625,15 @@ impl AnnotationSpec {
                 "polygon and polyline annotations need at least two points",
             ));
         }
+        if let Some((start, end)) = self.line_endpoints {
+            if !start.0.is_finite()
+                || !start.1.is_finite()
+                || !end.0.is_finite()
+                || !end.1.is_finite()
+            {
+                return Err(usage("line endpoints must be finite numbers"));
+            }
+        }
         if self.kind == AnnotationType::Whiteout && self.rect.width() <= 0.0 {
             return Err(usage("whiteout needs a positive width and height"));
         }
@@ -636,6 +662,8 @@ pub struct AnnotationPatch {
     pub opacity: Option<f64>,
     /// Replace the stroke width (`/BS /W`).
     pub width: Option<f64>,
+    /// Replace `/L` endpoints for line and arrow annotations.
+    pub line_endpoints: Option<((f64, f64), (f64, f64))>,
 }
 
 impl AnnotationPatch {
@@ -696,6 +724,7 @@ impl AnnotationPatch {
             && self.fill.is_none()
             && self.opacity.is_none()
             && self.width.is_none()
+            && self.line_endpoints.is_none()
     }
 }
 
@@ -865,29 +894,19 @@ fn embed_image(doc: &mut crate::Document, bytes: &[u8]) -> Result<(ObjectId, u32
         ));
     }
     let is_jpeg = bytes.starts_with(&[0xFF, 0xD8]);
-    let payload = if is_jpeg {
-        bytes.to_vec()
+    let (width, height, payload) = if is_jpeg {
+        (width, height, bytes.to_vec())
     } else {
-        let scaled = if width.max(height) > 2048 {
+        // Use the dimensions of the very same buffer that supplies the
+        // payload, so a tall or wide PNG can never disagree with its stream.
+        let rgb = if width.max(height) > 2048 {
             decoded.thumbnail(2048, 2048).to_rgb8()
         } else {
             decoded.to_rgb8()
         };
-        scaled.as_raw().clone()
-    };
-    let (width, height) = if is_jpeg {
-        (width, height)
-    } else {
-        let scaled_width = width.min(2048);
-        let ratio = f64::from(height) / f64::from(width);
-        // i18n-exempt: clippy allow reason, not UI copy.
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the scaled height is a positive dimension capped by the source image"
-        )]
-        let scaled_height = (f64::from(scaled_width) * ratio).round().max(1.0) as u32;
-        (scaled_width, scaled_height)
+        let scaled_width = rgb.width();
+        let scaled_height = rgb.height();
+        (scaled_width, scaled_height, rgb.as_raw().clone())
     };
     let mut dict = Dictionary::new();
     dict.set(b"Type", name("XObject"));
@@ -1071,33 +1090,49 @@ fn appearance_content(
             content.push_str("f\nS\n");
         }
         AnnotationType::Line => {
-            let end = spec
+            let ((start_x, start_y), (end_x, end_y)) = spec
+                .line_endpoints
+                .unwrap_or(((rect.x1, rect.y2), (rect.x2, rect.y1)));
+            let local_start_x = start_x - rect.x1;
+            let local_start_y = start_y - rect.y1;
+            let local_end_x = end_x - rect.x1;
+            let local_end_y = end_y - rect.y1;
+            content.push_str(&format!(
+                "{} {} m {} {} l S\n",
+                number_text(local_start_x),
+                number_text(local_start_y),
+                number_text(local_end_x),
+                number_text(local_end_y)
+            ));
+            let direction_x = local_end_x - local_start_x;
+            let direction_y = local_end_y - local_start_y;
+            let length = (direction_x * direction_x + direction_y * direction_y)
+                .sqrt()
+                .max(1.0);
+            let unit_x = direction_x / length;
+            let unit_y = direction_y / length;
+            let endings = spec
                 .line_ends
                 .map_or((LineEnding::None, LineEnding::None), |(a, b)| (a, b));
-            let start_y = height;
-            content.push_str(&format!(
-                "0 {} m {} 0 l S\n",
-                number_text(start_y),
-                number_text(width)
-            ));
-            for (at_start, ending) in [(true, end.0), (false, end.1)] {
+            for (at_start, ending) in [(true, endings.0), (false, endings.1)] {
                 if ending == LineEnding::None {
                     continue;
                 }
-                let (x, y, dx, dy) = if at_start {
-                    (0.0, start_y, -1.0, 1.0)
+                let (point_x, point_y, forward_x, forward_y) = if at_start {
+                    (local_start_x, local_start_y, -unit_x, -unit_y)
                 } else {
-                    (width, 0.0, 1.0, -1.0)
+                    (local_end_x, local_end_y, unit_x, unit_y)
                 };
                 let size = 6.0 + spec.width;
+                let wing = size * 0.45;
                 content.push_str(&format!(
                     "{} {} m {} {} l {} {} l h {}\n",
-                    number_text(x),
-                    number_text(y),
-                    number_text(x + dx * size),
-                    number_text(y + dy * size * 0.5),
-                    number_text(x + dx * size),
-                    number_text(y - dy * size * 0.5),
+                    number_text(point_x),
+                    number_text(point_y),
+                    number_text(point_x + forward_x * size - forward_y * wing),
+                    number_text(point_y + forward_y * size + forward_x * wing),
+                    number_text(point_x + forward_x * size + forward_y * wing),
+                    number_text(point_y + forward_y * size - forward_x * wing),
                     if ending == LineEnding::ClosedArrow {
                         "f"
                     } else {
@@ -1151,34 +1186,17 @@ fn attach_appearance(
         } else {
             None
         };
-    let ap_id = if spec.kind.is_markup() {
-        let mut ext = Dictionary::new();
-        ext.set(b"CA", real_object(spec.opacity));
-        ext.set(b"BM", name("Multiply"));
-        let gs_id = add_object_checked(&mut doc.inner, Object::Dictionary(ext))?;
-        let ap = appearance_stream(
-            &mut doc.inner,
-            rect.width(),
-            rect.height(),
-            None,
-            content.into_bytes(),
-        )?;
-        if let Object::Stream(stream) = doc
-            .inner
-            .objects
-            .get_mut(&ap)
-            .ok_or_else(|| usage("appearance stream could not be updated"))?
-        {
-            let mut resources = Dictionary::new();
-            let mut states = Dictionary::new();
-            states.set(b"Gs0", Object::Reference(gs_id));
-            resources.set(b"ExtGState", Object::Dictionary(states));
-            stream.dict.set(b"Resources", Object::Dictionary(resources));
-        }
-        ap
-    } else {
-        ap_id_with_resources(doc, font, image, content, rect)?
-    };
+    // Every appearance stream starts with `/Gs0 gs`, so Gs0 must exist for
+    // every kind, not only for markup. Markup additionally uses Multiply
+    // blending so overlapping highlights behave as expected.
+    let mut graphics_state = Dictionary::new();
+    graphics_state.set(b"CA", real_object(spec.opacity));
+    graphics_state.set(b"ca", real_object(spec.opacity));
+    if spec.kind.is_markup() {
+        graphics_state.set(b"BM", name("Multiply"));
+    }
+    let graphics_state_id = add_object_checked(&mut doc.inner, Object::Dictionary(graphics_state))?;
+    let ap_id = ap_with_resources(doc, font, image, graphics_state_id, content, rect)?;
     let mut appearance = Dictionary::new();
     appearance.set(b"N", Object::Reference(ap_id));
     let dict = doc
@@ -1190,10 +1208,11 @@ fn attach_appearance(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ap_id_with_resources(
+fn ap_with_resources(
     doc: &mut crate::Document,
     font: Option<ObjectId>,
     image: Option<(ObjectId, u32, u32, bool)>,
+    graphics_state: ObjectId,
     content: String,
     rect: PageBox,
 ) -> Result<ObjectId> {
@@ -1204,9 +1223,6 @@ fn ap_id_with_resources(
         font,
         content.into_bytes(),
     )?;
-    let Some((image_id, _, _, _)) = image else {
-        return Ok(ap_id);
-    };
     let mut resources = doc
         .inner
         .objects
@@ -1215,9 +1231,14 @@ fn ap_id_with_resources(
         .and_then(|dict| dict.get(b"Resources").ok())
         .and_then(|value| crate::document::resolved_dict_owned(&doc.inner, value))
         .unwrap_or_default();
-    let mut xobjects = Dictionary::new();
-    xobjects.set(b"Im0", Object::Reference(image_id));
-    resources.set(b"XObject", Object::Dictionary(xobjects));
+    let mut states = Dictionary::new();
+    states.set(b"Gs0", Object::Reference(graphics_state));
+    resources.set(b"ExtGState", Object::Dictionary(states));
+    if let Some((image_id, _, _, _)) = image {
+        let mut xobjects = Dictionary::new();
+        xobjects.set(b"Im0", Object::Reference(image_id));
+        resources.set(b"XObject", Object::Dictionary(xobjects));
+    }
     if let Object::Stream(stream) = doc
         .inner
         .objects
@@ -1326,6 +1347,78 @@ fn pairs_from_object(doc: &lopdf::Document, value: &Object) -> Vec<(f64, f64)> {
             Some((x, y))
         })
         .collect()
+}
+
+fn spans_from_quads(quad_points: &[(f64, f64)]) -> Vec<PageBox> {
+    quad_points
+        .chunks_exact(4)
+        .filter_map(|quad| {
+            let xs = [quad[0].0, quad[1].0, quad[2].0, quad[3].0];
+            let ys = [quad[0].1, quad[1].1, quad[2].1, quad[3].1];
+            let (x1, x2) = (
+                xs.iter().copied().fold(f64::INFINITY, f64::min),
+                xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            );
+            let (y1, y2) = (
+                ys.iter().copied().fold(f64::INFINITY, f64::min),
+                ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            );
+            if x1.is_finite() && y1.is_finite() {
+                Some(PageBox { x1, y1, x2, y2 })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn spec_from_record(record: &AnnotationRecord) -> AnnotationSpec {
+    let mut spec = AnnotationSpec::new(record.kind, record.page, record.rect)
+        .with_opacity(record.opacity)
+        .with_width(record.width);
+    if let Some(author) = &record.author {
+        spec = spec.with_author(author.clone());
+    }
+    if let Some(contents) = &record.contents {
+        spec = spec.with_contents(contents.clone());
+    }
+    if let Some(color) = record.color {
+        spec = spec.with_color(color);
+    }
+    if let Some(fill) = record.fill {
+        spec = spec.with_fill(fill);
+    }
+    if record.kind == AnnotationType::Stamp {
+        if let Some(name) = &record.name {
+            spec = spec.with_stamp_name(name.clone());
+        }
+        if let Some(contents) = &record.contents {
+            spec = spec.with_text(contents.clone());
+        }
+    }
+    if record.kind.is_markup() {
+        if let Some(contents) = &record.contents {
+            spec = spec.with_text(contents.clone());
+        }
+    }
+    if record.kind == AnnotationType::Ink {
+        spec = spec.with_strokes(record.ink_points.clone());
+    }
+    if matches!(
+        record.kind,
+        AnnotationType::Polygon | AnnotationType::Polyline
+    ) {
+        spec = spec.with_points(record.points.clone());
+    }
+    if record.kind == AnnotationType::Line {
+        if record.line_endpoints.len() == 2 {
+            spec = spec.with_line_endpoints(record.line_endpoints[0], record.line_endpoints[1]);
+        }
+        if let Some((start, end)) = record.line_ends {
+            spec = spec.with_line_ends(start, end);
+        }
+    }
+    spec
 }
 
 fn summary_of(record: &AnnotationRecord) -> String {
@@ -1479,6 +1572,12 @@ impl crate::Document {
                 b"IC",
                 Object::Array(vec![real_object(1.0), real_object(1.0), real_object(1.0)]),
             );
+        }
+        if spec.kind == AnnotationType::Line {
+            let ((start_x, start_y), (end_x, end_y)) = spec
+                .line_endpoints
+                .unwrap_or(((rect.x1, rect.y2), (rect.x2, rect.y1)));
+            dict.set(b"L", point_array(&[(start_x, start_y), (end_x, end_y)]));
         }
         if let Some((start, end)) = spec.line_ends {
             dict.set(
@@ -1644,11 +1743,10 @@ impl crate::Document {
                     .filter_map(|stroke| stroke.as_array().ok())
                     .map(|items| {
                         items
-                            .iter()
-                            .filter_map(|item| item.as_array().ok())
+                            .chunks_exact(2)
                             .filter_map(|pair| {
-                                let x = pair.first().and_then(|v| float_value(&self.inner, v))?;
-                                let y = pair.get(1).and_then(|v| float_value(&self.inner, v))?;
+                                let x = float_value(&self.inner, &pair[0])?;
+                                let y = float_value(&self.inner, &pair[1])?;
                                 Some((x, y))
                             })
                             .collect()
@@ -1656,6 +1754,32 @@ impl crate::Document {
                     .collect()
             })
             .unwrap_or_default();
+        let line_endpoints = dict
+            .get(b"L")
+            .ok()
+            .map(|value| pairs_from_object(&self.inner, value))
+            .unwrap_or_default();
+        let points = dict
+            .get(b"Vertices")
+            .ok()
+            .map(|value| pairs_from_object(&self.inner, value))
+            .unwrap_or_default();
+        let line_ends = dict
+            .get(b"LE")
+            .ok()
+            .and_then(|value| resolved_array_owned(&self.inner, value))
+            .and_then(|items| {
+                let names: Vec<String> = items
+                    .iter()
+                    .map(|item| item.as_name().ok().map(crate::document::decode_pdf_name))
+                    .collect::<Option<Vec<_>>>()?;
+                match (names.first(), names.get(1)) {
+                    (Some(start), Some(end)) => {
+                        Some((LineEnding::from_pdf(start), LineEnding::from_pdf(end)))
+                    }
+                    _ => None,
+                }
+            });
         let has_appearance = dict
             .get(b"AP")
             .ok()
@@ -1679,6 +1803,9 @@ impl crate::Document {
             width,
             quad_points,
             ink_points,
+            line_endpoints,
+            points,
+            line_ends,
             has_appearance,
             summary: String::new(),
         };
@@ -1694,15 +1821,40 @@ impl crate::Document {
     /// # Errors
     /// Usage error for an empty patch, invalid values, an unknown handle, or
     /// an out-of-range replacement rectangle.
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "editing validates and applies one coherent set of annotation properties"
+    )]
     pub fn update_annotation(&mut self, id: AnnotationId, patch: &AnnotationPatch) -> Result<()> {
         if patch.is_empty() {
             return Err(usage("annotation edit needs at least one changed field"));
         }
         if let Some(rect) = patch.rect {
+            if ![rect.x1, rect.y1, rect.x2, rect.y2]
+                .iter()
+                .all(|value| value.is_finite())
+            {
+                return Err(usage("annotation rectangle coordinates must be finite"));
+            }
             if rect.width() <= 0.0 || rect.height() <= 0.0 {
                 return Err(usage(
                     "annotation rectangle needs a positive width and height",
                 ));
+            }
+        }
+        for color in [patch.color, patch.fill].into_iter().flatten() {
+            for component in color {
+                if !component.is_finite() || !(0.0..=1.0).contains(&component) {
+                    return Err(usage(
+                        "annotation colour components must be finite and between 0 and 1",
+                    ));
+                }
+            }
+        }
+        if let Some(((x1, y1), (x2, y2))) = patch.line_endpoints {
+            if ![x1, y1, x2, y2].iter().all(|value| value.is_finite()) {
+                return Err(usage("line endpoints must be finite numbers"));
             }
         }
         for value in [patch.opacity.unwrap_or(1.0), patch.width.unwrap_or(1.0)] {
@@ -1771,6 +1923,9 @@ impl crate::Document {
         if let Some(opacity) = patch.opacity {
             target.set(b"CA", real_object(opacity));
         }
+        if let Some((start, end)) = patch.line_endpoints {
+            target.set(b"L", point_array(&[start, end]));
+        }
         if let (Some(width), Some(bs)) = (patch.width, width_bs) {
             target.set(b"BS", Object::Dictionary(bs));
             target.set(
@@ -1785,6 +1940,131 @@ impl crate::Document {
         target.set(b"M", Object::string_literal(pdf_timestamp()));
         self.touch();
         Ok(())
+    }
+
+    /// Move and/or resize an annotation, updating all dependent geometry.
+    ///
+    /// `/Rect`, `/L`, `/QuadPoints`, `/InkList`, `/Vertices` and the normal
+    /// appearance are all rewritten so a moved line, markup, freehand stroke
+    /// or polygon keeps its visual shape. Image-backed stamps keep their
+    /// stored image `XObject`; the viewer rescales the appearance to the new
+    /// rectangle as required by the PDF specification.
+    ///
+    /// # Errors
+    /// Usage error for an unknown handle, a non-finite or degenerate target
+    /// rectangle, or a snapshot/appearance failure.
+    pub fn retarget_annotation(&mut self, id: AnnotationId, rect: PageBox) -> Result<()> {
+        if ![rect.x1, rect.y1, rect.x2, rect.y2]
+            .iter()
+            .all(|value| value.is_finite())
+            || rect.width() <= 0.0
+            || rect.height() <= 0.0
+        {
+            return Err(usage(
+                "annotation rectangle must be finite with a positive width and height",
+            ));
+        }
+        let record = self
+            .annotation(id)?
+            .ok_or_else(|| usage("annotation was not found"))?;
+        let scale_x = rect.width() / record.rect.width();
+        let scale_y = rect.height() / record.rect.height();
+        let map = |point: (f64, f64)| {
+            (
+                rect.x1 + (point.0 - record.rect.x1) * scale_x,
+                rect.y1 + (point.1 - record.rect.y1) * scale_y,
+            )
+        };
+        let line_endpoints: Vec<(f64, f64)> =
+            record.line_endpoints.iter().map(|p| map(*p)).collect();
+        let points: Vec<(f64, f64)> = record.points.iter().map(|p| map(*p)).collect();
+        let quad_points: Vec<(f64, f64)> = record.quad_points.iter().map(|p| map(*p)).collect();
+        let strokes: Vec<Vec<(f64, f64)>> = record
+            .ink_points
+            .iter()
+            .map(|stroke| stroke.iter().map(|p| map(*p)).collect())
+            .collect();
+        let has_image_appearance = self.annotation_has_image_appearance(id);
+        let mut spec = spec_from_record(&record);
+        spec.rect = rect;
+        spec.line_endpoints = if line_endpoints.len() == 2 {
+            Some((line_endpoints[0], line_endpoints[1]))
+        } else {
+            None
+        };
+        spec.points.clone_from(&points);
+        spec.strokes.clone_from(&strokes);
+        let target = self
+            .inner
+            .objects
+            .get_mut(&id.to_object_id())
+            .and_then(|object| object.as_dict_mut().ok())
+            .ok_or_else(|| usage("annotation object could not be updated"))?;
+        target.set(b"Rect", crate::form_appearance::rect_object(rect));
+        if !line_endpoints.is_empty() {
+            target.set(b"L", point_array(&line_endpoints));
+        }
+        if !quad_points.is_empty() {
+            target.set(
+                b"QuadPoints",
+                Object::Array(
+                    quad_points
+                        .iter()
+                        .flat_map(|(x, y)| [real_object(*x), real_object(*y)])
+                        .collect(),
+                ),
+            );
+        }
+        if !points.is_empty() {
+            target.set(b"Vertices", point_array(&points));
+        }
+        if !strokes.is_empty() {
+            target.set(
+                b"InkList",
+                Object::Array(strokes.iter().map(|stroke| point_array(stroke)).collect()),
+            );
+        }
+        target.set(b"M", Object::string_literal(pdf_timestamp()));
+        if !has_image_appearance {
+            let spans = spans_from_quads(&quad_points);
+            attach_appearance(self, id.to_object_id(), &spec, rect, &spans)?;
+        }
+        self.touch();
+        Ok(())
+    }
+
+    fn annotation_has_image_appearance(&self, id: AnnotationId) -> bool {
+        let Some(dict) = annotation_object(&self.inner, id) else {
+            return false;
+        };
+        let Some(ap) = dict
+            .get(b"AP")
+            .ok()
+            .and_then(|value| crate::document::resolved_dict_owned(&self.inner, value))
+        else {
+            return false;
+        };
+        let Some(normal) = ap.get(b"N").ok() else {
+            return false;
+        };
+        let Some(normal_id) = normal.as_reference().ok() else {
+            return false;
+        };
+        let Some(resources) = self
+            .inner
+            .objects
+            .get(&normal_id)
+            .and_then(|object| object.as_dict().ok())
+            .and_then(|dict| dict.get(b"Resources").ok())
+            .and_then(|value| crate::document::resolved_dict_owned(&self.inner, value))
+        else {
+            return false;
+        };
+        let Some(xobjects) = resources.get(b"XObject").ok() else {
+            return false;
+        };
+        crate::document::resolved_dict_owned(&self.inner, xobjects)
+            .is_some_and(|dict| dict.get(b"Im0").is_ok())
     }
 
     /// Delete an annotation and unlink it from its page.
