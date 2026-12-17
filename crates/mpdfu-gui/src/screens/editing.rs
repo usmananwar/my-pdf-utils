@@ -557,10 +557,7 @@ fn non_empty_path(text: &str) -> Option<PathBuf> {
 
 /// The editing screen, hosting the visual compare workspace.
 #[derive(Debug)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "flags"
-)]
+#[allow(clippy::struct_excessive_bools, reason = "flags")]
 pub struct EditingScreen {
     spec: ScreenSpec,
     form: CompareForm,
@@ -2179,10 +2176,7 @@ impl EditingScreen {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "layout"
-    )]
+    #[allow(clippy::too_many_lines, reason = "layout")]
     fn render_compress(&mut self, ui: &mut egui::Ui) {
         ui.label(t(TextId::COMPRESS_SUBTITLE));
         ui.separator();
@@ -2688,10 +2682,7 @@ fn texture_from_render(
     Some(ctx.load_texture("editing_preview", image, egui::TextureOptions::LINEAR))
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "size"
-)]
+#[allow(clippy::cast_precision_loss, reason = "size")]
 fn paint_page(
     ui: &mut egui::Ui,
     texture: Option<&egui::TextureHandle>,

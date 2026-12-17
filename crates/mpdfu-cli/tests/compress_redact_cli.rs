@@ -79,7 +79,11 @@ fn compress_profiles_text_json_schemas_and_exact_size_reporting() -> TestResult<
         ("printer", "--profile=printer"),
         ("custom", "--profile=custom"),
     ] {
-        let output_arg = dir.path().join(format!("{profile}-out.pdf")).display().to_string();
+        let output_arg = dir
+            .path()
+            .join(format!("{profile}-out.pdf"))
+            .display()
+            .to_string();
         let mut args = argv(&[
             "--json",
             "compress",

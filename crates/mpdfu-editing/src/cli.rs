@@ -404,7 +404,7 @@ fn compress(invocation: &CommandInvocation) -> Result<CommandOutcome> {
         }
         match flag_name(&token) {
             "--profile" => {
-                profile = CompressionProfile::parse(&tokens.value(&token, "--profile")?)?
+                profile = CompressionProfile::parse(&tokens.value(&token, "--profile")?)?;
             }
             "--dpi" => dpi = Some(parse_u32(&tokens.value(&token, "--dpi")?, "dpi")?),
             "--quality" => quality = Some(parse_quality(&tokens.value(&token, "--quality")?)?),
