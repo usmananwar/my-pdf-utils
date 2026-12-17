@@ -128,12 +128,22 @@ fn cancellation_keeps_completed_outputs_and_removes_in_flight_work() -> Result<(
         "only completed items remain"
     );
     assert_eq!(report.items[3].status, ItemStatus::Cancelled);
-    assert!(
-        report.items[3]
-            .error
-            .as_deref()
-            .is_some_and(|text| text.contains("not run"))
-    );
+    for (index, item) in report.items.iter().enumerate() {
+        let declared_inputs: Vec<String> = job.items[index]
+            .inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(item.inputs, declared_inputs, "item {} inputs", index + 1);
+        if index >= 2 {
+            assert_eq!(item.status, ItemStatus::Cancelled);
+            assert!(item.outputs.is_empty());
+            assert!(item.error.is_none());
+            if index >= 3 {
+                assert_eq!(item.duration_ms, 0);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -156,8 +166,95 @@ fn stop_on_error_leaves_later_items_untouched() -> Result<()> {
     assert_eq!(report.items[0].status, ItemStatus::Ok);
     assert_eq!(report.items[1].status, ItemStatus::Failed);
     assert_eq!(report.items[2].status, ItemStatus::Cancelled);
+    for (index, item) in report.items.iter().enumerate() {
+        let declared_inputs: Vec<String> = job.items[index]
+            .inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(item.inputs, declared_inputs, "item {} inputs", index + 1);
+        if index >= 2 {
+            assert_eq!(item.status, ItemStatus::Cancelled);
+            assert!(item.outputs.is_empty());
+            assert_eq!(item.duration_ms, 0);
+            assert!(item.error.is_none());
+        }
+    }
+    assert!(report.items[1].error.is_some());
+    assert!(report.items[0].error.is_none());
     assert_eq!(report.summary.ok, 1);
     assert_eq!(std::fs::read_dir(&out)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn pre_cancelled_run_reports_each_declared_input_without_running_items() -> Result<()> {
+    let mut job = BatchJobSpec::new("merge");
+    for index in 0..4 {
+        job.items.push(BatchItem {
+            inputs: vec![
+                PathBuf::from(format!("input-{index}-a.pdf")),
+                PathBuf::from(format!("input-{index}-b.pdf")),
+            ],
+        });
+    }
+    let cancel = CancelFlag::new();
+    cancel.request();
+    let executor_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&executor_calls);
+    let executor = MockExecutor::new(move |_request, _cancel, _tick| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        ExecutorOutcome::failed("executor unexpectedly ran", Some(9))
+    });
+
+    let report = run_batch(&job, &executor, &mut NoopObserver, &cancel, &[])?;
+
+    assert!(report.cancelled);
+    assert_eq!(executor_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(report.items.len(), job.items.len());
+    for (index, item) in report.items.iter().enumerate() {
+        let declared_inputs: Vec<String> = job.items[index]
+            .inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(item.inputs, declared_inputs, "item {} inputs", index + 1);
+        assert_eq!(item.status, ItemStatus::Cancelled);
+        assert!(item.outputs.is_empty());
+        assert_eq!(item.duration_ms, 0);
+        assert!(item.error.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn cancellation_requested_after_last_item_keeps_completed_report_records() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut job = spec(2, false);
+    job.out_dir = Some(dir.path().join("out"));
+    let executor = MockExecutor::new(|request, cancel, _tick| {
+        let path = write_staged(request, "done.pdf");
+        if request.index == 2 {
+            cancel.request();
+        }
+        ExecutorOutcome::ok(vec![path])
+    });
+
+    let report = run_batch(&job, &executor, &mut NoopObserver, &CancelFlag::new(), &[])?;
+
+    assert!(report.cancelled);
+    assert_eq!(report.items.len(), job.items.len());
+    for (index, item) in report.items.iter().enumerate() {
+        let declared_inputs: Vec<String> = job.items[index]
+            .inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(item.inputs, declared_inputs, "item {} inputs", index + 1);
+        assert_eq!(item.status, ItemStatus::Ok);
+        assert_eq!(item.outputs.len(), 1);
+        assert!(item.error.is_none());
+    }
     Ok(())
 }
 
@@ -241,11 +338,59 @@ fn report_records_every_item_with_duration_and_status() -> Result<()> {
         .map_err(|err| mpdfu_runtime::MpdfuError::internal(err.to_string()))?;
     assert_eq!(written, report.to_json_value());
     assert_eq!(report.items.len(), 4);
-    for item in &report.items {
+    for (index, item) in report.items.iter().enumerate() {
+        let declared_inputs: Vec<String> = job.items[index]
+            .inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(item.inputs, declared_inputs, "item {} inputs", index + 1);
         assert!(item.duration_ms <= report.duration_ms);
         assert!(item.status.is_terminal());
         assert_eq!(item.inputs.len(), 1);
+        if item.status == ItemStatus::Failed {
+            assert!(item.outputs.is_empty());
+            assert!(item.error.is_some());
+        } else {
+            assert!(item.error.is_none());
+            assert_eq!(item.outputs.len(), 1);
+        }
     }
     assert!(written["items"][1]["error"].as_str().is_some());
+    Ok(())
+}
+
+#[test]
+fn outputs_without_output_directory_use_first_inputs_directory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let first_input_dir = dir.path().join("first");
+    let second_input_dir = dir.path().join("second");
+    std::fs::create_dir_all(&first_input_dir)?;
+    std::fs::create_dir_all(&second_input_dir)?;
+    let mut job = BatchJobSpec::new("rotate");
+    job.items
+        .push(BatchItem::single(first_input_dir.join("one.pdf")));
+    job.items
+        .push(BatchItem::single(second_input_dir.join("two.pdf")));
+    let executor = MockExecutor::new(|request, _cancel, _tick| {
+        let path = write_staged(request, "result.pdf");
+        ExecutorOutcome::ok(vec![path])
+    });
+
+    let report = run_batch(&job, &executor, &mut NoopObserver, &CancelFlag::new(), &[])?;
+
+    assert_eq!(report.items.len(), 2);
+    for item in &report.items {
+        let output = PathBuf::from(&item.outputs[0]);
+        assert_eq!(output.parent(), Some(first_input_dir.as_path()));
+    }
+    assert_eq!(
+        PathBuf::from(&report.items[0].outputs[0]).file_name(),
+        Some(std::ffi::OsStr::new("001_result.pdf"))
+    );
+    assert_eq!(
+        PathBuf::from(&report.items[1].outputs[0]).file_name(),
+        Some(std::ffi::OsStr::new("002_result.pdf"))
+    );
     Ok(())
 }
