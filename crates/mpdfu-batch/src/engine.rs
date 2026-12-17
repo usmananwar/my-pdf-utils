@@ -108,7 +108,7 @@ pub fn run_batch(
     for (position, item) in spec.items.iter().enumerate() {
         let index = position + 1;
         if cancel.is_set() {
-            mark_remaining(&mut report, index, total, &item_inputs(item));
+            mark_remaining(&mut report, index, spec);
             break;
         }
 
@@ -170,7 +170,19 @@ pub fn run_batch(
             }
             ItemStatus::Failed | ItemStatus::Unsupported => {
                 record.status = outcome.status;
-                record.error = outcome.error.as_deref().map(|text| redact(text, secrets));
+                record.error = Some(
+                    outcome
+                        .error
+                        .as_deref()
+                        .filter(|text| !text.is_empty())
+                        .map_or_else(
+                            || match outcome.status {
+                                ItemStatus::Unsupported => "operation is not supported".to_owned(),
+                                _ => "item failed without an error message".to_owned(),
+                            },
+                            |text| redact(text, secrets),
+                        ),
+                );
             }
             ItemStatus::Pending | ItemStatus::Running => {
                 record.status = ItemStatus::Failed;
@@ -190,7 +202,7 @@ pub fn run_batch(
         let stop = matches!(record.status, ItemStatus::Failed | ItemStatus::Unsupported)
             && spec.stop_on_error;
         if record.status == ItemStatus::Cancelled || stop {
-            mark_remaining(&mut report, index + 1, total, &inputs);
+            mark_remaining(&mut report, index + 1, spec);
             break;
         }
     }
@@ -242,24 +254,15 @@ fn item_inputs(item: &crate::spec::BatchItem) -> Vec<String> {
         .collect()
 }
 
-fn mark_remaining(
-    report: &mut BatchReport,
-    from_one_based: usize,
-    total: usize,
-    current: &[String],
-) {
-    for index in from_one_based..=total {
+fn mark_remaining(report: &mut BatchReport, from_one_based: usize, spec: &BatchJobSpec) {
+    for index in from_one_based..=spec.items.len() {
         report.items.push(ItemRecord {
             index,
-            inputs: if index == from_one_based {
-                current.to_vec()
-            } else {
-                Vec::new()
-            },
+            inputs: item_inputs(&spec.items[index - 1]),
             outputs: Vec::new(),
             status: ItemStatus::Cancelled,
             duration_ms: 0,
-            error: Some("not run: batch stopped before this item".to_owned()),
+            error: None,
             exit_code: None,
         });
     }

@@ -806,6 +806,7 @@ text_ids! {
     BATCH_DONE = "batch.done", "Completed summary; placeholder {count}.";
     BATCH_CANCELLED = "batch.cancelled", "Cancelled status.";
     BATCH_ERRORS = "batch.errors", "Errors heading.";
+    BATCH_WARNINGS = "batch.warnings", "Non-fatal warnings heading.";
     BATCH_OUTPUTS = "batch.outputs", "Outputs heading.";
     BATCH_NO_OUTPUTS = "batch.no_outputs", "Empty outputs placeholder.";
     BATCH_REPORT_SAVED = "batch.report_saved", "Report saved status; placeholder {path}.";

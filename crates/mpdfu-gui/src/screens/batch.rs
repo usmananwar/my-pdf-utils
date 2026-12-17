@@ -21,6 +21,10 @@ use crate::model::errors::ErrorReport;
 use crate::model::jobs::{JobContext, JobId, JobManager, JobProgress};
 use crate::screens::{ScreenContext, ScreenRegistry, ScreenView};
 
+fn report_was_saved(report: &BatchReport, path: &str) -> bool {
+    !path.trim().is_empty() && !report.settings.dry_run && report.warnings.is_empty()
+}
+
 /// Operations offered in the screen. Stub verbs are intentionally absent:
 /// they become per-item `unsupported` outcomes through the CLI parser.
 pub const BATCH_OPERATIONS: &[&str] = &[
@@ -53,7 +57,7 @@ pub struct BatchForm {
     pub inputs: Vec<String>,
     /// Per-item argv template tokens.
     pub arguments: Vec<String>,
-    /// Output directory (empty means beside the inputs).
+    /// Output directory (empty means beside the first input).
     pub out_dir: String,
     /// Allow replacing existing outputs.
     pub overwrite: bool,
@@ -734,7 +738,13 @@ impl BatchScreen {
                     ui.label(error);
                 }
             }
-            if !self.form.report_path.is_empty() {
+            if !report.warnings.is_empty() {
+                ui.heading(t(TextId::BATCH_WARNINGS));
+                for warning in &report.warnings {
+                    ui.label(warning);
+                }
+            }
+            if report_was_saved(report, &self.form.report_path) {
                 ui.label(t_args(
                     TextId::BATCH_REPORT_SAVED,
                     &[("path", self.form.report_path.as_str())],
@@ -807,7 +817,7 @@ impl BatchScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{BATCH_OPERATIONS, BatchForm, BatchScreen, SharedState};
+    use super::{BATCH_OPERATIONS, BatchForm, BatchScreen, SharedState, report_was_saved};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -902,6 +912,48 @@ mod tests {
             assert!(report.items[0].outputs[0].contains("001_out.pdf"));
         }
         let _removed = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dry_run_does_not_claim_report_was_saved_and_shows_report_warnings() {
+        let mut screen = screen();
+        screen.form_mut().add_input("a.pdf");
+        screen.form_mut().report_path = "report.json".to_owned();
+        screen.form_mut().dry_run = true;
+        let executor = writing_executor();
+        assert!(
+            screen
+                .run_blocking_with(&OperationContext::new(), &executor)
+                .is_ok()
+        );
+        assert!(
+            screen
+                .report()
+                .is_some_and(|report| report.settings.dry_run)
+        );
+        assert!(
+            screen
+                .report()
+                .is_some_and(|report| !report_was_saved(report, "report.json"))
+        );
+
+        if let Some(report) = screen.report.as_mut() {
+            report.settings.dry_run = false;
+        }
+        assert!(
+            screen
+                .report()
+                .is_some_and(|report| report_was_saved(report, "report.json"))
+        );
+        if let Some(report) = screen.report.as_mut() {
+            report.warnings.push("could not write report".to_owned());
+        }
+        assert!(
+            screen
+                .report()
+                .is_some_and(|report| !report_was_saved(report, "report.json"))
+        );
+        render(&mut screen);
     }
 
     #[test]
