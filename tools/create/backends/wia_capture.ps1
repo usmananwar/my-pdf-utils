@@ -25,54 +25,23 @@ $ErrorActionPreference = 'Stop'
 $formatPng = '{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}'
 
 # WIA 2.0 automation property ids (from wiadef.h).
-$WIA_DPS_DOCUMENT_HANDLING_SELECT = 3088
-$WIA_DPS_PAGES = 3096
-$WIA_DPS_PAGE_SIZE = 3097
-$WIA_DPS_PAGE_WIDTH = 3098
-$WIA_DPS_PAGE_HEIGHT = 3099
+$WIA_IPS_DOCUMENT_HANDLING_SELECT = 3088
+$WIA_IPS_PAGES = 3096
+$WIA_IPS_PAGE_SIZE = 3097
+$WIA_IPS_DUPLEX = 4
+$WIA_IPS_FRONT_ONLY = 32
+$WIA_IPS_BACK_ONLY = 64
 $WIA_IPA_DATATYPE = 4103
+$WIA_IPA_ITEM_CATEGORY = 4125
 $WIA_IPS_CUR_INTENT = 6146
 $WIA_IPS_XRES = 6147
 $WIA_IPS_YRES = 6148
-# Document handling flags: FEEDER | DUPLEX | AUTO_ADVANCE (advance between transfers).
-$WIA_FEEDER = 1
-$WIA_DUPLEX = 4
-$WIA_AUTO_ADVANCE = 512
-
-if (-not ('MpdfuWiaBridge' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-public static class MpdfuWiaBridge
-{
-    public static void Save(object transferred, string path)
-    {
-        var stream = (System.Runtime.InteropServices.ComTypes.IStream)transferred;
-        var sizePtr = Marshal.AllocHGlobal(4);
-        try
-        {
-            stream.Seek(0, 0, sizePtr);
-            using (var file = new FileStream(path, FileMode.Create, FileAccess.Write))
-            {
-                var buffer = new byte[16384];
-                int read;
-                do
-                {
-                    stream.Read(buffer, buffer.Length, sizePtr);
-                    read = Marshal.ReadInt32(sizePtr);
-                    if (read > 0) file.Write(buffer, 0, read);
-                } while (read > 0);
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(sizePtr);
-        }
-    }
-}
-'@
-}
+# WIA 2.0 item categories (wiadef.h): select the feeder child item by category.
+$WIA_CATEGORY_FEEDER = '{FE131934-F84C-42AD-8DA4-6129CDDD7288}'
+$WIA_CATEGORY_FLATBED = '{FB607B1F-43F3-488B-85B5-70E3C34242A6}'
+# WIA 2.0 selects source by the child item category. Configure page count
+# and duplex on that item; the obsolete WIA_DPS feeder-selection flags are
+# intentionally not used.
 
 function Set-WiaProperty {
     param($Properties, [int]$Id, $Value, [string]$Name)
@@ -93,6 +62,16 @@ function Get-WiaDevices {
         $found += [pscustomobject]@{ Id = $id; Name = $name; Info = $info }
     }
     return $found
+}
+
+function Get-WiaItemByCategory($wiaDevice, [string]$category) {
+    foreach ($candidate in $wiaDevice.Items) {
+        try {
+            $value = [string]$candidate.Properties.Item([string]$WIA_IPA_ITEM_CATEGORY).Value
+            if ($value -ieq $category) { return $candidate }
+        } catch { }
+    }
+    return $null
 }
 
 function Find-WiaDevice([string]$wanted) {
@@ -117,13 +96,13 @@ try {
         'capabilities' {
             $device = Find-WiaDevice $DeviceId
             $wiaDevice = $device.Info.Connect()
-            $item = $wiaDevice.Items.Item(1)
             $supportsDuplex = 'false'
-            foreach ($property in $wiaDevice.Properties) {
-                if ($property.Name -match 'duplex') { $supportsDuplex = 'true' }
-            }
-            foreach ($property in $item.Properties) {
-                if ($property.Name -match 'duplex') { $supportsDuplex = 'true' }
+            $item = Get-WiaItemByCategory $wiaDevice $WIA_CATEGORY_FEEDER
+            if ($null -ne $item) {
+                try {
+                    $null = $item.Properties.Item([string]$WIA_IPS_DOCUMENT_HANDLING_SELECT)
+                    $supportsDuplex = 'true'
+                } catch { }
             }
             Write-Output ('CAP|duplex=' + $supportsDuplex + '|maxdpi=1200')
         }
@@ -132,16 +111,34 @@ try {
             New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
             $device = Find-WiaDevice $DeviceId
             $wiaDevice = $device.Info.Connect()
-            $item = $wiaDevice.Items.Item(1)
 
-            # Source selection and feeder control live on the device; image
-            # properties live on the item.
-            $handling = $WIA_FEEDER
-            if ($Duplex -ne 'single') { $handling = $handling -bor $WIA_DUPLEX }
-            if ($MultiPage) { $handling = $handling -bor $WIA_AUTO_ADVANCE }
-            Set-WiaProperty $wiaDevice.Properties $WIA_DPS_DOCUMENT_HANDLING_SELECT $handling 'handling'
-            Set-WiaProperty $wiaDevice.Properties $WIA_DPS_PAGES $MaxPages 'pages'
+            # WIA 2.0 exposes the ADF as a child item of category FEEDER.
+            # Select it by category rather than assuming Items.Item(1).
+            $wantFeeder = $MultiPage -or ($Duplex -ne 'single')
+            $feederSelected = $false
+            if ($wantFeeder) {
+                $item = Get-WiaItemByCategory $wiaDevice $WIA_CATEGORY_FEEDER
+                if ($null -eq $item) {
+                    Write-Output 'SETTING|feeder=unavailable;using=flatbed'
+                    if ($MultiPage) {
+                        Write-Output 'SETTING|multipage=unsupported_on_flatbed;captured=1'
+                    }
+                    if ($Duplex -ne 'single') {
+                        Write-Output 'SETTING|duplex=unsupported_on_flatbed;using=single'
+                    }
+                    $item = Get-WiaItemByCategory $wiaDevice $WIA_CATEGORY_FLATBED
+                } else {
+                    $feederSelected = $true
+                }
+            } else {
+                $item = Get-WiaItemByCategory $wiaDevice $WIA_CATEGORY_FLATBED
+            }
+            if ($null -eq $item) { throw 'the WIA device exposes no feeder or flatbed item category' }
 
+            if ($feederSelected) {
+                $pageLimit = if ($MultiPage) { $MaxPages } else { 1 }
+                Set-WiaProperty $item.Properties $WIA_IPS_PAGES $pageLimit 'pages'
+            }
             Set-WiaProperty $item.Properties $WIA_IPS_XRES $Dpi 'xres'
             Set-WiaProperty $item.Properties $WIA_IPS_YRES $Dpi 'yres'
             $intent = 1; $dataType = 3  # color
@@ -153,19 +150,33 @@ try {
             $pageCode = 0  # A4
             if ($PageSize -match 'letter') { $pageCode = 1 }
             if ($PageSize -eq 'custom') { $pageCode = 2 }
-            Set-WiaProperty $item.Properties $WIA_DPS_PAGE_SIZE $pageCode 'page_size'
-            Write-Output ('SETTING|page_size=' + $PageSize + '|color=' + $Color + '|dpi=' + $Dpi + '|duplex=' + $Duplex)
+            Set-WiaProperty $item.Properties $WIA_IPS_PAGE_SIZE $pageCode 'page_size'
+            if ($Duplex -ne 'single' -and $feederSelected) {
+                try {
+                    $property = $item.Properties.Item([string]$WIA_IPS_DOCUMENT_HANDLING_SELECT)
+                    $current = [int]$property.Value
+                    $singleSideFlags = $WIA_IPS_FRONT_ONLY -bor $WIA_IPS_BACK_ONLY
+                    $property.Value = (($current -band (-bnot $singleSideFlags)) -bor $WIA_IPS_DUPLEX)
+                } catch {
+                    Write-Output 'SETTING|duplex=unsupported;using=single'
+                }
+            }
+            if ($Duplex -ne 'single' -and $Duplex -eq 'short-edge') {
+                Write-Output 'SETTING|duplex_edge=unsupported_by_WIA_item;using=driver_default'
+            }
 
-            $count = if ($MultiPage) { $MaxPages } else { 1 }
+            $count = if ($MultiPage -and $feederSelected) { $MaxPages } else { 1 }
             for ($page = 1; $page -le $count; $page++) {
                 $path = Join-Path $OutputDir ('page-{0:D3}.png' -f $page)
                 try {
                     $transferred = $item.Transfer($formatPng)
-                    [MpdfuWiaBridge]::Save($transferred, $path)
+                    $transferred.SaveFile($path)
                 } catch {
-                    # A feeder that runs out of sheets ends the collection.
-                    if ($page -eq 1) { throw }
-                    break
+                    # WIA_ERROR_PAPER_EMPTY means a feeder collection ended;
+                    # other failures must not be hidden as an early stop.
+                    $hresult = [uint32]($_.Exception.HResult -band 0xffffffffL)
+                    if ($page -gt 1 -and $hresult.ToString('X8') -eq '80210003') { break }
+                    throw
                 }
                 Write-Output ('PAGE|' + $path)
             }

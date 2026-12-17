@@ -63,7 +63,10 @@ QUICK_BUDGETS_S = {key: 120.0 for key in RELEASE_BUDGETS_S}
 
 PENDING_OPERATIONS = [
     ("gui-first-page", "reader/viewer feature not implemented; no render event to time"),
-    ("cancel-acknowledgement", "no cancellable long-running GUI job exists yet"),
+    (
+        "cancel-acknowledgement",
+        "Create cancellation has active-child regression coverage; this harness does not benchmark acknowledgement latency",
+    ),
     ("ui-thread-stall", "requires an interactive GUI instrumentation harness"),
     ("ocr", "OCR runs through the local helper but is not wired into a timed benchmark operation yet (helper discovery, rasterisation and recognition are not instrumented)"),
     ("conversion", "image2pdf and scan are implemented; 'convert' remains a stub, and scanner throughput needs real hardware (manual release gate)"),

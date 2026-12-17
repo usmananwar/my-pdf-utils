@@ -7,9 +7,12 @@
 //! checksum-mismatched helpers/data produce a typed diagnostic instead of a
 //! crash or a silent fallback to fake recognition.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use image::{DynamicImage, GenericImage, GenericImageView, Rgba};
 use mpdfu_runtime::{MpdfuError, Result};
@@ -33,6 +36,96 @@ const HELPER_STDERR_FAILURES: &[&str] = &[
     "cannot load",
     "read_params_file",
 ];
+/// Hard timeout for one local recognition pass. The child is killed and
+/// reaped when it exceeds this bound or a frontend cancels.
+pub const OCR_HELPER_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Output of one bounded helper process.
+struct HelperRun {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Run `command` with piped output, live cancellation and a hard timeout.
+fn run_helper_bounded(
+    command: &mut Command,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<HelperRun> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|err| MpdfuError::usage(format!("the OCR helper could not be started: {err}")))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| MpdfuError::internal("OCR helper stdout was not captured"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| MpdfuError::internal("OCR helper stderr was not captured"))?;
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let deadline = Instant::now() + OCR_HELPER_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if cancel.is_some_and(|is_cancelled| is_cancelled()) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(MpdfuError::cancelled("ocr"));
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(MpdfuError::Cancelled {
+                        operation: "ocr".to_owned(),
+                        action: "the local OCR helper timed out; check the helper and retry"
+                            .to_owned(),
+                    });
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(MpdfuError::internal(format!(
+                    "could not poll the OCR helper: {err}"
+                )));
+            }
+        }
+    };
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| MpdfuError::internal("OCR helper stdout reader panicked"))?
+        .map_err(|err| MpdfuError::internal(format!("could not read OCR helper stdout: {err}")))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| MpdfuError::internal("OCR helper stderr reader panicked"))?
+        .map_err(|err| MpdfuError::internal(format!("could not read OCR helper stderr: {err}")))?;
+    Ok(HelperRun {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// Minimum `Orientation confidence:` before a detected quarter turn is
 /// applied. Sparse upright text can be guessed upside-down with a
 /// confidence around 1 (observed 0.94 and 1.09 with a bogus script), while
@@ -109,6 +202,17 @@ impl Helper {
     /// missing, cannot be started, fails its checksum, its English data is
     /// absent or malformed, or a requested language has no local data.
     pub fn resolve(options: &OcrOptions) -> Result<Self> {
+        Self::resolve_with_cancel(options, None)
+    }
+
+    /// Resolve a helper while honoring the active operation's cancellation.
+    ///
+    /// # Errors
+    /// A typed setup or cancellation error.
+    pub fn resolve_with_cancel(
+        options: &OcrOptions,
+        cancel: Option<&dyn Fn() -> bool>,
+    ) -> Result<Self> {
         let path = locate_helper(options.helper.as_deref())?;
         if let Some(expected) = options.helper_sha256.as_deref() {
             let actual = sha256_file(&path)?;
@@ -119,15 +223,9 @@ impl Helper {
                 )));
             }
         }
-        let output = Command::new(&path)
-            .arg("--version")
-            .output()
-            .map_err(|err| {
-                MpdfuError::usage(format!(
-                    "the OCR helper at '{}' could not be started: {err}; install a local OCR helper or set --helper to its path",
-                    path.display()
-                ))
-            })?;
+        let mut version_command = Command::new(&path);
+        version_command.arg("--version");
+        let output = run_helper_bounded(&mut version_command, cancel)?;
         if !output.status.success() {
             return Err(MpdfuError::usage(format!(
                 "the OCR helper at '{}' did not respond to --version; check that it is a usable local executable",
@@ -181,8 +279,26 @@ impl Helper {
         languages: &[String],
         psm: u32,
     ) -> Result<Vec<OcrWordBox>> {
+        self.recognize_with_cancel(image, languages, psm, None)
+    }
+
+    /// Recognise one image with a live cancellation token.
+    ///
+    /// The helper process is polled while it runs; a cancellation request
+    /// kills and reaps it and returns exit `8` with no output.
+    ///
+    /// # Errors
+    /// Cancellation, timeout, usage, or unparseable helper output.
+    pub fn recognize_with_cancel(
+        &self,
+        image: &Path,
+        languages: &[String],
+        psm: u32,
+        cancel: Option<&dyn Fn() -> bool>,
+    ) -> Result<Vec<OcrWordBox>> {
         let langs = languages.join("+");
-        let output = Command::new(&self.path)
+        let mut command = Command::new(&self.path);
+        command
             .arg(image)
             .arg("stdout")
             .arg("-l")
@@ -190,14 +306,8 @@ impl Helper {
             .arg("--psm")
             .arg(psm.to_string())
             .arg("tsv")
-            .env("TESSDATA_PREFIX", &self.tessdata)
-            .output()
-            .map_err(|err| {
-                MpdfuError::usage(format!(
-                    "the OCR helper could not be started for '{}': {err}",
-                    image.display()
-                ))
-            })?;
+            .env("TESSDATA_PREFIX", &self.tessdata);
+        let output = run_helper_bounded(&mut command, cancel)?;
         if !output.status.success() {
             let detail = String::from_utf8_lossy(&output.stderr);
             let detail = detail.trim();
@@ -235,25 +345,35 @@ impl Helper {
     /// Returns `0` when the data or the output is unavailable or unusable.
     #[must_use]
     pub fn orientation(&self, image: &Path) -> i32 {
+        self.orientation_with_cancel(image, None).unwrap_or(0)
+    }
+
+    /// Detect orientation while honoring a live cancellation request.
+    ///
+    /// # Errors
+    /// Cancellation or helper-process errors.
+    pub fn orientation_with_cancel(
+        &self,
+        image: &Path,
+        cancel: Option<&dyn Fn() -> bool>,
+    ) -> Result<i32> {
         if !self.tessdata.join(ORIENTATION_DATA).is_file() {
-            return 0;
+            return Ok(0);
         }
-        let Ok(output) = Command::new(&self.path)
+        let mut command = Command::new(&self.path);
+        command
             .arg(image)
             .arg("stdout")
             .arg("-l")
             .arg("osd")
             .arg("--psm")
             .arg("0")
-            .env("TESSDATA_PREFIX", &self.tessdata)
-            .output()
-        else {
-            return 0;
-        };
+            .env("TESSDATA_PREFIX", &self.tessdata);
+        let output = run_helper_bounded(&mut command, cancel)?;
         if !output.status.success() {
-            return 0;
+            return Ok(0);
         }
-        parse_osd_rotation(&String::from_utf8_lossy(&output.stdout))
+        Ok(parse_osd_rotation(&String::from_utf8_lossy(&output.stdout)))
     }
 }
 

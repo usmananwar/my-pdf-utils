@@ -44,6 +44,7 @@ elif '-L' in args:
 elif '-A' in args:
     print('--duplex  --resolution 50..1200')
 else:
+    print('SETTING|resolution=unsupported;using=200', file=sys.stderr)
     if os.environ.get('FAKE_SCAN_SLEEP'):
         time.sleep(float(os.environ['FAKE_SCAN_SLEEP']))
     if os.environ.get('FAKE_SCAN_FAIL'):
@@ -158,6 +159,10 @@ fn single_page_capture_streams_stdout_into_the_page() -> TestResult {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(Path::new(&out_dir).join("single-scan.pdf").is_file());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("scanner setting: resolution=unsupported"),
+        "text mode must show helper setting notices"
+    );
     let argv = fixture.argv();
     assert!(argv.contains("--resolution"), "argv={argv}");
     assert!(argv.contains("'200'"), "argv={argv}");
@@ -201,6 +206,25 @@ fn multipage_duplex_uses_batch_and_bounded_count() -> TestResult {
     );
     let envelope: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(envelope["result"]["scan"]["pages"], 3);
+    assert!(
+        envelope["warnings"]
+            .as_array()
+            .is_some_and(|warnings| warnings.iter().any(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|text| text.contains("scanner setting: resolution=unsupported"))
+            })),
+        "helper SETTING notices must reach the JSON envelope warnings"
+    );
+    let warnings = envelope["result"]["scan"]["warnings"]
+        .as_array()
+        .ok_or("no warnings array")?;
+    assert!(
+        warnings.iter().any(|value| value
+            .as_str()
+            .is_some_and(|text| text.contains("scanner setting: resolution=unsupported"))),
+        "helper SETTING notices must be surfaced"
+    );
     let argv = fixture.argv();
     assert!(argv.contains("--batch-count"), "argv={argv}");
     assert!(argv.contains("'3'"), "argv={argv}");

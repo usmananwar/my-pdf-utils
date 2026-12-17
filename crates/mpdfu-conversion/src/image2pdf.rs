@@ -541,6 +541,57 @@ pub fn build_document_with(
     build_document_with_limits(task, context, ocr, observer, &Limits::default())
 }
 
+/// Count pages an image file will contribute (multi-page TIFF aware).
+///
+/// Reads container metadata only; no pixels are decoded. Used by previews so
+/// a multi-page TIFF is not reported as a single page.
+///
+/// # Errors
+/// Input-unavailable or unsupported error for a missing/invalid image.
+pub fn image_page_count(path: &Path) -> Result<u32> {
+    if !path.is_file() {
+        return Err(MpdfuError::input_unavailable(
+            path,
+            "the image file does not exist or is not a regular file",
+        ));
+    }
+    let extension_is_tiff = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tif" | "tiff"));
+    let mut file = std::fs::File::open(path).map_err(|err| MpdfuError::input_io(path, &err))?;
+    let mut signature = [0_u8; 4];
+    let signature_is_tiff = std::io::Read::read_exact(&mut file, &mut signature).is_ok()
+        && matches!(signature, [b'I', b'I', 42, 0] | [b'M', b'M', 0, 42]);
+    if !extension_is_tiff && !signature_is_tiff {
+        return Ok(1);
+    }
+    let mut decoder = tiff::decoder::Decoder::new(
+        std::fs::File::open(path).map_err(|err| MpdfuError::input_io(path, &err))?,
+    )
+    .map_err(|err| MpdfuError::unsupported(format!("TIFF decode failed: {err}")))?;
+    let mut count = 0_u32;
+    loop {
+        let (width, height) = decoder
+            .dimensions()
+            .map_err(|err| MpdfuError::unsupported(format!("TIFF dimensions failed: {err}")))?;
+        check_dimensions_with(width, height, MAX_IMAGE_PIXELS)?;
+        if count == MAX_PAGES {
+            return Err(MpdfuError::unsupported(format!(
+                "TIFF page count exceeds the {MAX_PAGES}-page limit"
+            )));
+        }
+        count = count.saturating_add(1);
+        if !decoder.more_images() {
+            break;
+        }
+        decoder
+            .next_image()
+            .map_err(|err| MpdfuError::unsupported(format!("TIFF next page failed: {err}")))?;
+    }
+    Ok(count)
+}
+
 /// Build an image PDF, optionally handing it to an OCR assistant.
 ///
 /// # Errors

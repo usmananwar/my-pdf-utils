@@ -297,7 +297,18 @@ pub trait ScannerBackend: std::fmt::Debug + Send {
         settings: &CaptureSettings,
         out_dir: &Path,
         observer: &mut dyn CaptureObserver,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>>;
+}
+
+/// Turn `SETTING|...` helper notices into user-visible warnings.
+pub(crate) fn setting_notices(text: &str, warnings: &mut Vec<String>) {
+    for line in text
+        .lines()
+        .filter_map(|line| line.strip_prefix("SETTING|"))
+    {
+        warnings.push(format!("scanner setting: {line}"));
+    }
 }
 
 /// Result of a bounded helper invocation.
@@ -591,7 +602,10 @@ impl ScannerBackend for SaneBackend {
         let spec = self.spec();
         let mut command = command_from_spec(&spec);
         command.arg("--version");
-        match run_bounded(&mut command, 5, None) {
+        // Process startup can be slow on hosts that launch local helper
+        // scripts through a compatibility shim; keep detection bounded but
+        // leave enough headroom before reporting a missing installation.
+        match run_bounded(&mut command, 15, None) {
             Ok(output) if output.success => Ok(()),
             Ok(output) => Err(helper_error("scanimage", &output)),
             Err(err) => Err(MpdfuError::unsupported(format!(
@@ -634,6 +648,7 @@ impl ScannerBackend for SaneBackend {
         settings: &CaptureSettings,
         out_dir: &Path,
         observer: &mut dyn CaptureObserver,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>> {
         self.availability()?;
         std::fs::create_dir_all(out_dir).map_err(|err| {
@@ -705,8 +720,10 @@ impl ScannerBackend for SaneBackend {
             return Err(helper_error("scanimage acquisition", &output));
         }
         let mut combined = output.stdout.clone();
+        combined.push_str(&output.stderr);
         combined.push_str(&page_note);
         observer.progress(1, 1, "page acquired");
+        setting_notices(&combined, warnings);
         validated_pages(&combined, out_dir)
     }
 }
@@ -811,6 +828,7 @@ impl ScannerBackend for WiaBackend {
         settings: &CaptureSettings,
         out_dir: &Path,
         observer: &mut dyn CaptureObserver,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>> {
         self.availability()?;
         if observer.is_cancelled() {
@@ -857,6 +875,7 @@ impl ScannerBackend for WiaBackend {
             return Err(helper_error("WIA acquisition", &output));
         }
         observer.progress(1, 1, "page acquired");
+        setting_notices(&output.stdout, warnings);
         validated_pages(&output.stdout, out_dir)
     }
 }
@@ -925,6 +944,7 @@ impl ScannerBackend for ImageCaptureBackend {
         settings: &CaptureSettings,
         out_dir: &Path,
         observer: &mut dyn CaptureObserver,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>> {
         self.availability()?;
         if observer.is_cancelled() {
@@ -963,6 +983,7 @@ impl ScannerBackend for ImageCaptureBackend {
             return Err(helper_error("Image Capture acquisition", &output));
         }
         observer.progress(1, 1, "page acquired");
+        setting_notices(&output.stdout, warnings);
         validated_pages(&output.stdout, out_dir)
     }
 }
@@ -1041,6 +1062,7 @@ impl ScannerBackend for MockBackend {
         settings: &CaptureSettings,
         out_dir: &Path,
         observer: &mut dyn CaptureObserver,
+        _warnings: &mut Vec<String>,
     ) -> Result<Vec<PathBuf>> {
         if !self.devices.iter().any(|device| device.id == device_id) {
             return Err(MpdfuError::unsupported(format!(
@@ -1241,7 +1263,7 @@ pub fn absent_backend_message() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SaneBackend, TempWorkspace, command_from_spec, sane_command_spec};
+    use super::{SaneBackend, TempWorkspace, WIA_SCRIPT, command_from_spec, sane_command_spec};
 
     #[test]
     fn temp_workspace_is_removed_on_drop() {
@@ -1255,6 +1277,40 @@ mod tests {
         assert!(path.is_dir());
         drop(work);
         assert!(!path.exists(), "RAII workspace must always be removed");
+    }
+
+    #[test]
+    fn wia_helper_selects_the_feeder_item_by_category() {
+        assert!(WIA_SCRIPT.contains("4125"), "item category property id");
+        assert!(
+            WIA_SCRIPT.contains("FE131934-F84C-42AD-8DA4-6129CDDD7288"),
+            "feeder category guid"
+        );
+        assert!(
+            WIA_SCRIPT.contains("Get-WiaItemByCategory"),
+            "category selection helper"
+        );
+        assert!(WIA_SCRIPT.contains("$WIA_IPS_XRES = 6147"));
+        assert!(WIA_SCRIPT.contains("$WIA_IPS_YRES = 6148"));
+        assert!(WIA_SCRIPT.contains("$WIA_IPS_PAGE_SIZE = 3097"));
+        assert!(WIA_SCRIPT.contains("$WIA_IPS_PAGES = 3096"));
+        assert!(WIA_SCRIPT.contains("$transferred.SaveFile($path)"));
+        assert!(
+            !WIA_SCRIPT.contains("WIA_DPS_DOCUMENT_HANDLING_SELECT"),
+            "WIA 2.0 must not set the obsolete root feeder-selection property"
+        );
+        assert!(
+            !WIA_SCRIPT.contains("$wiaDevice.Items.Item(1)"),
+            "capture must not guess which scanner item is the feeder"
+        );
+        assert!(
+            WIA_SCRIPT.contains("ToString('X8') -eq '80210003'"),
+            "bounded feeder exhaustion HRESULT"
+        );
+        assert!(
+            WIA_SCRIPT.contains("SETTING|"),
+            "unsupported setting notices"
+        );
     }
 
     #[test]
