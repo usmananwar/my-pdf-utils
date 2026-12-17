@@ -238,6 +238,8 @@ mpdfu batch --operation <VERB> --input <PATH>... [--arg <TOKEN>]...
   `--json` selects the envelope, `--quiet`/`--verbose` control stderr,
   `--deterministic` fixes timestamps, and the password sources are forwarded
   to children through the environment (never argv or logs).
+- Without `--out-dir`, all batch outputs go beside the first queued input,
+  even when later inputs come from other directories.
 - `--stop-on-error` stops after the first failed item; the default continues.
   `--report <PATH>` writes a local atomic JSON (default) or text report.
   `--cli-bin`/`MPDFU_CLI_BIN` select the executable; `--cancel-file` requests

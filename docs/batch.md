@@ -156,9 +156,11 @@ engine reads the staged files and commits them to the final output directory
 as `<index padded>_<child-output-name>` (for example
 `001_report-rotate.pdf`). The index makes outputs from identical stems in
 different directories unique; the same inputs and settings always produce the
-same names. If a target already exists, the item fails with an output
-collision (exit `6` in the child, recorded as a failed item, batch exit `7`)
-and the existing file is left untouched; `--overwrite` permits replacement.
+same names. Without `--out-dir`, every output goes beside the first queued
+input, even when later inputs are in other directories. If a target already
+exists, the item fails with an output collision (exit `6` in the child,
+recorded as a failed item, batch exit `7`) and the existing file is left
+untouched; `--overwrite` permits replacement.
 
 A failed or cancelled item commits none of its staged files and its staging
 directory is removed. Inputs are never written. Tests inject faults on a
@@ -175,8 +177,8 @@ assert that zero partial or corrupt output files remain.
 The runner polls the child with `try_wait` every 50 ms; on cancellation it
 kills and reaps the child, acknowledges immediately, removes that item's
 staging directory, keeps already-committed outputs, and marks unrun items
-`cancelled`. The process exits with code `8`. Completed items are never
-rolled back.
+`cancelled`, retaining each item's declared input paths in the report. The
+process exits with code `8`. Completed items are never rolled back.
 
 ## Limitations
 

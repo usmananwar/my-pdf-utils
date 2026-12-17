@@ -202,7 +202,7 @@ pub struct BatchJobSpec {
     pub items: Vec<BatchItem>,
     /// Per-item argv template (see the module docs).
     pub arg_template: Vec<String>,
-    /// Final output directory; `None` keeps outputs beside the inputs.
+    /// Final output directory; when `None`, outputs go beside the first input.
     pub out_dir: Option<PathBuf>,
     /// Replace existing final outputs.
     pub overwrite: bool,
