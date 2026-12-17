@@ -8,13 +8,13 @@ The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, an
 
 ## Workspace overview
 
-The dependency direction is strict and acyclic â€” frontends depend on feature domains, domains depend on the shared document engine, and the engine depends on the runtime/safety layer:
+The dependency direction is strict and acyclic — frontends depend on feature domains, domains depend on the shared document engine, and the engine depends on the runtime/safety layer:
 
-- `mpdfu-runtime` â€” errors, config/logging/atomic-I/O/key-store APIs, registration types
-- `mpdfu-engine` â€” shared document engine interface
-- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` â€” feature domains (implemented where their issues have landed, stubs otherwise)
-- `mpdfu-cli` â€” CLI frontend, binary `mpdfu`
-- `mpdfu-gui` â€” GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
+- `mpdfu-runtime` — errors, config/logging/atomic-I/O/key-store APIs, registration types
+- `mpdfu-engine` — shared document engine interface
+- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` — feature domains (implemented where their issues have landed, stubs otherwise)
+- `mpdfu-cli` — CLI frontend, binary `mpdfu`
+- `mpdfu-gui` — GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
 
 ## Build and test
 
