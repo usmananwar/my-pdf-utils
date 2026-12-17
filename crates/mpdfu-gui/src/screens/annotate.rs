@@ -365,6 +365,15 @@ impl AnnotateForm {
             x2: self.x.max(self.x + self.w),
             y2: self.y.max(self.y + self.h),
         };
+        // A freehand drag along one axis produces zero width or height;
+        // inflate the bounds (never the sampled points) so the draft always
+        // carries a rectangle with positive dimensions.
+        let rect = if self.tool == AnnotationTool::Pencil {
+            mpdfu_engine::inflate_to_minimum(rect, mpdfu_engine::MIN_ANNOTATION_EXTENT)
+                .unwrap_or(rect)
+        } else {
+            rect
+        };
         let mut draft = AnnotationDraft::new(self.tool, self.page, rect);
         draft.stamp_mode = self.stamp_mode;
         draft.builtin_stamp = builtin_stamps()
@@ -648,12 +657,20 @@ impl AnnotateWorkspace {
         let page = draft.page;
         match session.add(&draft) {
             Ok(id) => {
+                // The engine stores the final rectangle (freehand bounds are
+                // padded/inflated there), so the geometry fields must show
+                // the stored values rather than the raw drag bounds.
+                let stored = session
+                    .annotation(id)
+                    .ok()
+                    .flatten()
+                    .map_or(draft.rect, |record| record.rect);
                 self.selected = Some(id);
                 self.form.edit_contents = self.form.contents.clone();
-                self.form.edit_x = draft.rect.x1;
-                self.form.edit_y = draft.rect.y1;
-                self.form.edit_w = draft.rect.width();
-                self.form.edit_h = draft.rect.height();
+                self.form.edit_x = stored.x1;
+                self.form.edit_y = stored.y1;
+                self.form.edit_w = stored.width();
+                self.form.edit_h = stored.height();
                 self.form.drag_points.clear();
                 self.form.line_start = None;
                 self.form.line_end = None;
@@ -1086,19 +1103,49 @@ impl AnnotateWorkspace {
             ui.label(t(TextId::ANNOT_TOOL));
             for tool in AnnotationTool::all() {
                 let label = t(tool_label(*tool)).to_owned();
-                ui.selectable_value(&mut self.form.tool, *tool, label);
+                let selected = self.form.tool == *tool;
+                let response = ui.selectable_value(&mut self.form.tool, *tool, label.clone());
+                // Selectable labels carry no widget info of their own, so the
+                // AccessKit tree gets the tool name explicitly here.
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        selected,
+                        label.clone(),
+                    )
+                });
             }
         });
     }
 
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the property fields and their accessible names form one coherent panel"
+    )]
     fn render_properties(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_AUTHOR));
-            ui.text_edit_singleline(&mut self.form.author);
+            let response = ui.text_edit_singleline(&mut self.form.author);
+            let name = t(TextId::ANNOT_AUTHOR);
+            let value = self.form.author.clone();
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                info.current_text_value = Some(value.clone());
+                info
+            });
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_CONTENTS));
-            ui.text_edit_singleline(&mut self.form.contents);
+            let response = ui.text_edit_singleline(&mut self.form.contents);
+            let name = t(TextId::ANNOT_CONTENTS);
+            let value = self.form.contents.clone();
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                info.current_text_value = Some(value.clone());
+                info
+            });
         });
         if self.form.tool == AnnotationTool::Stamp {
             ui.horizontal_wrapped(|ui| {
@@ -1109,14 +1156,24 @@ impl AnnotateWorkspace {
                     StampMode::CustomImage,
                 ] {
                     let label = t(stamp_mode_label(mode)).to_owned();
-                    ui.selectable_value(&mut self.form.stamp_mode, mode, label);
+                    let selected = self.form.stamp_mode == mode;
+                    let response =
+                        ui.selectable_value(&mut self.form.stamp_mode, mode, label.clone());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            true,
+                            selected,
+                            label.clone(),
+                        )
+                    });
                 }
             });
             match self.form.stamp_mode {
                 StampMode::BuiltIn => {
                     ui.horizontal(|ui| {
                         ui.label(t(TextId::ANNOT_STAMP_LABEL));
-                        egui::ComboBox::from_id_salt("annot_stamp_builtin")
+                        let response = egui::ComboBox::from_id_salt("annot_stamp_builtin")
                             .selected_text(
                                 builtin_stamps()
                                     .get(self.form.builtin_index)
@@ -1133,18 +1190,38 @@ impl AnnotateWorkspace {
                                     );
                                 }
                             });
+                        let name = t(TextId::ANNOT_STAMP_LABEL);
+                        response.response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name)
+                        });
                     });
                 }
                 StampMode::CustomText => {
                     ui.horizontal(|ui| {
                         ui.label(t(TextId::ANNOT_STAMP_TEXT));
-                        ui.text_edit_singleline(&mut self.form.stamp_text);
+                        let response = ui.text_edit_singleline(&mut self.form.stamp_text);
+                        let name = t(TextId::ANNOT_STAMP_TEXT);
+                        let value = self.form.stamp_text.clone();
+                        response.widget_info(|| {
+                            let mut info =
+                                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                            info.current_text_value = Some(value.clone());
+                            info
+                        });
                     });
                 }
                 StampMode::CustomImage => {
                     ui.horizontal(|ui| {
                         ui.label(t(TextId::ANNOT_IMAGE_PATH));
-                        ui.text_edit_singleline(&mut self.form.image_path);
+                        let response = ui.text_edit_singleline(&mut self.form.image_path);
+                        let name = t(TextId::ANNOT_IMAGE_PATH);
+                        let value = self.form.image_path.clone();
+                        response.widget_info(|| {
+                            let mut info =
+                                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                            info.current_text_value = Some(value.clone());
+                            info
+                        });
                     });
                 }
             }
@@ -1155,11 +1232,24 @@ impl AnnotateWorkspace {
         ) {
             ui.horizontal(|ui| {
                 ui.label(t(TextId::ANNOT_MARKUP_TEXT));
-                ui.text_edit_singleline(&mut self.form.markup_text);
+                let response = ui.text_edit_singleline(&mut self.form.markup_text);
+                let name = t(TextId::ANNOT_MARKUP_TEXT);
+                let value = self.form.markup_text.clone();
+                response.widget_info(|| {
+                    let mut info =
+                        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                    info.current_text_value = Some(value.clone());
+                    info
+                });
             });
             ui.horizontal(|ui| {
                 ui.label(t(TextId::ANNOT_OCCURRENCE));
-                ui.add(egui::DragValue::new(&mut self.form.occurrence).range(0..=999));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.form.occurrence).range(0..=999));
+                let name = t(TextId::ANNOT_OCCURRENCE);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name)
+                });
             });
         }
         if self.form.tool != AnnotationTool::Whiteout {
@@ -1173,46 +1263,70 @@ impl AnnotateWorkspace {
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_OPACITY));
-            ui.add(
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.opacity)
                     .speed(0.05)
                     .range(0.0..=1.0),
             );
+            let name = t(TextId::ANNOT_OPACITY);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_WIDTH));
-            ui.add(
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.width)
                     .speed(0.5)
                     .range(0.0..=100.0),
             );
+            let name = t(TextId::ANNOT_WIDTH);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
         });
     }
 
     fn render_placement(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label(t(TextId::ANNOT_PAGE));
-            ui.add(egui::DragValue::new(&mut self.form.page).range(1..=100_000));
+            let response = ui.add(egui::DragValue::new(&mut self.form.page).range(1..=100_000));
+            let name = t(TextId::ANNOT_PAGE);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_X));
-            ui.add(egui::DragValue::new(&mut self.form.x).speed(1.0));
+            let response = ui.add(egui::DragValue::new(&mut self.form.x).speed(1.0));
+            let name = t(TextId::ANNOT_X);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_Y));
-            ui.add(egui::DragValue::new(&mut self.form.y).speed(1.0));
+            let response = ui.add(egui::DragValue::new(&mut self.form.y).speed(1.0));
+            let name = t(TextId::ANNOT_Y);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_W));
-            ui.add(
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.w)
                     .speed(1.0)
                     .range(0.0..=10_000.0),
             );
+            let name = t(TextId::ANNOT_W);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_H));
-            ui.add(
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.h)
                     .speed(1.0)
                     .range(0.0..=10_000.0),
             );
+            let name = t(TextId::ANNOT_H);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             ui.label(t(TextId::ANNOT_ZOOM));
-            ui.add(
+            let response = ui.add(
                 egui::DragValue::new(&mut self.zoom)
                     .speed(0.1)
                     .range(0.25..=4.0),
             );
+            let name = t(TextId::ANNOT_ZOOM);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
         });
     }
 
@@ -1346,10 +1460,22 @@ impl AnnotateWorkspace {
         if tool == AnnotationTool::Pencil && self.drag_points.len() >= 2 {
             let xs: Vec<f64> = self.drag_points.iter().map(|(x, _)| *x).collect();
             let ys: Vec<f64> = self.drag_points.iter().map(|(_, y)| *y).collect();
-            self.form.x = xs.iter().copied().fold(f64::INFINITY, f64::min);
-            self.form.y = ys.iter().copied().fold(f64::INFINITY, f64::min);
-            self.form.w = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - self.form.x;
-            self.form.h = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - self.form.y;
+            let bounds = PageBox {
+                x1: xs.iter().copied().fold(f64::INFINITY, f64::min),
+                y1: ys.iter().copied().fold(f64::INFINITY, f64::min),
+                x2: xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                y2: ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            };
+            // A drag along one axis has zero width or height; inflate the
+            // bounds to the documented minimum so move/resize later has a
+            // positive denominator. The sampled points stay untouched.
+            let bounds =
+                mpdfu_engine::inflate_to_minimum(bounds, mpdfu_engine::MIN_ANNOTATION_EXTENT)
+                    .unwrap_or(bounds);
+            self.form.x = bounds.x1;
+            self.form.y = bounds.y1;
+            self.form.w = bounds.width();
+            self.form.h = bounds.height();
             // Keep the sampled path so the Ink annotation stores the real
             // drag instead of a synthetic three-point diagonal.
             self.form.drag_points = self.drag_points.clone();
@@ -1393,7 +1519,7 @@ impl AnnotateWorkspace {
         ui.horizontal_wrapped(|ui| {
             ui.label(t(TextId::ANNOT_FILTER_KIND));
             let mut kind = self.form.filter_kind;
-            egui::ComboBox::from_id_salt("annot_filter_kind")
+            let combo = egui::ComboBox::from_id_salt("annot_filter_kind")
                 .selected_text(if kind == 0 {
                     t(TextId::COMMON_NONE).to_owned()
                 } else {
@@ -1408,29 +1534,46 @@ impl AnnotateWorkspace {
                         ui.selectable_value(&mut kind, index + 1, t(tool_label(*tool)));
                     }
                 });
+            let name = t(TextId::ANNOT_FILTER_KIND);
+            combo
+                .response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
             if kind != self.form.filter_kind {
                 self.form.filter_kind = kind;
                 self.refresh_inventory();
             }
             ui.label(t(TextId::ANNOT_FILTER_PAGE));
             let mut page = self.form.filter_page;
-            ui.add(egui::DragValue::new(&mut page).range(0..=100_000));
+            let response = ui.add(egui::DragValue::new(&mut page).range(0..=100_000));
+            let name = t(TextId::ANNOT_FILTER_PAGE);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             if page != self.form.filter_page {
                 self.form.filter_page = page;
                 self.refresh_inventory();
             }
             ui.label(t(TextId::ANNOT_FILTER_AUTHOR));
-            if ui
-                .text_edit_singleline(&mut self.form.filter_author)
-                .changed()
-            {
+            let response = ui.text_edit_singleline(&mut self.form.filter_author);
+            let name = t(TextId::ANNOT_FILTER_AUTHOR);
+            let value = self.form.filter_author.clone();
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                info.current_text_value = Some(value.clone());
+                info
+            });
+            if response.changed() {
                 self.refresh_inventory();
             }
             ui.label(t(TextId::ANNOT_FILTER_TEXT));
-            if ui
-                .text_edit_singleline(&mut self.form.filter_text)
-                .changed()
-            {
+            let response = ui.text_edit_singleline(&mut self.form.filter_text);
+            let name = t(TextId::ANNOT_FILTER_TEXT);
+            let value = self.form.filter_text.clone();
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                info.current_text_value = Some(value.clone());
+                info
+            });
+            if response.changed() {
                 self.refresh_inventory();
             }
             if ui.button(t(TextId::COMMON_CLEAR)).clicked() {
@@ -1448,43 +1591,58 @@ impl AnnotateWorkspace {
             return;
         }
         let records = self.inventory.clone();
-        egui::ScrollArea::vertical()
-            .id_salt("annot_inventory")
-            .max_height(220.0)
-            .show(ui, |ui| {
-                for record in &records {
-                    let author = record.author.clone().unwrap_or_default();
-                    let date = record.modified.clone().unwrap_or_default();
-                    let label = t_args(
-                        TextId::ANNOT_ENTRY,
-                        &[
-                            ("kind", &kind_label(record.kind)),
-                            ("page", &record.page.to_string()),
-                            ("author", &author),
-                            ("date", &date),
-                            ("summary", &record.summary),
-                        ],
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .selectable_label(self.selected == Some(record.id), &label)
-                            .clicked()
-                        {
-                            self.selected = Some(record.id);
-                            self.form.edit_contents = record.contents.clone().unwrap_or_default();
-                            self.form.edit_x = record.rect.x1;
-                            self.form.edit_y = record.rect.y1;
-                            self.form.edit_w = record.rect.width();
-                            self.form.edit_h = record.rect.height();
-                        }
-                        if ui.button(t(TextId::ANNOT_JUMP)).clicked() {
-                            self.form.page = record.page;
-                            self.form.filter_page = record.page;
-                            self.refresh_inventory();
-                        }
-                    });
-                }
-            });
+        // The scroll area is the inventory widget: it (and its rows) get one
+        // stable accessible name so assistive tech can find the list.
+        let list = ui.scope(|ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("annot_inventory")
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for record in &records {
+                        let author = record.author.clone().unwrap_or_default();
+                        let date = record.modified.clone().unwrap_or_default();
+                        let label = t_args(
+                            TextId::ANNOT_ENTRY,
+                            &[
+                                ("kind", &kind_label(record.kind)),
+                                ("page", &record.page.to_string()),
+                                ("author", &author),
+                                ("date", &date),
+                                ("summary", &record.summary),
+                            ],
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            let row = ui.selectable_label(self.selected == Some(record.id), &label);
+                            let selected = self.selected == Some(record.id);
+                            row.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    true,
+                                    selected,
+                                    label.clone(),
+                                )
+                            });
+                            if row.clicked() {
+                                self.selected = Some(record.id);
+                                self.form.edit_contents =
+                                    record.contents.clone().unwrap_or_default();
+                                self.form.edit_x = record.rect.x1;
+                                self.form.edit_y = record.rect.y1;
+                                self.form.edit_w = record.rect.width();
+                                self.form.edit_h = record.rect.height();
+                            }
+                            if ui.button(t(TextId::ANNOT_JUMP)).clicked() {
+                                self.form.page = record.page;
+                                self.form.filter_page = record.page;
+                                self.refresh_inventory();
+                            }
+                        });
+                    }
+                });
+        });
+        list.response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, t(TextId::A11Y_ANNOT_LIST))
+        });
         if let Some(id) = self.selected {
             if let Some(record) = self.inventory.iter().find(|record| record.id == id) {
                 ui.label(t_args(
@@ -1495,7 +1653,14 @@ impl AnnotateWorkspace {
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_EDIT_CONTENTS));
-            ui.text_edit_singleline(&mut self.form.edit_contents);
+            let response = ui.text_edit_singleline(&mut self.form.edit_contents);
+            let name = t(TextId::ANNOT_EDIT_CONTENTS);
+            let value = self.form.edit_contents.clone();
+            response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name);
+                info.current_text_value = Some(value.clone());
+                info
+            });
             if ui.button(t(TextId::ANNOT_SAVE_EDIT)).clicked() {
                 self.save_edit();
             }
@@ -1505,18 +1670,30 @@ impl AnnotateWorkspace {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(t(TextId::ANNOT_GEOMETRY));
-            ui.add(egui::DragValue::new(&mut self.form.edit_x).speed(1.0));
-            ui.add(egui::DragValue::new(&mut self.form.edit_y).speed(1.0));
-            ui.add(
+            let response = ui.add(egui::DragValue::new(&mut self.form.edit_x).speed(1.0));
+            let name = t(TextId::ANNOT_X);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+            let response = ui.add(egui::DragValue::new(&mut self.form.edit_y).speed(1.0));
+            let name = t(TextId::ANNOT_Y);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.edit_w)
                     .speed(1.0)
                     .range(0.0..=10_000.0),
             );
-            ui.add(
+            let name = t(TextId::ANNOT_W);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+            let response = ui.add(
                 egui::DragValue::new(&mut self.form.edit_h)
                     .speed(1.0)
                     .range(0.0..=10_000.0),
             );
+            let name = t(TextId::ANNOT_H);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
             if ui.button(t(TextId::ANNOT_APPLY_GEOMETRY)).clicked() {
                 self.apply_geometry();
             }
@@ -1618,16 +1795,21 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut [f64; 3]) {
     ui.horizontal(|ui| {
         ui.label(label);
         for (index, component) in color.iter_mut().enumerate() {
-            ui.add(
+            let suffix = match index {
+                0 => "R",
+                1 => "G",
+                _ => "B",
+            };
+            let response = ui.add(
                 egui::DragValue::new(component)
                     .speed(0.05)
                     .range(0.0..=1.0)
-                    .prefix(match index {
-                        0 => "R ",
-                        1 => "G ",
-                        _ => "B ",
-                    }),
+                    .prefix(format!("{suffix} ")),
             );
+            let name = format!("{label} {suffix}");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name.clone())
+            });
         }
     });
 }
@@ -2059,23 +2241,205 @@ mod tests {
     }
 
     #[test]
-    fn annotate_controls_are_keyboard_reachable_and_named() -> GuiTestResult<()> {
-        let (_dir, mut workspace) = workspace()?;
-        for tool in AnnotationTool::all() {
-            let id = tool_label(*tool);
-            assert_ne!(t(id), id.key(), "tool label must come from the bundle");
-        }
-        assert_eq!(
-            t(TextId::A11Y_ANNOT_PREVIEW),
-            "Page preview with annotation markers"
-        );
-        assert_eq!(t(TextId::A11Y_ANNOT_LIST), "Annotation inventory list");
-        assert!(t(TextId::ANNOT_APPLY_WHITEOUT).contains("permanently"));
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression walks straight drags through add, move, save, and reopen"
+    )]
+    fn degenerate_freehand_drags_create_positive_bounds_and_retarget() -> GuiTestResult<()> {
+        let (dir, mut workspace) = workspace()?;
 
+        // Perfectly horizontal drag: the raw bounds have zero height.
+        let horizontal = vec![(20.0, 300.0), (60.0, 300.0), (110.0, 300.0)];
+        workspace.form.tool = AnnotationTool::Pencil;
+        workspace.drag_points = horizontal.clone();
+        workspace.place_from_pointer(110.0, 300.0);
+        assert!(
+            workspace.form.w > 0.0 && workspace.form.h > 0.0,
+            "a straight drag must still produce positive bounds, got {}x{}",
+            workspace.form.w,
+            workspace.form.h
+        );
+        assert_eq!(
+            workspace.form.drag_points, horizontal,
+            "the sampled points must be preserved"
+        );
+        workspace.add();
+        assert!(
+            workspace.error.is_none(),
+            "add failed: {:?}",
+            workspace.error
+        );
+        let id = workspace.selected().ok_or("ink not selected")?;
+        let record = workspace.annotation_exists(id).ok_or("ink missing")?;
+        assert_eq!(record.kind, AnnotationType::Ink);
+        assert!(
+            record.rect.width() > 0.0 && record.rect.height() > 0.0,
+            "stored /Rect must have positive dimensions, got {:?}",
+            record.rect
+        );
+        assert!(
+            workspace.form.edit_w > 0.0 && workspace.form.edit_h > 0.0,
+            "the geometry fields must show the stored positive size"
+        );
+        assert_eq!(record.ink_points.len(), 1);
+        for (stored, sample) in record.ink_points[0].iter().zip(horizontal.iter()) {
+            assert!((stored.0 - sample.0).abs() < 0.01);
+            assert!((stored.1 - sample.1).abs() < 0.01);
+        }
+
+        // Move and resize through the keyboard geometry fields.
+        workspace.form.edit_x = 50.0;
+        workspace.form.edit_y = 200.0;
+        workspace.form.edit_w = 90.0;
+        workspace.form.edit_h = 40.0;
+        workspace.apply_geometry();
+        assert!(
+            workspace.error.is_none(),
+            "retarget failed: {:?}",
+            workspace.error
+        );
+        let moved = workspace.annotation_exists(id).ok_or("ink lost")?;
+        assert_eq!(
+            moved.rect,
+            PageBox {
+                x1: 50.0,
+                y1: 200.0,
+                x2: 140.0,
+                y2: 240.0
+            }
+        );
+        assert_eq!(moved.ink_points.len(), 1);
+        let ys: Vec<f64> = moved.ink_points[0].iter().map(|(_, y)| *y).collect();
+        let first_y = ys.first().copied().ok_or("stroke lost its points")?;
+        assert!(
+            ys.iter()
+                .all(|y| y.is_finite() && (y - first_y).abs() < 1.0e-6),
+            "a horizontal stroke must stay finite and collinear after a move"
+        );
+        assert!(
+            moved.ink_points.iter().flatten().all(|(x, y)| x.is_finite()
+                && y.is_finite()
+                && *x >= 49.9
+                && *x <= 140.1
+                && *y >= 199.9
+                && *y <= 240.1),
+            "mapped points must land inside the target rectangle"
+        );
+
+        // Save, reopen, and check the raw file for non-finite numbers.
+        let output = dir.path().join("straight-gui.pdf");
+        workspace.form.output = output.to_string_lossy().into_owned();
+        workspace.save();
+        assert!(
+            workspace.error.is_none(),
+            "save failed: {:?}",
+            workspace.error
+        );
+        let bytes = std::fs::read(&output)?;
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("NaN"), "the saved file must not contain NaN");
+        assert!(
+            !text.contains("Infinity"),
+            "the saved file must not contain infinity"
+        );
+        let document = mpdfu_engine::Document::open(&output, None)?;
+        let reopened = document
+            .annotation_inventory(&AnnotationFilter::new())?
+            .into_iter()
+            .next()
+            .ok_or("ink lost on save")?;
+        assert!(reopened.rect.width() > 0.0 && reopened.rect.height() > 0.0);
+        assert!(
+            reopened
+                .ink_points
+                .iter()
+                .flatten()
+                .all(|(x, y)| x.is_finite() && y.is_finite())
+        );
+        let rendered = document.render_page_at_dpi(1, 72.0)?;
+        assert!(!rendered.rgba8.is_empty(), "the saved file must render");
+
+        // Perfectly vertical drag in the same workspace.
+        let vertical = vec![(150.0, 100.0), (150.0, 180.0), (150.0, 260.0)];
+        workspace.drag_points = vertical.clone();
+        workspace.place_from_pointer(150.0, 260.0);
+        assert!(
+            workspace.form.w > 0.0 && workspace.form.h > 0.0,
+            "a straight drag must still produce positive bounds, got {}x{}",
+            workspace.form.w,
+            workspace.form.h
+        );
+        assert_eq!(workspace.form.drag_points, vertical);
+        workspace.add();
+        assert!(
+            workspace.error.is_none(),
+            "vertical add failed: {:?}",
+            workspace.error
+        );
+        let vertical_id = workspace.selected().ok_or("vertical ink not selected")?;
+        let record = workspace
+            .annotation_exists(vertical_id)
+            .ok_or("vertical ink missing")?;
+        assert!(
+            record.rect.width() > 0.0 && record.rect.height() > 0.0,
+            "stored /Rect must have positive dimensions, got {:?}",
+            record.rect
+        );
+        let xs: Vec<f64> = record.ink_points[0].iter().map(|(x, _)| *x).collect();
+        let first_x = xs.first().copied().ok_or("stroke lost its points")?;
+        assert!(
+            xs.iter()
+                .all(|x| x.is_finite() && (x - first_x).abs() < 1.0e-6),
+            "a vertical stroke must stay finite and collinear"
+        );
+        workspace.form.edit_x = 30.0;
+        workspace.form.edit_y = 50.0;
+        workspace.form.edit_w = 80.0;
+        workspace.form.edit_h = 90.0;
+        workspace.apply_geometry();
+        assert!(
+            workspace.error.is_none(),
+            "vertical retarget failed: {:?}",
+            workspace.error
+        );
+        let moved = workspace
+            .annotation_exists(vertical_id)
+            .ok_or("vertical ink lost")?;
+        assert_eq!(
+            moved.rect,
+            PageBox {
+                x1: 30.0,
+                y1: 50.0,
+                x2: 110.0,
+                y2: 140.0
+            }
+        );
+        let xs: Vec<f64> = moved.ink_points[0].iter().map(|(x, _)| *x).collect();
+        let first_x = xs.first().copied().ok_or("stroke lost its points")?;
+        assert!(
+            xs.iter()
+                .all(|x| x.is_finite() && (x - first_x).abs() < 1.0e-6),
+            "a vertical stroke must stay finite and collinear after a move"
+        );
+        Ok(())
+    }
+
+    /// Nodes of one complete AccessKit tree plus every accessible name that
+    /// held keyboard focus during the run.
+    type AccessKitSnapshot = (
+        Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+        Vec<String>,
+    );
+
+    /// Run the annotate workspace headlessly with AccessKit enabled and
+    /// return the final tree plus every name that received keyboard focus.
+    fn accesskit_frames(workspace: &mut AnnotateWorkspace, steps: usize) -> AccessKitSnapshot {
         let context = egui::Context::default();
+        context.enable_accesskit();
         let mut jobs = JobManager::new();
-        let mut focused = Vec::new();
-        for step in 0..14 {
+        let mut focused_names = Vec::new();
+        let mut nodes = Vec::new();
+        for step in 0..steps {
             let mut input = egui::RawInput::default();
             if step > 0 {
                 input.events.push(egui::Event::Key {
@@ -2086,19 +2450,194 @@ mod tests {
                     modifiers: egui::Modifiers::NONE,
                 });
             }
-            let _ = context.run(input, |ctx| {
+            let output = context.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     workspace.render(ui, ctx, &mut jobs);
                 });
             });
-            if let Some(id) = context.memory(egui::Memory::focused) {
-                focused.push(id.value());
+            if let Some(update) = output.platform_output.accesskit_update {
+                if let Some((_, focused)) = update.nodes.iter().find(|(id, _)| *id == update.focus)
+                {
+                    if let Some(name) = focused.label() {
+                        focused_names.push(name.to_owned());
+                    }
+                }
+                nodes = update.nodes;
             }
         }
-        let distinct: std::collections::BTreeSet<u64> = focused.into_iter().collect();
+        (nodes, focused_names)
+    }
+
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts accessible names, roles, and focus traversal"
+    )]
+    fn annotate_controls_are_keyboard_reachable_and_named() -> GuiTestResult<()> {
+        let (_dir, mut workspace) = workspace()?;
+        // The bundle must provide the labels, not the raw keys.
+        for tool in AnnotationTool::all() {
+            let id = tool_label(*tool);
+            assert_ne!(t(id), id.key(), "tool label must come from the bundle");
+        }
+        assert_eq!(
+            t(TextId::A11Y_ANNOT_PREVIEW),
+            "Page preview with annotation markers"
+        );
+        assert_eq!(t(TextId::A11Y_ANNOT_LIST), "Annotation inventory list");
+        assert!(t(TextId::ANNOT_APPLY_WHITEOUT).contains("permanently"));
+        // One row so the inventory list widget exists.
+        workspace.form.tool = AnnotationTool::Note;
+        workspace.form.contents = "Row".to_owned();
+        workspace.add();
         assert!(
-            distinct.len() >= 3,
-            "Tab must move focus across multiple annotate controls"
+            workspace.error.is_none(),
+            "add failed: {:?}",
+            workspace.error
+        );
+        assert_eq!(workspace.inventory().len(), 1);
+        let record = &workspace.inventory()[0];
+        let author = record.author.clone().unwrap_or_default();
+        let date = record.modified.clone().unwrap_or_default();
+        let entry_label = t_args(
+            TextId::ANNOT_ENTRY,
+            &[
+                ("kind", &kind_label(record.kind)),
+                ("page", &record.page.to_string()),
+                ("author", &author),
+                ("date", &date),
+                ("summary", &record.summary),
+            ],
+        );
+
+        let (nodes, focused_names) = accesskit_frames(&mut workspace, 140);
+        let names: Vec<&str> = nodes.iter().filter_map(|(_, node)| node.label()).collect();
+        let has_name = |name: &str| names.contains(&name);
+        let role_of = |name: &str| {
+            nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(name))
+                .map(|(_, node)| node.role())
+        };
+
+        // The inventory widget carries the label the bundle defines for it.
+        assert!(
+            has_name(t(TextId::A11Y_ANNOT_LIST)),
+            "the inventory list must expose its accessible name; nodes: {names:?}"
+        );
+        // The preview is an image with its accessible name.
+        assert_eq!(
+            role_of(t(TextId::A11Y_ANNOT_PREVIEW)),
+            Some(egui::accesskit::Role::Image),
+            "the preview must be an image node with its accessible name"
+        );
+        // Geometry fields are named X/Y/Width/Height in both the placement
+        // row and the inventory move/resize row.
+        for label in [
+            t(TextId::ANNOT_X),
+            t(TextId::ANNOT_Y),
+            t(TextId::ANNOT_W),
+            t(TextId::ANNOT_H),
+        ] {
+            let spinbuttons = nodes
+                .iter()
+                .filter(|(_, node)| node.label() == Some(label))
+                .filter(|(_, node)| node.role() == egui::accesskit::Role::SpinButton)
+                .count();
+            assert!(
+                spinbuttons >= 2,
+                "expected placement and move/resize spin buttons named {label}, \
+                 got {spinbuttons}; nodes: {names:?}"
+            );
+        }
+        // Tool selector: every tool button is named.
+        for tool in AnnotationTool::all() {
+            let label = t(tool_label(*tool));
+            assert_eq!(
+                role_of(label),
+                Some(egui::accesskit::Role::Button),
+                "tool {label} must be a named button"
+            );
+        }
+        // Author, contents, and the inventory filters.
+        for label in [
+            t(TextId::ANNOT_AUTHOR),
+            t(TextId::ANNOT_CONTENTS),
+            t(TextId::ANNOT_FILTER_TEXT),
+        ] {
+            assert_eq!(
+                role_of(label),
+                Some(egui::accesskit::Role::TextInput),
+                "field {label} must be a named text input"
+            );
+        }
+        assert_eq!(
+            role_of(t(TextId::ANNOT_FILTER_KIND)),
+            Some(egui::accesskit::Role::ComboBox),
+            "the type filter must be a named combo box"
+        );
+        // Key action buttons.
+        for label in [
+            t(TextId::ANNOT_ADD),
+            t(TextId::ANNOT_APPLY_GEOMETRY),
+            t(TextId::ANNOT_SAVE_EDIT),
+            t(TextId::ANNOT_DELETE),
+            t(TextId::COMMON_SAVE),
+            t(TextId::ANNOT_JUMP),
+        ] {
+            assert_eq!(
+                role_of(label),
+                Some(egui::accesskit::Role::Button),
+                "button {label} must expose its accessible name"
+            );
+        }
+        // The inventory row itself is a named, selectable entry.
+        assert!(
+            has_name(&entry_label),
+            "the inventory row must expose its accessible name; nodes: {names:?}"
+        );
+
+        // Focus traversal reaches the preview, the inventory row, the tool
+        // selector, a geometry field, and the add button.
+        let distinct: std::collections::BTreeSet<&str> =
+            focused_names.iter().map(String::as_str).collect();
+        let reached = |name: &str| distinct.contains(name);
+        assert!(
+            reached(t(TextId::A11Y_ANNOT_PREVIEW)),
+            "Tab must reach the preview; focused: {focused_names:?}"
+        );
+        assert!(
+            reached(&entry_label),
+            "Tab must reach the inventory row; focused: {focused_names:?}"
+        );
+        assert!(
+            reached(t(TextId::ANNOT_ADD)),
+            "Tab must reach the add button; focused: {focused_names:?}"
+        );
+        assert!(
+            reached(t(tool_label(AnnotationTool::Pencil))) || reached(t(TextId::ANNOT_X)),
+            "Tab must reach the tool selector or a geometry field; focused: {focused_names:?}"
+        );
+        assert!(
+            distinct.len() >= 5,
+            "Tab must move focus across many annotate controls; focused: {distinct:?}"
+        );
+
+        // Markup-specific fields are named when a markup tool is active.
+        workspace.form.tool = AnnotationTool::Highlight;
+        let (markup_nodes, _) = accesskit_frames(&mut workspace, 3);
+        let markup_names: Vec<&str> = markup_nodes
+            .iter()
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert!(
+            markup_names.contains(&t(TextId::ANNOT_MARKUP_TEXT)),
+            "the markup phrase field must expose its accessible name; nodes: {markup_names:?}"
+        );
+        assert!(
+            markup_names.contains(&t(TextId::ANNOT_OCCURRENCE)),
+            "the occurrence field must expose its accessible name; nodes: {markup_names:?}"
         );
         Ok(())
     }
