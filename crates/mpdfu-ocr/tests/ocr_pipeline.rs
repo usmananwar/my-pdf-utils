@@ -380,7 +380,7 @@ fn deskew_modes_reduce_skew_and_off_leaves_geometry_untouched() -> TestResult {
             let output = outcome.outputs.first().ok_or("no output")?.clone();
             let content = page_content(&output, 1)?;
             assert_expected_words(&content, &format!("{label}/{mode:?}"));
-            let aligned = assert_baselines_sit_on_ink(&content, &page_image, 300.0, 5.0);
+            let aligned = assert_baselines_sit_on_ink(&content, page_image, 300.0, 5.0);
             let data = data_of(&outcome)?;
             let observed = data["max_observed_skew"]
                 .as_f64()
@@ -405,7 +405,7 @@ fn deskew_modes_reduce_skew_and_off_leaves_geometry_untouched() -> TestResult {
             "off must report the real skew magnitude (independent probe {fixture_angle}), got {off_observed}"
         );
         // ...and the signed correction must agree with the probe as well.
-        let signed_correction = helper::estimate_image_skew(&page_image);
+        let signed_correction = helper::estimate_image_skew(page_image);
         assert!(
             (signed_correction - fixture_angle).abs() <= 0.5,
             "the signed correction must match the independent probe: product {signed_correction}, probe {fixture_angle}"
