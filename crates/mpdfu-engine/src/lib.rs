@@ -90,6 +90,8 @@ mod form_appearance;
 mod form_field;
 mod form_flatten;
 mod form_ops;
+mod image_import;
+mod ocr_text;
 mod page_ops;
 
 pub use annotations::{
@@ -106,6 +108,7 @@ pub use content_ops::{
     StandardFont, TextOverlay, TextPlacement, TextPreset, estimated_text_width,
 };
 pub use document::{Document, MAX_INPUT_BYTES};
+pub use image_import::MAX_IMAGE_PIXELS;
 pub use model::{
     AcroFieldEdit, AcroFieldInfo, AcroFieldKind, AcroFormReport, AnnotationInfo,
     DEFAULT_RENDER_DPI, DocumentInfo, DocumentMetadata, EmbeddedFileInfo, EncryptionInfo,
@@ -114,6 +117,7 @@ pub use model::{
     OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize, PageTabOrder, PushButtonAction,
     RenderOptions, RenderedPage, XfaInfo,
 };
+pub use ocr_text::{OcrLayerSummary, SearchableWord};
 pub use redact::{
     RedactionRect, RedactionSpec, RedactionSummary, apply_permanent_whiteout, redact_document,
 };
