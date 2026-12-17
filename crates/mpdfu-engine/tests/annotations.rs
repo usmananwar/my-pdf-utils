@@ -553,3 +553,463 @@ fn zero_id_handle_is_not_found() -> TestResult<()> {
     assert!(doc.annotation(AnnotationId::from_numbers(0, 0))?.is_none());
     Ok(())
 }
+
+fn normal_appearance<'a>(
+    doc: &'a lopdf::Document,
+    ann: &'a Dictionary,
+) -> Option<&'a lopdf::Stream> {
+    let ap = ann.get(b"AP").ok()?.as_dict().ok()?;
+    let normal_id = ap.get(b"N").ok()?.as_reference().ok()?;
+    doc.objects.get(&normal_id)?.as_stream().ok()
+}
+
+fn resolved_dict(doc: &lopdf::Document, value: &Object) -> Option<Dictionary> {
+    match value {
+        Object::Reference(id) => doc.objects.get(id)?.as_dict().ok().cloned(),
+        Object::Dictionary(dict) => Some(dict.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn line_and_arrow_write_standard_l_endpoints_and_update_them() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "lines.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("plain").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let line = PageBox {
+        x1: 30.0,
+        y1: 100.0,
+        x2: 200.0,
+        y2: 180.0,
+    };
+    let line_id = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Line, 1, line)
+            .with_line_endpoints((30.0, 100.0), (200.0, 180.0)),
+    )?;
+    let arrow_id = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Line, 1, line)
+            .with_line_ends(LineEnding::None, LineEnding::OpenArrow)
+            .with_line_endpoints((30.0, 100.0), (200.0, 180.0)),
+    )?;
+
+    let output = dir.path().join("lines-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let annots = raw_annotations(&bytes)?;
+    let lines: Vec<&Dictionary> = annots
+        .iter()
+        .filter(|a| name_of(a, b"Subtype").as_deref() == Some("Line"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    for annot in &lines {
+        let endpoints = array_of(annot, b"L").ok_or("missing /L")?;
+        assert_eq!(endpoints.len(), 4);
+        assert!((number_of_value(&parsed, &endpoints[0]) - 30.0).abs() < 0.01);
+        assert!((number_of_value(&parsed, &endpoints[1]) - 100.0).abs() < 0.01);
+        assert!((number_of_value(&parsed, &endpoints[2]) - 200.0).abs() < 0.01);
+        assert!((number_of_value(&parsed, &endpoints[3]) - 180.0).abs() < 0.01);
+        let ap = normal_appearance(&parsed, annot).ok_or("missing appearance")?;
+        let content = String::from_utf8_lossy(&ap.content);
+        assert!(content.contains(" m "), "line appearance must draw a path");
+        assert!(content.contains("/Gs0 gs"), "appearance must use Gs0");
+    }
+    let arrow = lines
+        .iter()
+        .find(|a| a.get(b"LE").is_ok())
+        .ok_or("missing arrow /LE")?;
+    let endings = array_of(arrow, b"LE").ok_or("missing /LE array")?;
+    assert_eq!(
+        name_of_dict_object(&endings[1]),
+        Some("OpenArrow".to_owned())
+    );
+
+    let mut reopened = Document::open(&output, None)?;
+    let moved = PageBox {
+        x1: 60.0,
+        y1: 200.0,
+        x2: 160.0,
+        y2: 280.0,
+    };
+    reopened.retarget_annotation(line_id, moved)?;
+    reopened.retarget_annotation(arrow_id, moved)?;
+    let output2 = dir.path().join("lines-moved.pdf");
+    reopened.save(&output2)?;
+    let moved_bytes = std::fs::read(&output2)?;
+    let moved_annots = raw_annotations(&moved_bytes)?;
+    for annot in moved_annots
+        .iter()
+        .filter(|a| name_of(a, b"Subtype").as_deref() == Some("Line"))
+    {
+        let endpoints = array_of(annot, b"L").ok_or("missing /L after move")?;
+        assert!(
+            (number_of_value(&lopdf::Document::load_mem(&moved_bytes)?, &endpoints[0]) - 60.0)
+                .abs()
+                < 0.01
+        );
+    }
+    Ok(())
+}
+
+// i18n-exempt: clippy allow reason, not UI copy.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "fixture geometry uses small integers"
+)]
+fn number_of_value(_doc: &lopdf::Document, value: &Object) -> f64 {
+    match value {
+        Object::Real(v) => f64::from(*v),
+        Object::Integer(v) => *v as f64,
+        _ => f64::NAN,
+    }
+}
+
+// i18n-exempt: clippy allow reason, not UI copy.
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "fixture geometry uses small integers"
+)]
+fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "resources.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("resource phrase").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let rect = PageBox {
+        x1: 20.0,
+        y1: 200.0,
+        x2: 140.0,
+        y2: 240.0,
+    };
+    let specs = [
+        AnnotationSpec::new(AnnotationType::Text, 1, rect).with_contents("note"),
+        AnnotationSpec::new(AnnotationType::Stamp, 1, rect).with_text("Draft"),
+        AnnotationSpec::new(AnnotationType::Highlight, 1, rect).with_text("resource phrase"),
+        AnnotationSpec::new(AnnotationType::Ink, 1, rect)
+            .with_color([0.2, 0.3, 0.4])
+            .with_strokes(vec![vec![(20.0, 200.0), (60.0, 220.0), (140.0, 240.0)]]),
+        AnnotationSpec::new(AnnotationType::Square, 1, rect),
+        AnnotationSpec::new(AnnotationType::Line, 1, rect),
+    ];
+    for spec in &specs {
+        doc.add_annotation(spec)?;
+    }
+    let output = dir.path().join("resources-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let annots = raw_annotations(&bytes)?;
+    assert_eq!(annots.len(), specs.len());
+    for ann in &annots {
+        let ap = normal_appearance(&parsed, ann).ok_or("missing appearance stream")?;
+        let content = String::from_utf8_lossy(&ap.content);
+        assert!(content.contains("/Gs0 gs"), "content must use Gs0");
+        let resources = resolved_dict(
+            &parsed,
+            ap.dict.get(b"Resources").ok().ok_or("no Resources")?,
+        )
+        .ok_or("appearance has no resources")?;
+        let states = resolved_dict(
+            &parsed,
+            resources.get(b"ExtGState").ok().ok_or("no ExtGState")?,
+        )
+        .ok_or("appearance has no ExtGState")?;
+        let gs = states.get(b"Gs0").ok().ok_or("no Gs0")?;
+        let gs_dict = resolved_dict(&parsed, gs).ok_or("Gs0 does not resolve")?;
+        let alpha = gs_dict
+            .get(b"CA")
+            .ok()
+            .and_then(|value| match value {
+                Object::Real(v) => Some(f64::from(*v)),
+                Object::Integer(v) => Some(*v as f64),
+                _ => None,
+            })
+            .unwrap_or(f64::NAN);
+        assert!((alpha - 1.0).abs() < 0.001, "Gs0 alpha must match /CA");
+        if content.contains("/Im0 Do") {
+            let xobjects =
+                resolved_dict(&parsed, resources.get(b"XObject").ok().ok_or("no XObject")?)
+                    .ok_or("missing XObject dictionary")?;
+            assert!(xobjects.get(b"Im0").is_ok(), "/Im0 resource must resolve");
+        }
+        if content.contains("/Helv") {
+            let fonts = resolved_dict(&parsed, resources.get(b"Font").ok().ok_or("no Font")?)
+                .ok_or("missing Font dictionary")?;
+            assert!(fonts.get(b"Helv").is_ok(), "/Helv resource must resolve");
+        }
+    }
+    let reopened = Document::open(&output, None)?;
+    let rendered = reopened.render_page_at_dpi(1, 72.0)?;
+    assert!(
+        rendered.rgba8.iter().any(|value| *value < 250),
+        "annotations must render"
+    );
+    Ok(())
+}
+
+#[test]
+fn multi_line_and_repeated_occurrences_each_get_a_quad() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let prefix = concat!(
+        "BT /F1 12 Tf 1 0 0 1 40 350 Tm (alpha needle beta needle) Tj ",
+        "1 0 0 1 40 320 Tm (needle on the second line) Tj ET"
+    )
+    .to_owned();
+    let mut page = PageSpec::new("").sized(300.0, 400.0);
+    page.prefix_ops = prefix;
+    let input = write_in(
+        dir.path(),
+        "multi.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![page],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let spans = doc.find_text_spans(1, "needle")?;
+    assert_eq!(
+        spans.len(),
+        3,
+        "two occurrences on line one and one on line two"
+    );
+    assert!(
+        spans[0].y1 > spans[2].y1,
+        "later line must have a lower PDF y"
+    );
+    let rect = PageBox {
+        x1: 0.0,
+        y1: 0.0,
+        x2: 10.0,
+        y2: 10.0,
+    };
+    for (occurrence, span) in spans.iter().enumerate() {
+        let id = doc.add_annotation(
+            &AnnotationSpec::new(AnnotationType::Underline, 1, rect)
+                .with_text("needle")
+                .with_occurrence(occurrence),
+        )?;
+        let record = doc.annotation(id)?.ok_or("markup missing")?;
+        assert_eq!(record.quad_points.len(), 4);
+        assert!((record.quad_points[0].1 - span.y2).abs() < 0.01);
+    }
+    let output = dir.path().join("multi-out.pdf");
+    doc.save(&output)?;
+    let reopened = Document::open(&output, None)?;
+    assert_eq!(reopened.find_text_spans(1, "needle")?.len(), 3);
+    assert_eq!(
+        reopened
+            .annotation_inventory(&AnnotationFilter::new())?
+            .len(),
+        3
+    );
+    Ok(())
+}
+
+// i18n-exempt: clippy allow reason, not UI copy.
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "image dimensions in the test are small positive integers"
+)]
+fn tall_and_wide_image_stamps_declare_matching_dimensions() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "stamps.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("image page").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let rect = PageBox {
+        x1: 20.0,
+        y1: 200.0,
+        x2: 140.0,
+        y2: 240.0,
+    };
+    for (width, height) in [(8_u32, 400_u32), (400_u32, 8_u32)] {
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|index| {
+                [
+                    u8::try_from(index % 256).unwrap_or(0),
+                    u8::try_from((index / 7) % 256).unwrap_or(0),
+                    32_u8,
+                ]
+            })
+            .collect();
+        let rgb = image::RgbImage::from_raw(width, height, pixels).ok_or("bad image buffer")?;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(rgb).write_to(&mut cursor, image::ImageFormat::Png)?;
+        doc.add_annotation(
+            &AnnotationSpec::new(AnnotationType::Stamp, 1, rect)
+                .with_text("image")
+                .with_image(cursor.into_inner()),
+        )?;
+    }
+    let output = dir.path().join("stamps-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let mut checked = 0usize;
+    for object in parsed.objects.values() {
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        if name_of(&stream.dict, b"Subtype").as_deref() != Some("Image") {
+            continue;
+        }
+        let w = number_of(&stream.dict, b"Width").ok_or("missing image width")? as usize;
+        let h = number_of(&stream.dict, b"Height").ok_or("missing image height")? as usize;
+        assert!(w > 0 && h > 0);
+        if stream.dict.get(b"Filter").is_err() {
+            assert_eq!(
+                stream.content.len(),
+                w * h * 3,
+                "raw RGB payload must match dimensions"
+            );
+        }
+        assert!(w <= 2048 && h <= 2048);
+        checked += 1;
+    }
+    assert!(checked >= 2, "two image XObjects expected");
+    let reopened = Document::open(&output, None)?;
+    let rendered = reopened.render_page_at_dpi(1, 72.0)?;
+    assert!(rendered.rgba8.iter().any(|v| *v < 250));
+    Ok(())
+}
+
+#[test]
+fn patch_validation_rejects_non_finite_geometry_and_bad_colors() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "validation.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("valid").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let rect = PageBox {
+        x1: 10.0,
+        y1: 10.0,
+        x2: 60.0,
+        y2: 50.0,
+    };
+    let id = doc.add_annotation(&AnnotationSpec::new(AnnotationType::Line, 1, rect))?;
+    let nan_rect = PageBox {
+        x1: f64::NAN,
+        y1: 0.0,
+        x2: 10.0,
+        y2: 10.0,
+    };
+    assert!(
+        doc.update_annotation(id, &AnnotationPatch::new().with_rect(nan_rect))
+            .is_err()
+    );
+    let inf_rect = PageBox {
+        x1: 0.0,
+        y1: 0.0,
+        x2: f64::INFINITY,
+        y2: 10.0,
+    };
+    assert!(
+        doc.update_annotation(id, &AnnotationPatch::new().with_rect(inf_rect))
+            .is_err()
+    );
+    let mut bad_color = AnnotationPatch::new();
+    bad_color.color = Some([f64::NAN, 0.0, 0.0]);
+    assert!(doc.update_annotation(id, &bad_color).is_err());
+    let mut bad_fill = AnnotationPatch::new();
+    bad_fill.fill = Some([2.0, 0.0, 0.0]);
+    assert!(doc.update_annotation(id, &bad_fill).is_err());
+    let mut bad_endpoints = AnnotationPatch::new();
+    bad_endpoints.line_endpoints = Some(((0.0, 0.0), (f64::INFINITY, 1.0)));
+    assert!(doc.update_annotation(id, &bad_endpoints).is_err());
+    assert!(
+        doc.update_annotation(id, &AnnotationPatch::new().with_opacity(f64::NAN))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn retarget_updates_markup_and_ink_geometry() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "retarget.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("target text").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let rect = PageBox {
+        x1: 20.0,
+        y1: 200.0,
+        x2: 140.0,
+        y2: 240.0,
+    };
+    let markup = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Highlight, 1, rect).with_text("target text"),
+    )?;
+    let ink = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Ink, 1, rect).with_strokes(vec![vec![
+            (20.0, 200.0),
+            (60.0, 220.0),
+            (140.0, 240.0),
+        ]]),
+    )?;
+    let moved = PageBox {
+        x1: 40.0,
+        y1: 260.0,
+        x2: 280.0,
+        y2: 300.0,
+    };
+    doc.retarget_annotation(markup, moved)?;
+    doc.retarget_annotation(ink, moved)?;
+    let output = dir.path().join("retarget-out.pdf");
+    doc.save(&output)?;
+    let reopened = Document::open(&output, None)?;
+    let markup_record = reopened.annotation(markup)?.ok_or("markup lost")?;
+    let ink_record = reopened.annotation(ink)?.ok_or("ink lost")?;
+    assert_eq!(markup_record.rect, moved);
+    assert_eq!(ink_record.rect, moved);
+    assert_eq!(markup_record.quad_points.len(), 4);
+    assert!(
+        markup_record
+            .quad_points
+            .iter()
+            .all(|(x, y)| *x >= 39.0 && *y >= 259.0)
+    );
+    assert_eq!(ink_record.ink_points.len(), 1);
+    assert_eq!(ink_record.ink_points[0].len(), 3);
+    assert!(
+        ink_record
+            .ink_points
+            .iter()
+            .flatten()
+            .all(|(x, y)| *x >= moved.x1 - 0.01
+                && *x <= moved.x2 + 0.01
+                && *y >= moved.y1 - 0.01
+                && *y <= moved.y2 + 0.01)
+    );
+    assert!(markup_record.has_appearance && ink_record.has_appearance);
+    Ok(())
+}
