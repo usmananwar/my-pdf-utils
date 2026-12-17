@@ -49,16 +49,25 @@ XObject in the appearance stream.
 Click placement gives notes and stamps a default size; dragging is used for
 rectangles, ellipses, lines, arrows, whiteouts, and freehand ink. After a
 mouse placement, the numeric fields are refreshed so they can be fine-tuned
-before committing.
+before committing. Freehand drags keep every sampled point, so the resulting
+`/InkList` follows the drawn path rather than a synthetic straight line.
+Lines and arrows store their actual drag endpoints in the standard `/L` array.
+
+Placement and the preview markers use a transform that honours the page's
+`/CropBox` origin and `/Rotate` value (0, 90, 180, or 270 degrees). Mouse
+coordinates are mapped into PDF page points through that transform, and the
+same transform draws the existing annotation outlines, so placed annotations
+land where they were drawn even on cropped or rotated pages.
 
 ## Text markup anchoring and its limits
 
 Highlight, underline, and strikethrough anchor to **actual selectable text**.
 Enter a phrase (and, optionally, which occurrence) in the markup fields; the
 engine searches the page's content operators, computes a text rectangle, and
-writes it as `/QuadPoints`. The annotation rectangle is derived from those
-quads. Anchors survive save/reopen, and unredacted text remains searchable and
-copyable.
+writes it as `/QuadPoints`. Every occurrence on every text line is found: a
+previous match or a line break does not hide later occurrences. The annotation
+rectangle is derived from its quads. Anchors survive save/reopen, and
+unredacted text remains searchable and copyable.
 
 The search is deliberately best effort. It understands simple `Tj`, `TJ`, `'`
 and `"` operators, assumes a WinAnsi-compatible encoding, and ignores text
@@ -121,14 +130,25 @@ the security/signing workflow should be rerun afterwards. Flattening a
 document may exclude annotations depending on the flatten settings, so verify
 the result before distributing it. If the source was encrypted, the saved copy
 is written unencrypted and the operation reports that warning; re-encryption
-belongs to the security domain.
+belongs to the security domain. Permanent whiteout uses the same pipeline and
+therefore carries the same signature and encryption consequences.
+
+The inventory's move/resize controls change the annotation rectangle and scale
+all dependent geometry with it: line endpoints (`/L`), text-markup quads, ink
+strokes, polygon vertices, and the appearance stream. A rejected edit (for
+example a non-finite coordinate or an out-of-range colour) leaves the
+annotation unchanged and reports a clear error.
 
 ## Limitations
 
 - Text markup anchoring is best effort for the simple content operators
-  described above; complex text layouts are not guaranteed.
-- Move/resize is supported for the annotation rectangle. Editing the internal
-  geometry of an existing ink stroke or quad set is not offered.
+  described above; complex text layouts are not guaranteed. In particular, a
+  phrase split across separate text-show operators within one line may not be
+  found.
+- Editing geometry scales existing ink strokes and quads with the rectangle;
+  it does not offer per-point editing of a stored stroke or quad set.
+- Image-backed stamps keep their embedded image object when moved or resized;
+  the viewer scales the appearance to the new rectangle.
 - Permanent whiteout is destructive and removes all annotations in the
   document, not just the applied one.
 - Inputs over the engine's size/parse limits are rejected with an actionable

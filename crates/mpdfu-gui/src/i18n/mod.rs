@@ -935,6 +935,8 @@ text_ids! {
     ANNOT_ENTRY = "annotate.list.entry", "Annotation list row; placeholders {kind}, {page}, {author}, {date}, {summary}.";
     ANNOT_JUMP = "annotate.jump", "Jump to annotation page button.";
     ANNOT_EDIT_CONTENTS = "annotate.edit.contents", "Edit selected annotation contents field.";
+    ANNOT_GEOMETRY = "annotate.edit.geometry", "Keyboard-accessible move/resize fields label.";
+    ANNOT_APPLY_GEOMETRY = "annotate.edit.apply_geometry", "Apply move/resize to the selected annotation button.";
     ANNOT_SAVE_EDIT = "annotate.edit.save", "Save selected annotation edit button.";
     ANNOT_DELETE = "annotate.delete", "Delete selected annotation button.";
     ANNOT_SELECTED = "annotate.selected", "Selected annotation status; placeholder {summary}.";
