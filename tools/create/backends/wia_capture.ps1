@@ -175,7 +175,7 @@ try {
                     # WIA_ERROR_PAPER_EMPTY means a feeder collection ended;
                     # other failures must not be hidden as an early stop.
                     $hresult = [uint32]($_.Exception.HResult -band 0xffffffffL)
-                    if ($page -gt 1 -and $hresult -eq 0x80210003) { break }
+                    if ($page -gt 1 -and $hresult.ToString('X8') -eq '80210003') { break }
                     throw
                 }
                 Write-Output ('PAGE|' + $path)

@@ -1301,8 +1301,8 @@ mod tests {
             "capture must not guess which scanner item is the feeder"
         );
         assert!(
-            WIA_SCRIPT.contains("0x80210003"),
-            "bounded feeder exhaustion"
+            WIA_SCRIPT.contains("ToString('X8') -eq '80210003'"),
+            "bounded feeder exhaustion HRESULT"
         );
         assert!(
             WIA_SCRIPT.contains("SETTING|"),
