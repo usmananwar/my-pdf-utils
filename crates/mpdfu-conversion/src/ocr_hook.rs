@@ -141,8 +141,37 @@ struct TempWork {
 
 impl TempWork {
     fn new(label: &str) -> Result<Self> {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+
         let sequence = WORK_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = temp_dir().join(format!("{label}-{}-{sequence}", std::process::id()));
+        let nonce = RandomState::new().build_hasher().finish();
+        let path = temp_dir().join(format!(
+            "mpdfu-{label}-{}-{sequence}-{nonce:016x}",
+            std::process::id()
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|err| {
+                    MpdfuError::Io(std::io::Error::new(
+                        err.kind(),
+                        format!("cannot create temporary OCR workspace: {err}"),
+                    ))
+                })?;
+            }
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&path)
+                .map_err(|err| {
+                    MpdfuError::Io(std::io::Error::new(
+                        err.kind(),
+                        format!("cannot create temporary OCR workspace: {err}"),
+                    ))
+                })?;
+        }
+        #[cfg(not(unix))]
         std::fs::create_dir_all(&path).map_err(|err| {
             MpdfuError::Io(std::io::Error::new(
                 err.kind(),

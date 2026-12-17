@@ -1057,11 +1057,13 @@ text_ids! {
     CREATE_OVERWRITE = "create.overwrite", "Overwrite checkbox label.";
     CREATE_DRY_RUN = "create.dry_run", "Dry-run checkbox label.";
     CREATE_ADD_FILE = "create.add_file", "Add image file button.";
+    CREATE_ADD_FILE_HINT = "create.add_file_hint", "Hint to type a local image path before adding.";
     CREATE_REMOVE_FILE = "create.remove_file", "Remove selected image button.";
     CREATE_MOVE_UP = "create.move_up", "Move selected image up button.";
     CREATE_MOVE_DOWN = "create.move_down", "Move selected image down button.";
     CREATE_PREVIEW = "create.preview", "Refresh summary preview button.";
     CREATE_PREVIEW_TEXT = "create.preview_text", "Preview summary; placeholders {pages} and {summary}.";
+    CREATE_SCAN_PREVIEW_TEXT = "create.scan_preview_text", "Captured-page summary; placeholders {pages} and {geometry}.";
     CREATE_BACKEND = "create.backend", "Scanner backend field label.";
     CREATE_DEVICE = "create.device", "Scanner device field label.";
     CREATE_DPI = "create.dpi", "Scanner resolution field label.";
@@ -1072,6 +1074,8 @@ text_ids! {
     CREATE_TIMEOUT = "create.timeout", "Scanner timeout field label.";
     CREATE_MAX_PAGES = "create.max_pages", "Scanner page limit field label.";
     CREATE_LIST_DEVICES = "create.list_devices", "Refresh device list button.";
+    CREATE_SAVE_SETTINGS = "create.save_settings", "Save scanner settings button.";
+    CREATE_SETTINGS_SAVED = "create.settings_saved", "Status after saving scanner settings.";
     CREATE_BASE_STEM = "create.base_stem", "Output base name field label.";
     CREATE_RUN_IMAGE = "create.run_image", "Run image-to-PDF button.";
     CREATE_RUN_SCAN = "create.run_scan", "Run scan button.";
@@ -1079,6 +1083,8 @@ text_ids! {
     CREATE_PROGRESS = "create.progress", "Progress bar text.";
     CREATE_RESULT = "create.result", "Result section heading.";
     CREATE_DONE = "create.done", "Finished summary; placeholder {summary}.";
+    CREATE_IMAGE_SUMMARY = "create.image_summary", "Image result summary; placeholder {pages}.";
+    CREATE_IMAGE_DETAIL = "create.image_detail", "Image result detail; placeholders {output} and {mode}.";
     CREATE_RESULT_SUMMARY = "create.result_summary", "Scan result summary; placeholder {pages}.";
     CREATE_RESULT_DETAIL = "create.result_detail", "Scan result detail; placeholders {output}, {backend} and {mode}.";
     CREATE_NO_OUTPUTS = "create.no_outputs", "Empty outputs placeholder.";
