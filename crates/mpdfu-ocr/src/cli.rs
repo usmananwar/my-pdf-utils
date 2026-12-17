@@ -22,6 +22,7 @@ pub fn parse_ocr_args(args: &[String]) -> Result<OcrTask> {
     let mut options = OcrOptions::default();
     let mut input: Option<PathBuf> = None;
     let mut positional_only = false;
+    let mut languages_seen = false;
     let mut index = 0usize;
     while index < args.len() {
         let token = &args[index];
@@ -50,6 +51,13 @@ pub fn parse_ocr_args(args: &[String]) -> Result<OcrTask> {
             }
             "--lang" => {
                 let value = value(args, &mut index, inline, name)?;
+                // An explicit `--lang` replaces the English default, exactly
+                // like the GUI language field; only the first occurrence
+                // clears the default so repeat/comma forms stay additive.
+                if !languages_seen {
+                    options.languages.clear();
+                    languages_seen = true;
+                }
                 for code in value.split(',') {
                     let code = code.trim();
                     if !code.is_empty() && !options.languages.iter().any(|item| item == code) {
@@ -298,7 +306,7 @@ pub fn dispatch(invocation: &CommandInvocation) -> Result<CommandOutcome> {
 pub const HANDLERS: &[VerbHandler] = &[
     VerbHandler {
         verb: "ocr",
-        usage: "<INPUT> [--pages <RANGE>] [--lang <CODE>] [--dpi <N>] [--orientation auto|on|off] [--helper <PATH>] [--tessdata <DIR>] [--out <PATH>]",
+        usage: "<INPUT> [--pages <RANGE>] [--lang <CODE>] [--dpi <N>] [--orientation auto|on|off] [--helper <PATH>] [--tessdata <DIR>] [--config-dir <DIR>] [--out <PATH>]",
         handler: dispatch,
     },
     VerbHandler {
@@ -329,6 +337,8 @@ mod tests {
             "/local/tesseract",
             "--tessdata",
             "/local/tessdata",
+            "--config-dir",
+            "/local/config",
             "--out",
             "result.pdf",
         ]
@@ -345,7 +355,33 @@ mod tests {
         assert_eq!(task.options.orientation, OrientationMode::Off);
         assert!(task.options.helper.is_some());
         assert!(task.options.tessdata.is_some());
+        assert!(task.options.config_dir.is_some());
         assert!(task.options.out.is_some());
+    }
+
+    /// An explicit `--lang` replaces the English default instead of
+    /// appending to it, matching the GUI language field.
+    #[test]
+    fn explicit_languages_replace_the_english_default() {
+        let parse = |args: &[&str]| {
+            let owned: Vec<String> = args.iter().map(|item| (*item).to_owned()).collect();
+            parse_ocr_args(&owned)
+                .map(|task| task.options.languages)
+                .unwrap_or_default()
+        };
+        assert_eq!(parse(&["scan.pdf"]), vec!["eng".to_owned()]);
+        assert_eq!(
+            parse(&["scan.pdf", "--lang", "fra"]),
+            vec!["fra".to_owned()]
+        );
+        assert_eq!(
+            parse(&["scan.pdf", "--lang", "eng,fra"]),
+            vec!["eng".to_owned(), "fra".to_owned()]
+        );
+        assert_eq!(
+            parse(&["scan.pdf", "--lang", "deu", "--lang", "fra"]),
+            vec!["deu".to_owned(), "fra".to_owned()]
+        );
     }
 
     #[test]

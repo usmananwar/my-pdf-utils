@@ -43,8 +43,8 @@
 //!
 //! Part indices are zero-padded to three digits (`{:03}`; values of 1000
 //! and above simply grow). Non-convert operations keep the input's file
-//! extension; `image2pdf` always produces `.pdf`; convert targets use
-//! their target extension.
+//! extension; `image2pdf` and `ocr` always produce `.pdf`; convert targets
+//! use their target extension.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -193,15 +193,16 @@ impl Operation {
     /// Output extension (including the leading dot) this operation
     /// produces for `input`.
     ///
-    /// Convert targets and `image2pdf` choose their extension
-    /// themselves; every other operation keeps the input's extension.
+    /// Convert targets, `image2pdf` and `ocr` choose `.pdf` themselves
+    /// (OCR output is always a PDF, even for image inputs); every other
+    /// operation keeps the input's extension.
     ///
     /// # Errors
     /// Returns an error when the input has no file extension to reuse.
     pub fn extension(&self, input: &Path) -> Result<String> {
         match self {
             Self::Convert(target) => Ok(target.extension().to_owned()),
-            Self::Image2Pdf => Ok(".pdf".to_owned()),
+            Self::Image2Pdf | Self::Ocr => Ok(".pdf".to_owned()),
             _ => input
                 .extension()
                 .map(|ext| format!(".{}", ext.to_string_lossy()))
@@ -461,6 +462,24 @@ mod tests {
             output_path(Path::new("/in/photo.jpg"), &Operation::Image2Pdf, None)?,
             PathBuf::from("/in/photo-image2pdf.pdf")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ocr_output_is_always_a_pdf_for_image_inputs()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for (input, expected) in [
+            ("/in/photo.png", "/in/photo-ocr.pdf"),
+            ("/in/scan.jpg", "/in/scan-ocr.pdf"),
+            ("/in/page.tiff", "/in/page-ocr.pdf"),
+            ("/in/doc.pdf", "/in/doc-ocr.pdf"),
+        ] {
+            assert_eq!(
+                output_path(Path::new(input), &Operation::Ocr, None)?,
+                PathBuf::from(expected),
+                "OCR of {input} must be named {expected}"
+            );
+        }
         Ok(())
     }
 

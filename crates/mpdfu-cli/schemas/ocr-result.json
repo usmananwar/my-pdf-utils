@@ -13,7 +13,8 @@
     "orientation",
     "tessdata",
     "max_observed_skew",
-    "max_residual_skew"
+    "max_residual_skew",
+    "max_rotation_applied"
   ],
   "additionalProperties": true,
   "properties": {
@@ -26,6 +27,7 @@
     "tessdata": { "type": "string" },
     "max_observed_skew": { "type": "number", "minimum": 0 },
     "max_residual_skew": { "type": "number", "minimum": 0 },
+    "max_rotation_applied": { "type": "integer", "enum": [0, 90, 180, 270] },
     "dry_run": { "type": "boolean" },
     "planned_output": { "type": "string" },
     "page_range": { "type": "string" },

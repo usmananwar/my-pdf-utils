@@ -207,7 +207,7 @@
       "about": "Add a searchable text layer with offline OCR",
       "domain": "ocr",
       "implemented": true,
-      "usage_args": "<INPUT> [--pages <RANGE>] [--lang <CODE>] [--dpi <N>] [--orientation auto|on|off] [--helper <PATH>] [--tessdata <DIR>] [--out <PATH>]",
+      "usage_args": "<INPUT> [--pages <RANGE>] [--lang <CODE>] [--dpi <N>] [--orientation auto|on|off] [--helper <PATH>] [--tessdata <DIR>] [--config-dir <DIR>] [--out <PATH>]",
       "verb": "ocr"
     },
     {

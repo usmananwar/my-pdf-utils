@@ -17,7 +17,9 @@ notes to include the helper and English data in offline installers.
   instead of being installed system-wide; no administrator rights are needed.
 - Data: `eng.traineddata` and optional `osd.traineddata` from the official
   `tessdata_fast` models (Apache-2.0). These are installed next to the helper
-  under `tessdata/` (or pointed to with `TESSDATA_PREFIX`).
+  under `tessdata/` (or pointed to with `TESSDATA_PREFIX`). `osd.traineddata`
+  is required for orientation detection (`--orientation` `auto`/`on`): without
+  it, rotated pages are not detected and are left uncorrected.
 - Licenses: the helper's Apache-2.0 `LICENSE` and the traineddata license
   must be shipped with any installer that bundles them.
 
