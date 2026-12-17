@@ -267,14 +267,21 @@ fn text_image(path: &Path) -> TestResult {
 }
 
 fn local_helper() -> Option<PathBuf> {
-    std::env::var_os("MPDFU_TESSERACT")
-        .map(PathBuf::from)
-        .or_else(|| {
-            ["tesseract", "tesseract.exe"].iter().find_map(|name| {
-                let output = Command::new(name).arg("--version").output().ok()?;
-                output.status.success().then(|| PathBuf::from(name))
-            })
-        })
+    if let Some(explicit) = std::env::var_os("MPDFU_TESSERACT") {
+        return Some(PathBuf::from(explicit));
+    }
+    // Resolve a PATH-discovered helper to an absolute file path: helper
+    // validation requires --helper to name a real file, not a bare command.
+    let path_var = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path_var) {
+        for name in ["tesseract", "tesseract.exe"] {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 #[test]
