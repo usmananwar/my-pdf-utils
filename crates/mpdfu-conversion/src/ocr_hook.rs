@@ -153,6 +153,14 @@ impl TempWork {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|err| {
+                    MpdfuError::Io(std::io::Error::new(
+                        err.kind(),
+                        format!("cannot create temporary OCR workspace: {err}"),
+                    ))
+                })?;
+            }
             std::fs::DirBuilder::new()
                 .mode(0o700)
                 .create(&path)
