@@ -88,11 +88,18 @@ pub fn inflate_to_minimum(rect: PageBox, minimum: f64) -> Option<PageBox> {
 
 /// A target rectangle that is safe to serialise: finite in `f64`, still
 /// finite when written as a PDF real (`f32`), and with a positive width and
-/// height.
+/// height that **survives** that conversion.
+///
+/// PDF numbers are 32-bit floats, so a box that is still positive in `f64`
+/// can collapse into a zero-width `/Rect` once both endpoints are rounded
+/// (`1.0` and `1.0000000000000002` are distinct in `f64` but both serialise
+/// as `1.0`). Every write path therefore compares the endpoints the way the
+/// file stores them: endpoints that only differ below `f32` precision are
+/// rejected instead of being written as a degenerate rectangle.
 ///
 /// # Errors
 /// Usage error when the rectangle is non-finite, too large for a PDF real,
-/// or degenerate.
+/// degenerate in `f64`, or collapses at PDF real precision.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -105,6 +112,11 @@ fn checked_target_rect(rect: PageBox) -> Result<PageBox> {
     if !storable || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return Err(usage(
             "annotation rectangle must be finite with a positive width and height",
+        ));
+    }
+    if (rect.x1 as f32) >= (rect.x2 as f32) || (rect.y1 as f32) >= (rect.y2 as f32) {
+        return Err(usage(
+            "annotation rectangle must keep a positive width and height at PDF real precision",
         ));
     }
     Ok(rect)
@@ -1614,16 +1626,10 @@ impl crate::Document {
         } else {
             spec.rect
         };
-        let usable = [rect.x1, rect.y1, rect.x2, rect.y2]
-            .iter()
-            .all(|value| value.is_finite())
-            && rect.width().is_finite()
-            && rect.height().is_finite()
-            && rect.width() > 0.0
-            && rect.height() > 0.0;
-        if !usable {
-            return Err(usage(help_message(spec.kind)));
-        }
+        // Shared with `retarget_annotation` and `update_annotation`: the
+        // stored `/Rect` must stay positive after the PDF real (`f32`)
+        // conversion, not just in `f64`.
+        checked_target_rect(rect)?;
         let id = add_object_checked(&mut self.inner, Object::Dictionary(Dictionary::new()))?;
         let mut dict = Dictionary::new();
         dict.set(b"Type", name("Annot"));
