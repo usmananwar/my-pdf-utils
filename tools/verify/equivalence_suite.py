@@ -72,6 +72,20 @@ TEST_SPECS: list[dict[str, Any]] = [
         "note": "InsertForm job vs CLI dispatch, byte-equal output and inspect result",
     },
     {
+        "name": "compress_preview_and_job_agree_with_the_written_output",
+        "package": "mpdfu-gui",
+        "representative": "compress",
+        "family": "compress",
+        "note": "GUI CompressForm preview and job vs written output; exact size, page count",
+    },
+    {
+        "name": "redact_confirmation_removes_sentinel_and_paints_black",
+        "package": "mpdfu-gui",
+        "representative": "redact",
+        "family": "redact",
+        "note": "GUI RedactForm confirmation/job vs engine removal and opaque render",
+    },
+    {
         "name": "batch_form_and_cli_are_equivalent",
         "package": "mpdfu-gui",
         "representative": "batch",
@@ -91,6 +105,8 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "pages": {"merge", "split", "extract", "rotate", "mix"},
     "forms": {"form"},
     "insert": {"watermark", "header-footer", "page-numbers", "insert", "flatten"},
+    "compress": {"compress"},
+    "redact": {"redact"},
     "batch": {"batch"},
     "global-options": set(),
 }
