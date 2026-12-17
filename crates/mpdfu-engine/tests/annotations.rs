@@ -671,11 +671,25 @@ fn number_of_value(_doc: &lopdf::Document, value: &Object) -> f64 {
     }
 }
 
+/// Every `/<name> gs` operand used by an appearance content stream.
+fn graphics_states_used(content: &str) -> Vec<String> {
+    let tokens: Vec<&str> = content.split_whitespace().collect();
+    tokens
+        .windows(2)
+        .filter(|pair| pair[1] == "gs")
+        .filter_map(|pair| pair[0].strip_prefix('/').map(str::to_owned))
+        .collect()
+}
+
 // i18n-exempt: clippy allow reason, not UI copy.
 #[test]
 #[allow(
     clippy::cast_precision_loss,
     reason = "fixture geometry uses small integers"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one acceptance test asserts every appearance resource and its rendering"
 )]
 fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
@@ -688,21 +702,34 @@ fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
         })?,
     )?;
     let mut doc = Document::open(&input, None)?;
+    // Baseline without annotations: the rendering difference below can only
+    // come from the annotations, not from the fixture text.
+    let baseline = doc.render_page_at_dpi(1, 72.0)?;
     let rect = PageBox {
         x1: 20.0,
         y1: 200.0,
         x2: 140.0,
         y2: 240.0,
     };
+    // Deliberately non-default so a hardcoded 1.0 cannot satisfy the alpha
+    // assertions below.
+    let opacity = 0.35;
     let specs = [
-        AnnotationSpec::new(AnnotationType::Text, 1, rect).with_contents("note"),
-        AnnotationSpec::new(AnnotationType::Stamp, 1, rect).with_text("Draft"),
-        AnnotationSpec::new(AnnotationType::Highlight, 1, rect).with_text("resource phrase"),
+        AnnotationSpec::new(AnnotationType::Text, 1, rect)
+            .with_contents("note")
+            .with_opacity(opacity),
+        AnnotationSpec::new(AnnotationType::Stamp, 1, rect)
+            .with_text("Draft")
+            .with_opacity(opacity),
+        AnnotationSpec::new(AnnotationType::Highlight, 1, rect)
+            .with_text("resource phrase")
+            .with_opacity(opacity),
         AnnotationSpec::new(AnnotationType::Ink, 1, rect)
             .with_color([0.2, 0.3, 0.4])
+            .with_opacity(opacity)
             .with_strokes(vec![vec![(20.0, 200.0), (60.0, 220.0), (140.0, 240.0)]]),
-        AnnotationSpec::new(AnnotationType::Square, 1, rect),
-        AnnotationSpec::new(AnnotationType::Line, 1, rect),
+        AnnotationSpec::new(AnnotationType::Square, 1, rect).with_opacity(opacity),
+        AnnotationSpec::new(AnnotationType::Line, 1, rect).with_opacity(opacity),
     ];
     for spec in &specs {
         doc.add_annotation(spec)?;
@@ -710,13 +737,22 @@ fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
     let output = dir.path().join("resources-out.pdf");
     doc.save(&output)?;
     let bytes = std::fs::read(&output)?;
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("NaN"), "the saved file must not contain NaN");
     let parsed = lopdf::Document::load_mem(&bytes)?;
     let annots = raw_annotations(&bytes)?;
     assert_eq!(annots.len(), specs.len());
     for ann in &annots {
+        let subtype = name_of(ann, b"Subtype").ok_or("annotation without subtype")?;
         let ap = normal_appearance(&parsed, ann).ok_or("missing appearance stream")?;
         let content = String::from_utf8_lossy(&ap.content);
         assert!(content.contains("/Gs0 gs"), "content must use Gs0");
+        // The stream must actually draw something: a path or a filled/stroked
+        // rectangle operator, not just the graphics-state selection.
+        assert!(
+            content.contains(" m") || content.contains(" re"),
+            "{subtype} appearance must draw: {content}"
+        );
         let resources = resolved_dict(
             &parsed,
             ap.dict.get(b"Resources").ok().ok_or("no Resources")?,
@@ -727,18 +763,34 @@ fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
             resources.get(b"ExtGState").ok().ok_or("no ExtGState")?,
         )
         .ok_or("appearance has no ExtGState")?;
+        // Every graphics-state name referenced by the stream must resolve.
+        let used = graphics_states_used(&content);
+        assert!(!used.is_empty(), "{subtype} must select a graphics state");
+        for name in &used {
+            assert!(
+                states.get(name.as_bytes()).is_ok(),
+                "{subtype} uses /{name}, which is missing from /ExtGState"
+            );
+        }
         let gs = states.get(b"Gs0").ok().ok_or("no Gs0")?;
         let gs_dict = resolved_dict(&parsed, gs).ok_or("Gs0 does not resolve")?;
-        let alpha = gs_dict
-            .get(b"CA")
-            .ok()
-            .and_then(|value| match value {
-                Object::Real(v) => Some(f64::from(*v)),
-                Object::Integer(v) => Some(*v as f64),
-                _ => None,
-            })
-            .unwrap_or(f64::NAN);
-        assert!((alpha - 1.0).abs() < 0.001, "Gs0 alpha must match /CA");
+        for key in [b"CA", b"ca"] {
+            let alpha = number_of(&gs_dict, key).unwrap_or(f64::NAN);
+            assert!(
+                (alpha - opacity).abs() < 0.001,
+                "{subtype} Gs0 {} must equal the requested opacity {opacity}, got {alpha}",
+                String::from_utf8_lossy(key)
+            );
+        }
+        let is_markup = matches!(subtype.as_str(), "Highlight" | "Underline" | "StrikeOut");
+        let blend = name_of(&gs_dict, b"BM");
+        if is_markup {
+            assert_eq!(
+                blend.as_deref(),
+                Some("Multiply"),
+                "{subtype} must blend with Multiply"
+            );
+        }
         if content.contains("/Im0 Do") {
             let xobjects =
                 resolved_dict(&parsed, resources.get(b"XObject").ok().ok_or("no XObject")?)
@@ -753,9 +805,21 @@ fn every_appearance_resolves_the_graphics_state_it_uses() -> TestResult<()> {
     }
     let reopened = Document::open(&output, None)?;
     let rendered = reopened.render_page_at_dpi(1, 72.0)?;
+    assert_eq!(
+        baseline.rgba8.len(),
+        rendered.rgba8.len(),
+        "the page must render at the same size"
+    );
+    let changed = baseline
+        .rgba8
+        .iter()
+        .zip(rendered.rgba8.iter())
+        .filter(|(before, after)| before != after)
+        .count();
     assert!(
-        rendered.rgba8.iter().any(|value| *value < 250),
-        "annotations must render"
+        changed > 100,
+        "the annotations must change rendered pixels; only {changed} pixels differ \
+         from the annotation-free baseline (fixture text alone cannot explain them)"
     );
     Ok(())
 }
@@ -1011,5 +1075,254 @@ fn retarget_updates_markup_and_ink_geometry() -> TestResult<()> {
                 && *y <= moved.y2 + 0.01)
     );
     assert!(markup_record.has_appearance && ink_record.has_appearance);
+    Ok(())
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one regression walks straight drags through move, save, and reopen"
+)]
+fn straight_freehand_strokes_retarget_without_nan() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "straight-ink.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let horizontal = vec![(20.0, 300.0), (60.0, 300.0), (110.0, 300.0)];
+    let vertical = vec![(150.0, 100.0), (150.0, 180.0), (150.0, 260.0)];
+    let horizontal_id = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Ink, 1, rect()).with_strokes(vec![horizontal.clone()]),
+    )?;
+    let vertical_id = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Ink, 1, rect()).with_strokes(vec![vertical]),
+    )?;
+    // A drag along one axis must still store a rectangle with positive
+    // dimensions, or move/resize would divide by zero later.
+    for id in [horizontal_id, vertical_id] {
+        let record = doc.annotation(id)?.ok_or("ink missing")?;
+        assert!(
+            record.rect.width() > 0.0 && record.rect.height() > 0.0,
+            "ink /Rect must have positive dimensions, got {:?}",
+            record.rect
+        );
+        assert!(
+            record.rect.width().is_finite() && record.rect.height().is_finite(),
+            "ink /Rect must be finite"
+        );
+    }
+    let horizontal_record = doc.annotation(horizontal_id)?.ok_or("ink missing")?;
+    for (stored, sample) in horizontal_record.ink_points[0]
+        .iter()
+        .zip(horizontal.iter())
+    {
+        assert!((stored.0 - sample.0).abs() < 0.01 && (stored.1 - sample.1).abs() < 0.01);
+    }
+
+    let moved = PageBox {
+        x1: 40.0,
+        y1: 60.0,
+        x2: 140.0,
+        y2: 160.0,
+    };
+    doc.retarget_annotation(horizontal_id, moved)?;
+    doc.retarget_annotation(vertical_id, moved)?;
+
+    let horizontal_record = doc.annotation(horizontal_id)?.ok_or("ink missing")?;
+    assert_eq!(horizontal_record.rect, moved);
+    let ys: Vec<f64> = horizontal_record.ink_points[0]
+        .iter()
+        .map(|(_, y)| *y)
+        .collect();
+    let first_y = ys
+        .first()
+        .copied()
+        .ok_or("horizontal stroke lost its points")?;
+    assert!(
+        ys.iter().all(|y| y.is_finite()),
+        "horizontal y must stay finite"
+    );
+    assert!(
+        ys.iter().all(|y| (y - first_y).abs() < 1.0e-6),
+        "a horizontal stroke must stay collinear after a move"
+    );
+    assert!(
+        horizontal_record
+            .ink_points
+            .iter()
+            .flatten()
+            .all(|(x, y)| *x >= moved.x1 - 0.01
+                && *x <= moved.x2 + 0.01
+                && *y >= moved.y1 - 0.01
+                && *y <= moved.y2 + 0.01),
+        "mapped points must land inside the target rectangle"
+    );
+
+    let vertical_record = doc.annotation(vertical_id)?.ok_or("ink missing")?;
+    assert_eq!(vertical_record.rect, moved);
+    let xs: Vec<f64> = vertical_record.ink_points[0]
+        .iter()
+        .map(|(x, _)| *x)
+        .collect();
+    let first_x = xs
+        .first()
+        .copied()
+        .ok_or("vertical stroke lost its points")?;
+    assert!(
+        xs.iter().all(|x| x.is_finite()),
+        "vertical x must stay finite"
+    );
+    assert!(
+        xs.iter().all(|x| (x - first_x).abs() < 1.0e-6),
+        "a vertical stroke must stay collinear after a move"
+    );
+
+    let output = dir.path().join("straight-ink-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("NaN"), "the saved file must not contain NaN");
+    assert!(
+        !text.contains("Infinity"),
+        "the saved file must not contain infinity"
+    );
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let mut ink_annotations = 0;
+    for annot in raw_annotations(&bytes)? {
+        if name_of(&annot, b"Subtype").as_deref() != Some("Ink") {
+            continue;
+        }
+        ink_annotations += 1;
+        let rect_values = array_of(&annot, b"Rect").ok_or("ink /Rect missing")?;
+        assert_eq!(rect_values.len(), 4);
+        let coords: Vec<f64> = rect_values
+            .iter()
+            .map(|value| number_of_value(&parsed, value))
+            .collect();
+        assert!(
+            coords.iter().all(|value| value.is_finite()),
+            "/Rect must be finite"
+        );
+        let width = coords[2] - coords[0];
+        let height = coords[3] - coords[1];
+        assert!(width > 0.0 && height > 0.0, "/Rect must stay positive");
+        let ink_list = array_of(&annot, b"InkList").ok_or("missing /InkList")?;
+        for stroke in ink_list {
+            let items = stroke.as_array().map_err(|_| "stroke is not an array")?;
+            assert!(!items.is_empty(), "stroke must keep its points");
+            for value in items {
+                assert!(
+                    number_of_value(&parsed, value).is_finite(),
+                    "InkList values must be finite"
+                );
+            }
+        }
+        let ap = normal_appearance(&parsed, &annot).ok_or("missing appearance")?;
+        let content = String::from_utf8_lossy(&ap.content);
+        assert!(!content.contains("NaN"), "appearance must stay finite");
+    }
+    assert_eq!(ink_annotations, 2, "both straight strokes must be saved");
+
+    let reopened = Document::open(&output, None)?;
+    for record in reopened.annotation_inventory(&AnnotationFilter::new())? {
+        assert!(record.rect.width() > 0.0 && record.rect.height() > 0.0);
+        assert!(
+            record
+                .ink_points
+                .iter()
+                .flatten()
+                .all(|(x, y)| x.is_finite() && y.is_finite())
+        );
+    }
+    let rendered = reopened.render_page_at_dpi(1, 72.0)?;
+    assert!(
+        !rendered.rgba8.is_empty() && rendered.width_px > 0 && rendered.height_px > 0,
+        "the reopened document must still render"
+    );
+    Ok(())
+}
+
+#[test]
+fn zero_length_line_endpoints_stay_finite_through_retarget() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "point-line.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+    let line_id = doc.add_annotation(
+        &AnnotationSpec::new(AnnotationType::Line, 1, rect())
+            .with_line_endpoints((60.0, 210.0), (60.0, 210.0))
+            .with_line_ends(LineEnding::None, LineEnding::OpenArrow),
+    )?;
+    let record = doc.annotation(line_id)?.ok_or("line missing")?;
+    assert_eq!(record.line_endpoints.len(), 2);
+    let moved = PageBox {
+        x1: 40.0,
+        y1: 60.0,
+        x2: 140.0,
+        y2: 160.0,
+    };
+    doc.retarget_annotation(line_id, moved)?;
+    let record = doc.annotation(line_id)?.ok_or("line missing")?;
+    assert_eq!(record.rect, moved);
+    assert_eq!(record.line_endpoints.len(), 2);
+    let ((start_x, start_y), (end_x, end_y)) = (record.line_endpoints[0], record.line_endpoints[1]);
+    assert!(start_x.is_finite() && start_y.is_finite());
+    assert!(end_x.is_finite() && end_y.is_finite());
+    assert!(
+        (start_x - end_x).abs() < 1.0e-6 && (start_y - end_y).abs() < 1.0e-6,
+        "a zero-length line must stay zero-length"
+    );
+    assert!(
+        start_x >= moved.x1 - 0.01
+            && start_x <= moved.x2 + 0.01
+            && start_y >= moved.y1 - 0.01
+            && start_y <= moved.y2 + 0.01,
+        "endpoints must land inside the target rectangle"
+    );
+
+    let output = dir.path().join("point-line-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("NaN"), "the saved file must not contain NaN");
+    assert!(
+        !text.contains("Infinity"),
+        "the saved file must not contain infinity"
+    );
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let annot = raw_annotations(&bytes)?
+        .into_iter()
+        .find(|dict| name_of(dict, b"Subtype").as_deref() == Some("Line"))
+        .ok_or("line annotation missing")?;
+    let endpoints = array_of(&annot, b"L").ok_or("missing /L")?;
+    assert_eq!(endpoints.len(), 4);
+    for value in endpoints {
+        assert!(
+            number_of_value(&parsed, value).is_finite(),
+            "/L must stay finite"
+        );
+    }
+    let ap = normal_appearance(&parsed, &annot).ok_or("missing appearance")?;
+    let content = String::from_utf8_lossy(&ap.content);
+    assert!(!content.contains("NaN"), "appearance must stay finite");
+    let reopened = Document::open(&output, None)?;
+    let record = reopened.annotation(line_id)?.ok_or("line lost on save")?;
+    assert!(
+        record
+            .line_endpoints
+            .iter()
+            .all(|(x, y)| x.is_finite() && y.is_finite())
+    );
     Ok(())
 }

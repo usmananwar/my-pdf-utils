@@ -33,6 +33,124 @@ fn usage(message: impl Into<String>) -> MpdfuError {
     MpdfuError::usage(message)
 }
 
+/// Smallest extent (points) an annotation rectangle keeps on either axis.
+///
+/// A perfectly horizontal or vertical freehand drag yields bounds with zero
+/// height or width. Such bounds are inflated symmetrically around their
+/// centre to this minimum so `/Rect` always carries a positive width and
+/// height and later move/resize math has a safe denominator. The stroke
+/// points themselves are never moved by the inflation.
+pub const MIN_ANNOTATION_EXTENT: f64 = 1.0;
+
+/// Grow `rect` along each axis until the span is at least `minimum` points,
+/// keeping the centre fixed. Stroke points are unaffected: only the bounds
+/// widen. A perfectly horizontal or vertical freehand drag therefore still
+/// produces a rectangle with positive width and height.
+///
+/// Returns `None` when any coordinate or resulting span is not finite (or
+/// when a span is negative, i.e. an inverted box), so callers report a
+/// usage error instead of writing a non-finite `/Rect`. Zero spans are
+/// allowed: they are exactly the degenerate case this function repairs.
+#[must_use]
+pub fn inflate_to_minimum(rect: PageBox, minimum: f64) -> Option<PageBox> {
+    if !minimum.is_finite() || minimum <= 0.0 {
+        return None;
+    }
+    let width = rect.x2 - rect.x1;
+    let height = rect.y2 - rect.y1;
+    if !rect.x1.is_finite()
+        || !rect.y1.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width < 0.0
+        || height < 0.0
+    {
+        return None;
+    }
+    let grow = |low: f64, span: f64| {
+        if span >= minimum {
+            (low, span)
+        } else {
+            let centre = low + span / 2.0;
+            let half = minimum / 2.0;
+            (centre - half, minimum)
+        }
+    };
+    let (x1, width) = grow(rect.x1, width);
+    let (y1, height) = grow(rect.y1, height);
+    Some(PageBox {
+        x1,
+        y1,
+        x2: x1 + width,
+        y2: y1 + height,
+    })
+}
+
+/// A target rectangle that is safe to serialise: finite in `f64`, still
+/// finite when written as a PDF real (`f32`), and with a positive width and
+/// height.
+///
+/// # Errors
+/// Usage error when the rectangle is non-finite, too large for a PDF real,
+/// or degenerate.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "PDF real objects are 32-bit floats by definition"
+)]
+fn checked_target_rect(rect: PageBox) -> Result<PageBox> {
+    let storable = [rect.x1, rect.y1, rect.x2, rect.y2]
+        .iter()
+        .all(|value| value.is_finite() && (*value as f32).is_finite());
+    if !storable || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return Err(usage(
+            "annotation rectangle must be finite with a positive width and height",
+        ));
+    }
+    Ok(rect)
+}
+
+/// The `(origin, scale)` pair that maps one axis of stored annotation
+/// geometry into a target rectangle.
+///
+/// A degenerate source span (zero, inverted, or non-finite) falls back to
+/// translation instead of dividing by zero: the source origin is kept with a
+/// scale of `1.0`, or the target origin is used when the source origin is
+/// not finite either. This keeps `/Rect`, `/InkList`, `/QuadPoints`,
+/// `/Vertices`, `/L` and the appearance stream free of NaN and infinity.
+fn axis_mapping(source: f64, source_span: f64, target: f64, target_span: f64) -> (f64, f64) {
+    if source.is_finite() && source_span.is_finite() && source_span > 0.0 {
+        let scale = target_span / source_span;
+        if scale.is_finite() && scale > 0.0 {
+            return (source, scale);
+        }
+    }
+    if source.is_finite() && source_span.is_finite() {
+        (source, 1.0)
+    } else {
+        (target, 1.0)
+    }
+}
+
+/// The value written for a mapped coordinate: the number itself when it
+/// survives the PDF real (`f32`) conversion, otherwise `fallback`.
+///
+/// This is the last guard before `/Rect`, `/InkList`, `/QuadPoints`,
+/// `/Vertices`, `/L` and the appearance stream are written, so no NaN or
+/// infinity can reach the file.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "PDF real objects are 32-bit floats by definition"
+)]
+fn pdf_real_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() && (value as f32).is_finite() {
+        value
+    } else {
+        fallback
+    }
+}
+
 /// The kind of annotation stored in a PDF, including the whiteout marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum AnnotationType {
@@ -1481,16 +1599,29 @@ impl crate::Document {
                 ys.push(*y);
             }
             let pad = spec.width.max(2.0);
-            PageBox {
+            let bounds = PageBox {
                 x1: xs.iter().copied().fold(f64::INFINITY, f64::min) - pad,
                 y1: ys.iter().copied().fold(f64::INFINITY, f64::min) - pad,
                 x2: xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) + pad,
                 y2: ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) + pad,
-            }
+            };
+            // A perfectly horizontal or vertical drag has a zero span on one
+            // axis; pad first, then inflate to the documented minimum so the
+            // stored `/Rect` always has positive dimensions (the stroke
+            // points are kept exactly as drawn).
+            inflate_to_minimum(bounds, MIN_ANNOTATION_EXTENT)
+                .ok_or_else(|| usage(help_message(spec.kind)))?
         } else {
             spec.rect
         };
-        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        let usable = [rect.x1, rect.y1, rect.x2, rect.y2]
+            .iter()
+            .all(|value| value.is_finite())
+            && rect.width().is_finite()
+            && rect.height().is_finite()
+            && rect.width() > 0.0
+            && rect.height() > 0.0;
+        if !usable {
             return Err(usage(help_message(spec.kind)));
         }
         let id = add_object_checked(&mut self.inner, Object::Dictionary(Dictionary::new()))?;
@@ -1831,17 +1962,7 @@ impl crate::Document {
             return Err(usage("annotation edit needs at least one changed field"));
         }
         if let Some(rect) = patch.rect {
-            if ![rect.x1, rect.y1, rect.x2, rect.y2]
-                .iter()
-                .all(|value| value.is_finite())
-            {
-                return Err(usage("annotation rectangle coordinates must be finite"));
-            }
-            if rect.width() <= 0.0 || rect.height() <= 0.0 {
-                return Err(usage(
-                    "annotation rectangle needs a positive width and height",
-                ));
-            }
+            checked_target_rect(rect)?;
         }
         for color in [patch.color, patch.fill].into_iter().flatten() {
             for component in color {
@@ -1950,29 +2071,32 @@ impl crate::Document {
     /// stored image `XObject`; the viewer rescales the appearance to the new
     /// rectangle as required by the PDF specification.
     ///
+    /// Degenerate source geometry is handled without dividing by zero: an
+    /// axis whose stored `/Rect` dimension is zero maps by translation into
+    /// the target rectangle (and non-finite source coordinates leave the
+    /// point unchanged), and every written number is checked to stay finite,
+    /// so `/Rect`, `/InkList`, `/QuadPoints`, `/Vertices`, `/L` and the
+    /// appearance stream can never contain NaN or infinity.
+    ///
     /// # Errors
     /// Usage error for an unknown handle, a non-finite or degenerate target
     /// rectangle, or a snapshot/appearance failure.
     pub fn retarget_annotation(&mut self, id: AnnotationId, rect: PageBox) -> Result<()> {
-        if ![rect.x1, rect.y1, rect.x2, rect.y2]
-            .iter()
-            .all(|value| value.is_finite())
-            || rect.width() <= 0.0
-            || rect.height() <= 0.0
-        {
-            return Err(usage(
-                "annotation rectangle must be finite with a positive width and height",
-            ));
-        }
+        let rect = checked_target_rect(rect)?;
         let record = self
             .annotation(id)?
             .ok_or_else(|| usage("annotation was not found"))?;
-        let scale_x = rect.width() / record.rect.width();
-        let scale_y = rect.height() / record.rect.height();
+        let source = record.rect;
+        let source_width = source.x2 - source.x1;
+        let source_height = source.y2 - source.y1;
+        // Each axis maps independently; degenerate dimensions translate
+        // instead of dividing by zero (see `axis_mapping`).
+        let (base_x, scale_x) = axis_mapping(source.x1, source_width, rect.x1, rect.width());
+        let (base_y, scale_y) = axis_mapping(source.y1, source_height, rect.y1, rect.height());
         let map = |point: (f64, f64)| {
             (
-                rect.x1 + (point.0 - record.rect.x1) * scale_x,
-                rect.y1 + (point.1 - record.rect.y1) * scale_y,
+                pdf_real_or(rect.x1 + (point.0 - base_x) * scale_x, rect.x1),
+                pdf_real_or(rect.y1 + (point.1 - base_y) * scale_y, rect.y1),
             )
         };
         let line_endpoints: Vec<(f64, f64)> =
@@ -2293,5 +2417,181 @@ mod tests {
         };
         assert_eq!(id.object_number(), 7);
         assert_eq!(id.generation_number(), 0);
+    }
+
+    fn set_rect_values(
+        doc: &mut Document,
+        object_id: lopdf::ObjectId,
+        values: [f32; 4],
+    ) -> TestResult<()> {
+        let object = doc
+            .inner
+            .objects
+            .get_mut(&object_id)
+            .ok_or("annotation object missing")?;
+        let dict = object
+            .as_dict_mut()
+            .map_err(|_| "annotation object is not a dictionary")?;
+        dict.set(
+            b"Rect",
+            lopdf::Object::Array(values.iter().map(|v| lopdf::Object::Real(*v)).collect()),
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression covers the zero-height, zero-size, and non-finite source cases"
+    )]
+    fn retarget_maps_degenerate_source_geometry_without_nan() -> TestResult<()> {
+        let mut doc = Document::open_from_bytes(&fixture(1), None)?;
+        let rect = PageBox {
+            x1: 10.0,
+            y1: 690.0,
+            x2: 120.0,
+            y2: 715.0,
+        };
+        let stroke = vec![(20.0, 700.0), (60.0, 705.0), (110.0, 700.0)];
+        let id = doc.add_annotation(
+            &AnnotationSpec::new(AnnotationType::Ink, 1, rect).with_strokes(vec![stroke.clone()]),
+        )?;
+        let object_id = id.to_object_id();
+
+        // Phase 1: a zero-height `/Rect` (a perfectly horizontal drag).
+        set_rect_values(&mut doc, object_id, [20.0, 700.0, 110.0, 700.0])?;
+        let moved = PageBox {
+            x1: 40.0,
+            y1: 600.0,
+            x2: 140.0,
+            y2: 650.0,
+        };
+        doc.retarget_annotation(id, moved)?;
+        let record = doc.annotation(id)?.ok_or("annotation missing")?;
+        assert_eq!(record.rect, moved);
+        assert!(record.rect.width() > 0.0 && record.rect.height() > 0.0);
+        assert_eq!(record.ink_points.len(), 1);
+        assert_eq!(record.ink_points[0].len(), stroke.len());
+        for (index, (x, y)) in record.ink_points[0].iter().enumerate() {
+            let (source_x, source_y) = stroke[index];
+            // The horizontal axis scales; the zero-height axis maps by
+            // translation instead of dividing by zero.
+            let expected_x = moved.x1 + (source_x - 20.0) * (moved.width() / 90.0);
+            let expected_y = moved.y1 + (source_y - 700.0);
+            assert!((x - expected_x).abs() < 0.01, "x {x} != {expected_x}");
+            assert!((y - expected_y).abs() < 0.01, "y {y} != {expected_y}");
+        }
+
+        // Phase 2: a zero width and height (as if `/Rect` were missing).
+        set_rect_values(&mut doc, object_id, [50.0, 700.0, 50.0, 700.0])?;
+        let resized = PageBox {
+            x1: 10.0,
+            y1: 500.0,
+            x2: 60.0,
+            y2: 540.0,
+        };
+        doc.retarget_annotation(id, resized)?;
+        let record = doc.annotation(id)?.ok_or("annotation missing")?;
+        assert_eq!(record.rect, resized);
+        assert!(
+            record
+                .ink_points
+                .iter()
+                .flatten()
+                .all(|(x, y)| x.is_finite() && y.is_finite())
+        );
+
+        // Phase 3: non-finite source coordinates normalise to identity.
+        set_rect_values(&mut doc, object_id, [f32::NAN, 700.0, 110.0, f32::NAN])?;
+        let final_rect = PageBox {
+            x1: 30.0,
+            y1: 400.0,
+            x2: 90.0,
+            y2: 430.0,
+        };
+        doc.retarget_annotation(id, final_rect)?;
+        let record = doc.annotation(id)?.ok_or("annotation missing")?;
+        assert_eq!(record.rect, final_rect);
+        assert!(
+            record
+                .ink_points
+                .iter()
+                .flatten()
+                .all(|(x, y)| x.is_finite() && y.is_finite())
+        );
+
+        // Nothing non-finite may reach the serialised file.
+        let bytes = doc.to_bytes()?;
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("NaN"), "no NaN may reach the file");
+        assert!(!text.contains("Infinity"), "no infinity may reach the file");
+        let parsed = lopdf::Document::load_mem(&bytes)?;
+        let annot = parsed
+            .objects
+            .get(&object_id)
+            .and_then(|object| object.as_dict().ok())
+            .ok_or("annotation object missing after save")?;
+        let stored_rect = annot
+            .get(b"Rect")
+            .ok()
+            .and_then(|value| value.as_array().ok())
+            .ok_or("no /Rect")?;
+        assert_eq!(stored_rect.len(), 4);
+        for value in stored_rect {
+            match value {
+                lopdf::Object::Real(v) => assert!(v.is_finite(), "non-finite /Rect value"),
+                lopdf::Object::Integer(_) => {}
+                other => return Err(format!("unexpected /Rect value {other:?}").into()),
+            }
+        }
+        let ink_list = annot
+            .get(b"InkList")
+            .ok()
+            .and_then(|value| value.as_array().ok())
+            .ok_or("no /InkList")?;
+        for stroke_values in ink_list {
+            let items = stroke_values
+                .as_array()
+                .map_err(|_| "InkList stroke is not an array")?;
+            for value in items {
+                match value {
+                    lopdf::Object::Real(v) => assert!(v.is_finite(), "non-finite /InkList value"),
+                    lopdf::Object::Integer(_) => {}
+                    other => return Err(format!("unexpected /InkList value {other:?}").into()),
+                }
+            }
+        }
+        let ap = annot
+            .get(b"AP")
+            .ok()
+            .and_then(|value| value.as_dict().ok())
+            .ok_or("no /AP")?;
+        let normal_id = ap
+            .get(b"N")
+            .ok()
+            .and_then(|value| value.as_reference().ok())
+            .ok_or("no normal appearance reference")?;
+        let stream = parsed
+            .objects
+            .get(&normal_id)
+            .and_then(|object| object.as_stream().ok())
+            .ok_or("normal appearance is not a stream")?;
+        let content = String::from_utf8_lossy(&stream.content);
+        assert!(
+            !content.contains("NaN"),
+            "appearance contains NaN: {content}"
+        );
+
+        let reopened = Document::open_from_bytes(&bytes, None)?;
+        let record = reopened.annotation(id)?.ok_or("annotation lost")?;
+        assert_eq!(record.rect, final_rect);
+        assert!(
+            record
+                .ink_points
+                .iter()
+                .flatten()
+                .all(|(x, y)| x.is_finite() && y.is_finite())
+        );
+        Ok(())
     }
 }

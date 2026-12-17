@@ -94,7 +94,7 @@ mod page_ops;
 
 pub use annotations::{
     AnnotationFilter, AnnotationId, AnnotationPatch, AnnotationRecord, AnnotationSpec,
-    AnnotationType, LineEnding, count_by_kind,
+    AnnotationType, LineEnding, MIN_ANNOTATION_EXTENT, count_by_kind, inflate_to_minimum,
 };
 pub use compress::{
     CompressionPreview, CompressionProfile, CompressionSummary, compress_document,
