@@ -2641,4 +2641,366 @@ mod tests {
         );
         Ok(())
     }
+
+    /// One labelled control of the headless AccessKit tree.
+    #[derive(Debug)]
+    struct Control {
+        name: String,
+        role: egui::accesskit::Role,
+        toggled: Option<egui::accesskit::Toggled>,
+    }
+
+    /// Every labelled control after a few deterministic headless frames.
+    fn accessible_controls(workspace: &mut AnnotateWorkspace, steps: usize) -> Vec<Control> {
+        let (nodes, _) = accesskit_frames(workspace, steps);
+        nodes
+            .into_iter()
+            .filter_map(|(_, node)| {
+                Some(Control {
+                    name: node.label()?.to_owned(),
+                    role: node.role(),
+                    toggled: node.toggled(),
+                })
+            })
+            .collect()
+    }
+
+    fn assert_named_role(
+        controls: &[Control],
+        name: &str,
+        role: egui::accesskit::Role,
+        what: &str,
+    ) {
+        assert!(
+            controls
+                .iter()
+                .any(|control| control.name == name && control.role == role),
+            "{what} must expose {name:?} as {role:?}; controls: {controls:?}"
+        );
+    }
+
+    fn assert_absent(controls: &[Control], name: &str, what: &str) {
+        assert!(
+            controls.iter().all(|control| control.name != name),
+            "{what} must not expose {name:?}; controls: {controls:?}"
+        );
+    }
+
+    /// The selected state comes from the workspace's own `widget_info`, so a
+    /// removed label or selection flag fails here even when egui would still
+    /// publish the widget's text.
+    fn assert_toggled(
+        controls: &[Control],
+        name: &str,
+        toggled: egui::accesskit::Toggled,
+        what: &str,
+    ) {
+        assert!(
+            controls
+                .iter()
+                .any(|control| { control.name == name && control.toggled == Some(toggled) }),
+            "{what} must expose {name:?} as {toggled:?}; controls: {controls:?}"
+        );
+    }
+
+    fn assert_spinbutton(controls: &[Control], name: &str, what: &str) {
+        assert_named_role(controls, name, egui::accesskit::Role::SpinButton, what);
+    }
+
+    fn assert_text_input(controls: &[Control], name: &str, what: &str) {
+        assert_named_role(controls, name, egui::accesskit::Role::TextInput, what);
+    }
+
+    fn assert_button(controls: &[Control], name: &str, what: &str) {
+        assert_named_role(controls, name, egui::accesskit::Role::Button, what);
+    }
+
+    fn assert_check_box(controls: &[Control], name: &str, what: &str) {
+        assert_named_role(controls, name, egui::accesskit::Role::CheckBox, what);
+    }
+
+    fn assert_combo_box(controls: &[Control], name: &str, what: &str) {
+        assert_named_role(controls, name, egui::accesskit::Role::ComboBox, what);
+    }
+
+    fn channel_names(label: &str) -> Vec<String> {
+        ["R", "G", "B"]
+            .iter()
+            .map(|suffix| format!("{label} {suffix}"))
+            .collect()
+    }
+
+    /// Every conditional annotate control keeps its accessible name and role:
+    /// the stamp modes and their inputs, the colour rows, opacity/width,
+    /// page/zoom, the edit and geometry rows, the inventory filters, and the
+    /// action buttons and checkboxes.
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts the accessible names of every conditional annotate control"
+    )]
+    fn stamp_modes_and_conditional_controls_expose_accessible_names() -> GuiTestResult<()> {
+        let (_dir, mut workspace) = workspace()?;
+        // One inventory row so the edit, geometry, jump, and delete controls
+        // are on screen.
+        workspace.form.tool = AnnotationTool::Note;
+        workspace.form.contents = "Row".to_owned();
+        workspace.add();
+        assert!(
+            workspace.error.is_none(),
+            "add failed: {:?}",
+            workspace.error
+        );
+        assert_eq!(workspace.inventory().len(), 1);
+        let record = &workspace.inventory()[0];
+        let entry_label = t_args(
+            TextId::ANNOT_ENTRY,
+            &[
+                ("kind", &kind_label(record.kind)),
+                ("page", &record.page.to_string()),
+                ("author", &record.author.clone().unwrap_or_default()),
+                ("date", &record.modified.clone().unwrap_or_default()),
+                ("summary", &record.summary),
+            ],
+        );
+
+        // Always-visible placement, property, filter, and action controls.
+        let note = accessible_controls(&mut workspace, 2);
+        for label in [
+            t(TextId::ANNOT_PAGE),
+            t(TextId::ANNOT_ZOOM),
+            t(TextId::ANNOT_OPACITY),
+            t(TextId::ANNOT_WIDTH),
+            t(TextId::ANNOT_FILTER_PAGE),
+        ] {
+            assert_spinbutton(&note, label, "the placement/filter row");
+        }
+        for label in [
+            t(TextId::ANNOT_AUTHOR),
+            t(TextId::ANNOT_CONTENTS),
+            t(TextId::ANNOT_EDIT_CONTENTS),
+            t(TextId::ANNOT_FILTER_AUTHOR),
+        ] {
+            assert_text_input(&note, label, "the property/filter row");
+        }
+        for label in [
+            t(TextId::ANNOT_UNDO),
+            t(TextId::ANNOT_REDO),
+            t(TextId::COMMON_CLEAR),
+            t(TextId::ANNOT_EXPORT),
+            t(TextId::ANNOT_APPLY_WHITEOUT),
+            t(TextId::COMPARE_PAGE_PREV),
+            t(TextId::COMPARE_PAGE_NEXT),
+        ] {
+            assert_button(&note, label, "the annotate action row");
+        }
+        for label in [
+            t(TextId::ANNOT_WHITEOUT_CONFIRM),
+            t(TextId::ANNOT_OVERWRITE),
+            t(TextId::ANNOT_DRY_RUN),
+        ] {
+            assert_check_box(&note, label, "the confirmation/output row");
+        }
+        // The colour row is named per channel, not just by its heading.
+        for channel in channel_names(t(TextId::ANNOT_COLOR)) {
+            assert_spinbutton(&note, &channel, "the colour row");
+        }
+        assert_absent(&note, &format!("{} R", t(TextId::ANNOT_FILL)), "a note");
+        // The selected tool and the selected inventory row publish their
+        // selection through the workspace's own widget info.
+        assert_toggled(
+            &note,
+            t(tool_label(AnnotationTool::Note)),
+            egui::accesskit::Toggled::True,
+            "the tool palette",
+        );
+        assert_toggled(
+            &note,
+            &entry_label,
+            egui::accesskit::Toggled::True,
+            "the inventory list",
+        );
+
+        // Stamp tool: all three modes and the built-in label selector.
+        workspace.form.tool = AnnotationTool::Stamp;
+        workspace.form.stamp_mode = StampMode::BuiltIn;
+        let built_in = accessible_controls(&mut workspace, 2);
+        for mode in [
+            StampMode::BuiltIn,
+            StampMode::CustomText,
+            StampMode::CustomImage,
+        ] {
+            assert_button(
+                &built_in,
+                t(stamp_mode_label(mode)),
+                "the stamp mode selector",
+            );
+        }
+        assert_toggled(
+            &built_in,
+            t(stamp_mode_label(StampMode::BuiltIn)),
+            egui::accesskit::Toggled::True,
+            "the stamp mode selector",
+        );
+        assert_toggled(
+            &built_in,
+            t(stamp_mode_label(StampMode::CustomText)),
+            egui::accesskit::Toggled::False,
+            "the stamp mode selector",
+        );
+        assert_toggled(
+            &built_in,
+            t(stamp_mode_label(StampMode::CustomImage)),
+            egui::accesskit::Toggled::False,
+            "the stamp mode selector",
+        );
+        assert_toggled(
+            &built_in,
+            t(tool_label(AnnotationTool::Stamp)),
+            egui::accesskit::Toggled::True,
+            "the tool palette",
+        );
+        assert_combo_box(
+            &built_in,
+            t(TextId::ANNOT_STAMP_LABEL),
+            "the built-in stamp row",
+        );
+        assert_absent(
+            &built_in,
+            t(TextId::ANNOT_STAMP_TEXT),
+            "the built-in stamp row",
+        );
+        assert_absent(
+            &built_in,
+            t(TextId::ANNOT_IMAGE_PATH),
+            "the built-in stamp row",
+        );
+
+        // Custom text stamps swap in their own field.
+        workspace.form.stamp_mode = StampMode::CustomText;
+        let custom_text = accessible_controls(&mut workspace, 2);
+        assert_text_input(
+            &custom_text,
+            t(TextId::ANNOT_STAMP_TEXT),
+            "the custom text stamp row",
+        );
+        assert_toggled(
+            &custom_text,
+            t(stamp_mode_label(StampMode::CustomText)),
+            egui::accesskit::Toggled::True,
+            "the stamp mode selector",
+        );
+        assert_absent(
+            &custom_text,
+            t(TextId::ANNOT_STAMP_LABEL),
+            "the custom text stamp row",
+        );
+        assert_absent(
+            &custom_text,
+            t(TextId::ANNOT_IMAGE_PATH),
+            "the custom text stamp row",
+        );
+
+        // Custom image stamps swap in the local path field.
+        workspace.form.stamp_mode = StampMode::CustomImage;
+        let custom_image = accessible_controls(&mut workspace, 2);
+        assert_text_input(
+            &custom_image,
+            t(TextId::ANNOT_IMAGE_PATH),
+            "the custom image stamp row",
+        );
+        assert_absent(
+            &custom_image,
+            t(TextId::ANNOT_STAMP_LABEL),
+            "the custom image stamp row",
+        );
+        assert_absent(
+            &custom_image,
+            t(TextId::ANNOT_STAMP_TEXT),
+            "the custom image stamp row",
+        );
+
+        // Shapes add the fill colour row next to the stroke colour row.
+        workspace.form.tool = AnnotationTool::Rectangle;
+        let shape = accessible_controls(&mut workspace, 2);
+        for channel in channel_names(t(TextId::ANNOT_COLOR)) {
+            assert_spinbutton(&shape, &channel, "the shape colour row");
+        }
+        for channel in channel_names(t(TextId::ANNOT_FILL)) {
+            assert_spinbutton(&shape, &channel, "the shape fill row");
+        }
+        assert_absent(&shape, t(TextId::ANNOT_STAMP_TEXT), "the shape row");
+
+        // Whiteout hides both colour rows entirely.
+        workspace.form.tool = AnnotationTool::Whiteout;
+        let whiteout = accessible_controls(&mut workspace, 2);
+        for channel in channel_names(t(TextId::ANNOT_COLOR)) {
+            assert_absent(&whiteout, &channel, "the whiteout row");
+        }
+        for channel in channel_names(t(TextId::ANNOT_FILL)) {
+            assert_absent(&whiteout, &channel, "the whiteout row");
+        }
+        assert_check_box(
+            &whiteout,
+            t(TextId::ANNOT_WHITEOUT_CONFIRM),
+            "the whiteout row",
+        );
+        Ok(())
+    }
+
+    /// Geometry that is positive in `f64` but collapses at PDF real (`f32`)
+    /// precision is rejected by every placement path instead of being stored
+    /// as a zero-width `/Rect`.
+    #[test]
+    fn sub_precision_geometry_is_rejected_and_leaves_the_annotation_intact() -> GuiTestResult<()> {
+        let (_dir, mut workspace) = workspace()?;
+        workspace.form.tool = AnnotationTool::Rectangle;
+        workspace.form.x = 1.0;
+        workspace.form.y = 100.0;
+        workspace.form.w = 120.0;
+        workspace.form.h = 40.0;
+        workspace.add();
+        assert!(
+            workspace.error.is_none(),
+            "add failed: {:?}",
+            workspace.error
+        );
+        let id = workspace.selected().ok_or("no selection")?;
+        let before = workspace
+            .annotation_exists(id)
+            .ok_or("square missing")?
+            .rect;
+        assert!(before.width() > 0.0);
+
+        // Move/resize: a width that collapses once written as a PDF real.
+        workspace.form.edit_x = 1.0;
+        workspace.form.edit_y = 100.0;
+        workspace.form.edit_w = f64::EPSILON;
+        workspace.form.edit_h = 40.0;
+        workspace.apply_geometry();
+        assert!(
+            workspace.error.is_some(),
+            "sub-precision geometry must be rejected"
+        );
+        assert_eq!(
+            workspace.annotation_exists(id).map(|record| record.rect),
+            Some(before),
+            "a rejected move/resize must leave the stored rectangle untouched"
+        );
+
+        // Placement: the same collapse writes no annotation at all.
+        let count = workspace.inventory().len();
+        workspace.form.x = 1.0;
+        workspace.form.y = 100.0;
+        workspace.form.w = f64::EPSILON;
+        workspace.form.h = 40.0;
+        workspace.add();
+        assert!(
+            workspace.error.is_some(),
+            "a sub-precision placement must be rejected"
+        );
+        assert_eq!(workspace.inventory().len(), count);
+        Ok(())
+    }
 }
