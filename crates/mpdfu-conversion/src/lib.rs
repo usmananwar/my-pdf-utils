@@ -24,7 +24,7 @@ pub use image2pdf::{
     BuiltImagePdf, ConversionObserver, FitMode, Image2PdfForm, Image2PdfOutcome, Image2PdfTask,
     ImageLayout, Limits, NoOcr, NoopConversionObserver, OcrAssistant, OcrRequest, OcrRun,
     OrderMode, PageOrientation, PagePlacement, PageSizeOption, build_document, build_document_with,
-    build_document_with_limits,
+    build_document_with_limits, image_page_count,
 };
 pub use ocr_hook::CliOcrAssistant;
 pub use printer::{

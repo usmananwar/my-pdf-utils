@@ -94,13 +94,16 @@ The Create screen (Convert domain) has two keyboard-reachable panels:
 - **Image to PDF** — type a local image path into the entry field and choose
   **Add file**, then remove/reorder entries; page size, orientation, margin,
   placement, ordering, OCR toggle/language/helper/tessdata, output path and
-  directory, overwrite and dry run, plus a **settings summary** (page count,
-  size, orientation and placement). It is a summary, not a rendered thumbnail.
+  directory, overwrite and dry run. **Refresh preview** shows a real scaled
+  thumbnail of the first image plus a page-count summary (multi-page TIFF
+  frames are counted from container metadata, not assumed) and the chosen
+  size/orientation/placement.
 - **Scanner** — backend/device selection, settings (including page size),
   multi-page collection, device refresh, output name/directory, **Save
-  settings**, and a captured-page text summary after a run (page count and
-  placed-page geometry records). No image thumbnail is rendered in this build;
-  the summary is deliberately labelled as such.
+  settings**, and after a run a real thumbnail of the first captured page
+  (retained as a small PNG before the capture workspace is removed) plus a
+  text summary of page count and placed-page geometry. For large or many-page
+  scans only the first page is previewed, deliberately.
 
 Both panels run on the shared `JobManager`: progress is streamed per image,
 page and capture stage, and the cancel flag is passed into the controllers so
@@ -122,10 +125,13 @@ probe. Every visible string comes from `en.json` through `TextId`.
   `docs/ocr.md`. Searchable text is best effort on non-English pages.
 - Scanning depends on a real local helper and device. No download, network, or
   virtual scanner is ever used, and no hardware result is claimed by CI.
-- Page size: WIA sets `WIA_DPS_PAGE_SIZE` where the driver supports A4/Letter;
+- Page size: WIA sets the selected item’s `WIA_IPS_PAGE_SIZE` where the driver
+  supports A4/Letter;
   Image Capture sets the feeder document type where the unit reports it. SANE
   has no portable page-size option, so there the requested size is applied to
-  PDF page geometry only. Every adapter reports unsupported settings as a
-  warning line rather than silently ignoring them.
-- Helper scripts are syntax-checked in CI; functional scanning needs hardware
-  and is a manual release gate (see `tools/create/README.md`).
+  PDF page geometry only. Every adapter emits `SETTING|...` notices for
+  unsupported settings; these are surfaced as warnings in human and JSON
+  CLI output and in the GUI result, not silently discarded.
+- Helper scripts are parse-checked (Windows) and type-checked (macOS) in CI;
+  functional scanning needs hardware and is a manual release gate (see
+  `tools/create/README.md`).

@@ -260,7 +260,7 @@ pub fn execute_task(
         ));
     }
 
-    let helper = Helper::resolve(&task.options)?;
+    let helper = Helper::resolve_with_cancel(&task.options, Some(&|| observer.is_cancelled()))?;
     let work = TempWork::new("ocr")?;
     let total = u32::try_from(pages.len()).unwrap_or(u32::MAX);
     let mut summary = OcrSummary {
@@ -289,8 +289,15 @@ pub fn execute_task(
             summary.pages_skipped = summary.pages_skipped.saturating_add(1);
             continue;
         }
-        let page_result =
-            recognize_page(&document, *page, &task.options, &helper, work.dir(), index)?;
+        let page_result = recognize_page(
+            &document,
+            *page,
+            &task.options,
+            &helper,
+            work.dir(),
+            index,
+            observer,
+        )?;
         let page_info = document.page_info(*page)?;
         let placed = place_words(
             &page_result,
@@ -554,6 +561,7 @@ fn recognize_page(
     helper: &Helper,
     work_dir: &Path,
     index: usize,
+    cancel_observer: &mut dyn ProgressObserver,
 ) -> Result<OcrPageResult> {
     let rendered = document.render_page_at_dpi(page, f64::from(options.dpi))?;
     let image = image::RgbaImage::from_raw(
@@ -577,14 +585,17 @@ fn recognize_page(
     // upright (recognition would only produce junk on its side).
     let mut rotation = 0;
     if options.orientation.enabled() {
-        rotation = helper.orientation(&staged);
+        rotation =
+            helper.orientation_with_cancel(&staged, Some(&|| cancel_observer.is_cancelled()))?;
         if rotation != 0 {
             current = helper::rotate_orientation(&current, rotation);
             current.save(&staged).map_err(|err| {
                 MpdfuError::internal(format!("could not stage a rotated OCR page: {err}"))
             })?;
         }
-    } else if helper.orientation(&staged) != 0 {
+    } else if helper.orientation_with_cancel(&staged, Some(&|| cancel_observer.is_cancelled()))?
+        != 0
+    {
         return Ok(OcrPageResult {
             words: Vec::new(),
             width_px: source_width,
@@ -608,7 +619,15 @@ fn recognize_page(
         correction = Some(observed);
     }
 
-    let mut words = helper.recognize(&staged, &options.languages, 6)?;
+    if cancel_observer.is_cancelled() {
+        return Err(MpdfuError::cancelled("ocr"));
+    }
+    let mut words = helper.recognize_with_cancel(
+        &staged,
+        &options.languages,
+        6,
+        Some(&|| cancel_observer.is_cancelled()),
+    )?;
     let (staged_width, staged_height) = current.dimensions();
     if let Some(angle) = correction {
         words = helper::undo_deskew_words(words, angle, staged_width, staged_height);
