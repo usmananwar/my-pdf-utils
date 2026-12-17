@@ -9,8 +9,9 @@ registered in help and the grammar, and running it exits `2` with a
 clear "not implemented yet" message. The pages verbs (`inspect`,
 `merge`, `split`, `extract`, `rotate`, `mix`), the editing Insert verbs
 (`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`), the
-forms verb (`form`), and the security verbs (`encrypt`, `decrypt`,
-`permissions`, `sign`, `verify`, `clear`) are implemented in this build;
+editing size/quality verbs (`compress`, `redact`), the forms verb (`form`),
+and the security verbs (`encrypt`, `decrypt`, `permissions`, `sign`,
+`verify`, `clear`) are implemented in this build;
 the remaining verbs are registered stubs.
 
 ## Usage
@@ -44,7 +45,7 @@ envelope to stdout.
 | `image2pdf`, `scan`, `convert` | conversion | not yet |
 | `ocr`, `langpack` | ocr | not yet |
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
-| `compress`, `redact` | editing | not yet |
+| `compress`, `redact` | editing | implemented |
 | `form` | forms | implemented |
 | `encrypt`, `decrypt`, `permissions`, `sign`, `verify`, `clear` | security | implemented |
 | `batch` | batch | implemented |
@@ -257,6 +258,59 @@ the corresponding exit code, and a structured entry in `errors`, while keeping
 the full per-item report under `result.report`
 ([schema](schemas/batch-result.json)). Progress and per-item lines go to
 stderr at least once a second.
+
+### Compression and redaction: `compress`, `redact`
+
+These two editing verbs share one engine and one set of safety rules (full
+guides: [docs/compress.md](../../docs/compress.md) and
+[docs/redact.md](../../docs/redact.md)).
+
+```
+mpdfu compress <INPUT> [--profile screen|ebook|printer|custom]
+       [--dpi <24..1200>] [--quality <10..100>] [--out <PATH>]
+mpdfu redact <INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)...
+       [--dpi <24..600>] [--yes] [--out <PATH>]
+```
+
+- `compress` profiles: `screen` (150 dpi, JPEG quality 60), `ebook`
+  (300 dpi, quality 78), `printer` (lossless stream cleanup, no
+  downsampling), `custom` (both knobs required). `--dpi`/`--quality`
+  without `custom` are a usage error (`exit 2`), as are out-of-range
+  values. Page count, text, outlines, forms, annotations, metadata and
+  attachments are preserved; anything unavoidable is listed in `warnings`.
+  Vector-only documents report their honest size delta (which can be
+  positive).
+- `redact` removes content rather than covering it. Rectangles are
+  `PAGE,X,Y,W,H` in PDF points (origin bottom-left); a four-value
+  `--rect` uses the most recent `--page`. At least one rectangle is
+  required and it must lie inside its page (exit `2`). Redaction is
+  destructive: annotations, attachments, document metadata, outlines,
+  forms and optional-content layers are scrubbed document-wide, and text
+  on redacted pages is rasterised (no longer searchable). Unredacted
+  pages keep their text.
+- `redact` refuses to write without `--yes`; `--dry-run` needs no
+  confirmation. `--yes` never enables overwriting. Both verbs write
+  `<stem>-compress.pdf` / `<stem>-redact.pdf` by default, refuse an
+  existing output without `--overwrite` (exit `6`), never mutate the
+  input, and write atomically. Encrypted inputs use the global password
+  sources; outputs are unencrypted and warn about it.
+- `--json` puts the result described by
+  [`schemas/compress-result.json`](schemas/compress-result.json) or
+  [`schemas/redact-result.json`](schemas/redact-result.json) in the
+  envelope's `result`, including exact before/after byte sizes, the
+  signed delta and the ratio. Cancellation is exit `8`.
+
+Examples:
+
+```sh
+mpdfu compress report.pdf --profile ebook
+mpdfu compress report.pdf --profile custom --dpi 200 --quality 70 --out small.pdf
+mpdfu --json compress report.pdf --profile printer
+mpdfu redact contract.pdf --rect 1,72,600,300,120 --yes
+mpdfu redact contract.pdf --page 2 --rect 40,700,200,40 --rect 40,600,200,40 \
+       --yes --dry-run
+mpdfu redact protected.pdf --password open --rect 1,0,0,200,200 --yes --overwrite
+```
 
 ### Security: `encrypt`, `decrypt`, `permissions`
 
@@ -538,7 +592,9 @@ Fields:
   security verbs (`encrypt`, `decrypt`, `permissions`) by
   [`schemas/security-result.json`](schemas/security-result.json), and for
   the signing verbs (`sign`, `clear`) by
-  [`schemas/signing-result.json`](schemas/signing-result.json).
+  [`schemas/signing-result.json`](schemas/signing-result.json), for
+  `compress` by [`schemas/compress-result.json`](schemas/compress-result.json),
+  and for `redact` by [`schemas/redact-result.json`](schemas/redact-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`. A handler that finishes its work but reports
@@ -638,6 +694,9 @@ mpdfu insert pages report.pdf --source appendix.pdf --position after:2
 mpdfu insert image report.pdf --image logo.png --pages 1 --width 120
 mpdfu insert link report.pdf --url https://example.com --text 'Read more'
 mpdfu flatten report.pdf --forms on --links on
+mpdfu compress report.pdf --profile ebook
+mpdfu compress report.pdf --profile custom --dpi 200 --quality 70
+mpdfu redact contract.pdf --rect 1,72,600,300,120 --yes
 mpdfu encrypt report.pdf --owner-password 'owner secret' --deny-copy --deny-modify
 mpdfu encrypt report.pdf --user-password open --owner-password owner
 mpdfu permissions protected.pdf --password open

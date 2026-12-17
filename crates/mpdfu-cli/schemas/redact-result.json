@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/redact-result.json",
+  "title": "mpdfu redact result",
+  "description": "The `result` object of the JSON envelope for `redact`. It reports what was removed, never the removed content. Reported sizes come from the exact bytes written.",
+  "type": "object",
+  "required": [
+    "planned",
+    "input",
+    "output",
+    "source_bytes",
+    "output_bytes",
+    "delta_bytes",
+    "ratio",
+    "pages_redacted",
+    "rectangles",
+    "annotations_removed",
+    "attachments_removed",
+    "metadata_entries_removed",
+    "objects_removed",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "planned": { "type": "boolean" },
+    "input": { "type": "string" },
+    "output": { "type": "string" },
+    "source_bytes": { "type": "integer", "minimum": 0 },
+    "output_bytes": { "type": "integer", "minimum": 0 },
+    "delta_bytes": { "type": "integer" },
+    "ratio": { "type": "number", "minimum": 0 },
+    "pages_redacted": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "rectangles": { "type": "integer", "minimum": 1 },
+    "annotations_removed": { "type": "integer", "minimum": 0 },
+    "attachments_removed": { "type": "integer", "minimum": 0 },
+    "metadata_entries_removed": { "type": "integer", "minimum": 0 },
+    "objects_removed": { "type": "integer", "minimum": 0 },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

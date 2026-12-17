@@ -88,6 +88,8 @@ pub const IMPLEMENTED_VERBS: &[&str] = &[
     "extract",
     "rotate",
     "mix",
+    "compress",
+    "redact",
     "watermark",
     "header-footer",
     "page-numbers",
