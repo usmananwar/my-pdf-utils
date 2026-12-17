@@ -1,0 +1,32 @@
+[package]
+name = "mpdfu-editing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Editing and redaction domain: content editing and visual document comparison"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Serializable compare report and its JSON export (MIT/Apache-2.0);
+# same pins as the rest of the workspace.
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+# PNG/JPEG decoding for inserted images and image watermarks (MIT OR
+# Apache-2.0). Only the two formats the tools document are enabled; the
+# version is the one already present in the workspace lock file, so the
+# dependency graph gains no new package.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+# Generated test fixtures only: a PDF writer for building original fixture
+# documents in temp dirs (MIT) and temporary directory support.
+lopdf = { version = "=0.42.0", default-features = false }
+tempfile = "=3.14.0"

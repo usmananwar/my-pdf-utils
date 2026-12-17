@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/insert-result.json",
+  "title": "mpdfu insert result",
+  "description": "The `result` object of the JSON envelope for the editing Insert verbs (`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`). It summarises the tool, whether anything was written, the per-document outputs, and every warning.",
+  "type": "object",
+  "required": ["tool", "planned", "outputs", "warnings", "summary", "documents"],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string",
+      "enum": [
+        "watermark", "header-footer", "page-numbers", "insert-pages",
+        "insert-image", "insert-link", "flatten"
+      ]
+    },
+    "planned": {
+      "type": "boolean",
+      "description": "True in --dry-run mode: outputs are planned, nothing was written."
+    },
+    "outputs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Output paths written (or planned in dry-run mode)."
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "summary": { "type": "string" },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["input", "output", "pages_before", "pages_after", "warnings"],
+        "additionalProperties": false,
+        "properties": {
+          "input": { "type": "string" },
+          "output": { "type": "string" },
+          "pages_before": { "type": "integer", "minimum": 0 },
+          "pages_after": { "type": "integer", "minimum": 0 },
+          "warnings": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "mpdfu-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Command-line frontend binary `mpdfu`: verb grammar, global flags, JSON envelope, exit codes, and dispatch to domain handlers"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mpdfu"
+path = "src/main.rs"
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-pages.workspace = true
+mpdfu-editing.workspace = true
+mpdfu-conversion.workspace = true
+mpdfu-ocr.workspace = true
+mpdfu-forms.workspace = true
+mpdfu-security.workspace = true
+mpdfu-batch.workspace = true
+# JSON envelope and grammar serialisation (MIT/Apache-2.0). Exact pins
+# match the rest of the workspace and its Rust 1.88 toolchain.
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+mpdfu-engine.workspace = true
+lopdf = { version = "=0.42.0", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+tempfile = "=3.14.0"

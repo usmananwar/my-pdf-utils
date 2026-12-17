@@ -1,0 +1,97 @@
+name: Promote usman_develop to develop
+
+on:
+  push:
+    branches:
+      - usman_develop
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-promote-develop
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create or reuse and merge promotion PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin \
+            +refs/heads/develop:refs/remotes/origin/develop \
+            +refs/heads/usman_develop:refs/remotes/origin/usman_develop
+
+          ahead="$(git rev-list --count origin/develop..origin/usman_develop)"
+          if [[ "$ahead" -eq 0 ]]; then
+            echo "usman_develop has no commits ahead of develop; nothing to promote."
+            exit 0
+          fi
+
+          pr="$(gh pr list \
+            --base develop \
+            --head usman_develop \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')"
+
+          if [[ -z "$pr" ]]; then
+            body="Automated promotion of the commits on \`usman_develop\` into \`develop\`."
+            pr="$(gh pr create \
+              --base develop \
+              --head usman_develop \
+              --title "Promote usman_develop to develop" \
+              --body "$body")"
+            pr="${pr##*/}"
+            echo "Created promotion PR #$pr."
+          else
+            echo "Reusing open promotion PR #$pr."
+          fi
+
+          for attempt in 1 2 3 4 5 6; do
+            details="$(gh pr view "$pr" \
+              --json state,mergeable,mergeStateStatus)"
+            state="$(jq -r '.state' <<<"$details")"
+            if [[ "$state" == "MERGED" ]]; then
+              echo "Promotion PR #$pr was already merged."
+              break
+            fi
+
+            mergeable="$(jq -r '.mergeable' <<<"$details")"
+            merge_state="$(jq -r '.mergeStateStatus' <<<"$details")"
+            if [[ "$mergeable" == "MERGEABLE" ]]; then
+              echo "Merge attempt $attempt/6 for PR #$pr (merge state: $merge_state)."
+              if ! gh pr merge "$pr" --merge; then
+                echo "Merge attempt $attempt did not complete; checking state and retrying if needed."
+              fi
+            else
+              echo "PR #$pr is not yet mergeable (mergeable: $mergeable, merge state: $merge_state)."
+            fi
+
+            if [[ "$attempt" -lt 6 ]]; then
+              sleep 10
+            fi
+          done
+
+          result="$(gh pr view "$pr" \
+            --json state,mergedAt,mergeCommit)"
+          if [[ "$(jq -r '.state' <<<"$result")" == "MERGED" ]]; then
+            echo "Promotion PR #$pr merged successfully:"
+            jq '{state, mergedAt, mergeCommit}' <<<"$result"
+          else
+            echo "Promotion PR #$pr was not merged after 6 attempts." >&2
+            gh pr view "$pr" \
+              --json state,mergeable,mergeStateStatus,url >&2 || true
+            exit 1
+          fi

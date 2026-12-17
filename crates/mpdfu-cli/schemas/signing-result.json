@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/signing-result.json",
+  "title": "mpdfu signing result",
+  "description": "The `result` object of the JSON envelope for the signing verbs: `sign` (including the certificate-management modes), `clear`, and a positive `verify`. It reports only public metadata - never private keys, passphrases, or CMS signature bytes. A negative `verify` is the `verification-negative` error envelope (exit 1), whose message uses the same status vocabulary documented in docs/signing.md.",
+  "oneOf": [
+    { "$ref": "#/$defs/sign" },
+    { "$ref": "#/$defs/clear" },
+    { "$ref": "#/$defs/export_certificate" },
+    { "$ref": "#/$defs/certificate_list" },
+    { "$ref": "#/$defs/verification" }
+  ],
+  "$defs": {
+    "sign": {
+      "type": "object",
+      "required": [
+        "operation", "input", "output", "written", "field", "page",
+        "visible", "rect", "signer", "signing_time", "signing_time_source",
+        "subfilter", "cms_bytes", "byte_range", "signature_count"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "operation": { "const": "sign" },
+        "input": { "type": "string" },
+        "output": { "type": "string" },
+        "written": { "type": "boolean" },
+        "field": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1 },
+        "visible": { "type": "boolean" },
+        "rect": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "X, Y, width, height in points, or null for an invisible signature."
+        },
+        "signer": { "$ref": "#/$defs/certificate" },
+        "signing_time": { "type": "string", "description": "PDF date string from the local clock." },
+        "signing_time_source": { "const": "local-clock" },
+        "subfilter": { "const": "ETSI.CAdES.detached" },
+        "cms_bytes": { "type": "integer", "minimum": 1 },
+        "byte_range": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "signature_count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "clear": {
+      "type": "object",
+      "required": ["operation", "input", "output", "written", "cleared", "remaining"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": { "const": "clear" },
+        "input": { "type": "string" },
+        "output": { "type": "string" },
+        "written": { "type": "boolean" },
+        "cleared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["index", "field"],
+            "additionalProperties": false,
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "field": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "remaining": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "export_certificate": {
+      "type": "object",
+      "required": ["operation", "label", "output", "written", "certificates", "subject", "sha256_fingerprint"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": { "const": "export-certificate" },
+        "label": { "type": "string" },
+        "output": { "type": "string" },
+        "written": { "type": "boolean" },
+        "certificates": { "type": "integer", "minimum": 1 },
+        "subject": { "type": "string" },
+        "sha256_fingerprint": { "type": "string" }
+      }
+    },
+    "certificate_list": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/certificate" }
+    },
+    "verification": {
+      "type": "object",
+      "required": ["input", "signatures", "no_signatures", "all_valid_and_trusted", "trust_anchors", "revocation_entries"],
+      "additionalProperties": false,
+      "properties": {
+        "input": { "type": "string" },
+        "no_signatures": { "type": "boolean" },
+        "all_valid_and_trusted": { "type": "boolean" },
+        "trust_anchors": { "type": "integer", "minimum": 0 },
+        "revocation_entries": { "type": "integer", "minimum": 0 },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "index", "field", "signer", "subject", "issuer", "serial",
+              "not_before", "not_after", "signing_time", "signing_time_source",
+              "digest_algorithm", "signature_algorithm", "integrity", "trust",
+              "certificate", "revoked", "modification", "message_digest_valid",
+              "signature_valid", "ess_cert_hash_valid", "chain", "detail"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "field": { "type": ["string", "null"] },
+              "signer": { "type": ["string", "null"] },
+              "subject": { "type": ["string", "null"] },
+              "issuer": { "type": ["string", "null"] },
+              "serial": { "type": ["string", "null"] },
+              "not_before": { "type": ["string", "null"] },
+              "not_after": { "type": ["string", "null"] },
+              "signing_time": { "type": ["string", "null"] },
+              "signing_time_source": { "const": "local-clock" },
+              "digest_algorithm": { "type": ["string", "null"] },
+              "signature_algorithm": { "type": ["string", "null"] },
+              "integrity": { "enum": ["valid", "invalid"] },
+              "trust": { "enum": ["trusted", "untrusted"] },
+              "certificate": {
+                "enum": [
+                  "certificate-valid", "certificate-expired",
+                  "certificate-not-yet-valid", "certificate-revoked",
+                  "certificate-unknown"
+                ]
+              },
+              "revoked": { "type": "boolean" },
+              "modification": {
+                "enum": ["intact", "updated-after-signing", "modified-after-signing"]
+              },
+              "message_digest_valid": { "type": "boolean" },
+              "signature_valid": { "type": "boolean" },
+              "ess_cert_hash_valid": { "type": ["boolean", "null"] },
+              "chain": { "type": "array", "items": { "type": "string" } },
+              "detail": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "required": [
+        "label", "subject", "common_name", "issuer", "serial_hex",
+        "not_before", "not_after", "key_algorithm", "self_signed",
+        "sha256_fingerprint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string" },
+        "subject": { "type": "string" },
+        "common_name": { "type": ["string", "null"] },
+        "issuer": { "type": "string" },
+        "serial_hex": { "type": "string" },
+        "not_before": { "type": "string" },
+        "not_after": { "type": "string" },
+        "key_algorithm": { "type": "string", "examples": ["RSA-2048", "ECDSA-P256"] },
+        "self_signed": { "type": "boolean" },
+        "sha256_fingerprint": { "type": "string" }
+      }
+    }
+  }
+}

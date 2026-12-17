@@ -1,0 +1,31 @@
+[package]
+name = "mpdfu-conversion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Conversion domain: image-to-PDF and scanner capture"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Permissive-only, exactly pinned crates for offline image decoding and
+# structured results. The workspace already pins `image` 0.25.10; the extra
+# codec features selected here are additive and let this domain accept PNG,
+# JPEG, TIFF (including multi-page), BMP and WebP without any external tool.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "tiff", "bmp", "webp"] }
+# Multi-page TIFF frame iteration is not exposed by the `image` facade, so
+# the same pinned permissive decoder is used directly for that one format.
+tiff = "=0.11.3"
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+tempfile = "=3.14.0"
+lopdf = { version = "=0.42.0", default-features = false }

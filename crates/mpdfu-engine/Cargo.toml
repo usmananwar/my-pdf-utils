@@ -1,0 +1,37 @@
+[package]
+name = "mpdfu-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Shared PDF document engine: open, inspect, render, page primitives, and atomic save"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+# Permissive-only third-party crates (see deny.toml): PDF object parsing,
+# writing, and standard security-handler decryption (MIT), MD5 for the
+# legacy (R2-R4) owner-password recovery in document.rs (MIT/Apache-2.0),
+# plus a pure-Rust PDF rasterizer (Apache-2.0 OR MIT). Exact pins keep the
+# build reproducible on the pinned Rust 1.88 toolchain.
+lopdf = { version = "=0.42.0", default-features = false }
+md-5 = "=0.10.6"
+hayro = "=0.5.0"
+serde = { version = "=1.0.220", features = ["derive"] }
+# OS random source for encryption keys, salts, and file identifiers, and
+# in-memory wiping of temporary key/password buffers (both permissive).
+getrandom = "=0.4.4"
+zeroize = "=1.8.1"
+# JPEG decode/encode for image downsampling in the compression profiles
+# (MIT OR Apache-2.0). The same pinned version is already used by the
+# editing domain, so this adds no new package to the lock file.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+
+[dev-dependencies]
+serde_json = "=1.0.157"
+tempfile = "=3.14.0"

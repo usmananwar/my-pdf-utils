@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/image2pdf-result.json",
+  "title": "mpdfu image2pdf result",
+  "description": "The `result` object of the JSON envelope for `image2pdf`. Dry-run results carry zero pages and no placements; no file is written and no OCR helper starts.",
+  "type": "object",
+  "required": [
+    "inputs",
+    "output",
+    "pages",
+    "page_size",
+    "orientation",
+    "fit",
+    "order",
+    "placements",
+    "ocr",
+    "ocr_words",
+    "warnings"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "inputs": { "type": "array", "items": { "type": "string" } },
+    "output": { "type": "string" },
+    "pages": { "type": "integer", "minimum": 0 },
+    "page_size": { "type": "string" },
+    "orientation": { "type": "string", "enum": ["portrait", "landscape"] },
+    "fit": { "type": "string", "enum": ["fit", "actual", "crop"] },
+    "order": { "type": "string", "enum": ["name", "input"] },
+    "ocr": { "type": "boolean" },
+    "ocr_words": { "type": "integer", "minimum": 0 },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "placements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "page",
+          "source",
+          "page_width",
+          "page_height",
+          "draw_width",
+          "draw_height",
+          "draw_x",
+          "draw_y",
+          "image_width",
+          "image_height"
+        ],
+        "properties": {
+          "page": { "type": "integer", "minimum": 1 },
+          "source": { "type": "string" },
+          "page_width": { "type": "number" },
+          "page_height": { "type": "number" },
+          "draw_width": { "type": "number" },
+          "draw_height": { "type": "number" },
+          "draw_x": { "type": "number" },
+          "draw_y": { "type": "number" },
+          "image_width": { "type": "integer", "minimum": 0 },
+          "image_height": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

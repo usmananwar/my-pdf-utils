@@ -1,0 +1,108 @@
+name: Extended verification
+
+# Advisory nightly run for slower checks. It never blocks the standard merge
+# gate. Documented budget: up to 60 minutes (fuzz with a 60 s per-file bound,
+# an on-demand 2000-page / 100 MB envelope benchmark, and an offline test run).
+# The full 500 MB envelope and release-mode benchmarks are manual, on the
+# reference-class machine described in docs/verification.md.
+#
+# GitHub only schedules `schedule` and enables `workflow_dispatch` for a
+# workflow file on the repository's DEFAULT branch. While this file exists
+# only on an integration branch the nightly trigger is inert and these checks
+# must be run manually; promotion to the default branch activates cron and
+# dispatch without further edits.
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extended:
+    name: Extended QA (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libx11-dev \
+            libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup component add rustfmt clippy --toolchain "$channel"
+          rustup override set "$channel"
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build workspace
+        run: cargo build --locked --workspace
+
+      - name: Extended fixture determinism
+        shell: bash
+        run: |
+          set -euo pipefail
+          QA_OUT="${RUNNER_TEMP}/mpdfu-qa-extended"
+          mkdir -p "$QA_OUT"
+          python tools/verify/fixtures.py build --out "$QA_OUT/fixtures" \
+            --malformed-count 250
+          python tools/verify/fixtures.py check --out "$QA_OUT/fixtures"
+
+      - name: Extended fuzz (60 s per file)
+        shell: bash
+        run: |
+          python tools/verify/security_suite.py \
+            --mpdfu target/debug/mpdfu --extended --fuzz-count 250 --timeout 60 \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/fuzz.json"
+
+      - name: Offline runtime suite
+        shell: bash
+        run: |
+          python tools/verify/offline_audit.py \
+            --runtime --runtime-timeout 1200 \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/offline.json"
+
+      - name: Envelope benchmark (2000 pages / 100 MB)
+        shell: bash
+        run: |
+          python tools/verify/benchmark.py \
+            --out "${RUNNER_TEMP}/mpdfu-qa-extended/benchmark" \
+            --mpdfu target/debug/mpdfu --mode quick --repetitions 3 \
+            --envelope --envelope-pages 2000 --envelope-mb 100 \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/benchmark.json"
+
+      - name: SBOM reproducibility
+        shell: bash
+        run: |
+          python tools/verify/sbom_audit.py \
+            --out "${RUNNER_TEMP}/mpdfu-qa-extended/sbom" \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/sbom.json"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extended-verification-reports
+          path: ${{ runner.temp }}/mpdfu-qa-extended
+          if-no-files-found: warn

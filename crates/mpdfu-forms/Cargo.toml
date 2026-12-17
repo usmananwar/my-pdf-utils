@@ -1,0 +1,33 @@
+[package]
+name = "mpdfu-forms"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Forms domain: fill, create, edit, flatten, tab order, and form-data exchange"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Structured JSON result data and the JSON form-data codec (MIT/Apache-2.0).
+serde_json = "=1.0.157"
+# Serializable task/report types shared by the CLI and GUI (MIT/Apache-2.0).
+serde = { version = "=1.0.220", features = ["derive"] }
+# FDF is PDF-syntax form data: reuse the pinned PDF object library already
+# in the workspace graph for text-string decoding (MIT).
+lopdf = { version = "=0.42.0", default-features = false }
+# XFDF is XML (MIT; default features pull only memchr, already in the graph).
+quick-xml = "=0.41.0"
+
+[dev-dependencies]
+# Generated fixtures only: the pinned PDF object library builds original
+# test documents (and encrypted/XFA variants) in temp dirs (MIT), plus
+# temporary directory support.
+lopdf = { version = "=0.42.0", default-features = false }
+tempfile = "=3.14.0"

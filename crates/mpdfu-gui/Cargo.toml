@@ -1,0 +1,45 @@
+[package]
+name = "mpdfu-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Desktop GUI frontend binary `my-pdf-utils`: shell, workspace tabs, job bridge, and domain screen registration"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "my-pdf-utils"
+path = "src/main.rs"
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+mpdfu-pages.workspace = true
+mpdfu-editing.workspace = true
+mpdfu-conversion.workspace = true
+mpdfu-ocr.workspace = true
+mpdfu-forms.workspace = true
+mpdfu-security.workspace = true
+mpdfu-batch.workspace = true
+eframe.workspace = true
+# Pinned, permissive, Rust-1.88-compatible crates added by this crate only:
+# - serde/serde_json: the runtime already persists its state as JSON; the GUI
+#   stores its own small settings file in the same format and uses the
+#   runtime's atomic writer.
+# - sys-locale: reads the operating-system locale so number/date formatting
+#   follows the OS, not the English UI language. No system build deps.
+# - time: local-time conversion for file timestamps shown in the shell.
+#   `local-offset` adds only libc/num_threads on Unix (no system packages).
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+sys-locale = "=0.3.2"
+time = { version = "=0.3.55", features = ["local-offset"] }
+
+[dev-dependencies]
+tempfile = "=3.14.0"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }

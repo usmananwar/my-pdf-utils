@@ -1,0 +1,30 @@
+[package]
+name = "mpdfu-pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Core page tools domain: inspect, merge, split, extract, rotate, mix"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Structured JSON result data for the handlers (MIT/Apache-2.0);
+# same pin as the rest of the workspace.
+serde_json = "=1.0.157"
+# Serializable task/option types shared by the CLI and GUI (MIT/Apache-2.0).
+serde = { version = "=1.0.220", features = ["derive"] }
+# Bookmark-title filter for split (MIT/Apache-2.0; pure Rust).
+regex = "=1.11.1"
+
+[dev-dependencies]
+# Generated test fixtures only: a PDF writer for building original fixture
+# documents in temp dirs (MIT) and temporary directory support.
+lopdf = { version = "=0.42.0", default-features = false }
+tempfile = "=3.14.0"

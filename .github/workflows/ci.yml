@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Least privilege: the workflow only ever reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # egui/eframe (glow + wayland/x11 via winit/glutin) needs these
+      # system libraries to build on Linux. Nothing is opened at runtime
+      # in CI; the GUI smoke path exits before creating a window.
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libx11-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev
+
+      # Install exactly the toolchain pinned in rust-toolchain.toml.
+      # That pin (not whatever happens to be preinstalled on the runner)
+      # is the version this project builds with.
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup component add rustfmt clippy --toolchain "$channel"
+          rustup override set "$channel"
+          cargo --version
+          rustc --version
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # Parse-only checks for the locally staged scanner helpers. Hardware
+      # scanning remains a documented manual release gate on every platform.
+      - name: Parse Windows scanner helper
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'tools/create/backends/wia_capture.ps1'),
+            [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+
+      - name: Syntax-check macOS scanner helper
+        if: runner.os == 'macOS'
+        shell: bash
+        run: swiftc -parse tools/create/backends/imagecapture.swift
+
+      # Real OCR tests need a local open-source helper and English data.
+      # Package-manager installs only; the product still makes zero network
+      # calls. Paths are exported for the test and QA steps below.
+      - name: Install local OCR helper and English data
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd
+            echo "TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            brew install tesseract
+            echo "TESSDATA_PREFIX=$(brew --prefix tesseract)/share/tessdata" >> "$GITHUB_ENV"
+          else
+            choco install tesseract -y --no-progress
+            helper='C:/Program Files/Tesseract-OCR/tesseract.exe'
+            test -f "$helper"
+            echo "MPDFU_TESSERACT=$helper" >> "$GITHUB_ENV"
+            echo "TESSDATA_PREFIX=C:/Program Files/Tesseract-OCR/tessdata" >> "$GITHUB_ENV"
+            "$helper" --version | head -n 1
+          fi
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Check licenses, advisories, bans, and sources
+        run: cargo deny check
+
+      - name: Test workspace
+        run: cargo test --locked --workspace
+
+      - name: Build workspace
+        run: cargo build --locked --workspace
+
+      - name: CLI smoke (--version)
+        shell: bash
+        run: cargo run --locked -p mpdfu-cli -- --version
+
+      - name: CLI smoke (--help lists registered verbs)
+        shell: bash
+        run: |
+          output="$(cargo run --locked -q -p mpdfu-cli -- --help)"
+          echo "$output"
+          echo "$output" | grep -q "pages"
+          echo "$output" | grep -q "convert"
+
+      - name: GUI smoke (headless --smoke-exit)
+        shell: bash
+        run: cargo run --locked -p mpdfu-gui -- --smoke-exit
+
+      # Shared verification harnesses. These are smoke-scale checks; the
+      # extended/nightly workflow owns long fuzz and envelope benchmarks.
+      # Outputs go to the runner temp dir, never into the checkout.
+      - name: Set up Python for the QA harnesses
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Quality harnesses (fixtures, contract, equivalence, offline, security, SBOM)
+        shell: bash
+        run: |
+          set -euo pipefail
+          QA_OUT="${RUNNER_TEMP}/mpdfu-qa"
+          mkdir -p "$QA_OUT"
+          CLI="target/debug/mpdfu"
+          if [ -f "${CLI}.exe" ]; then CLI="${CLI}.exe"; fi
+          test -f "$CLI"
+
+          python tools/verify/fixtures.py build --out "$QA_OUT/fixtures"
+          python tools/verify/fixtures.py check --out "$QA_OUT/fixtures"
+          python tools/verify/offline_audit.py \
+            --self-test --report-json "$QA_OUT/offline.json"
+          python tools/verify/contract_suite.py \
+            --mpdfu "$CLI" --report-json "$QA_OUT/contract.json"
+          python tools/verify/equivalence_suite.py \
+            --report-json "$QA_OUT/equivalence.json"
+          python tools/verify/security_suite.py \
+            --mpdfu "$CLI" --skip-cargo --fuzz-count 120 --timeout 5 \
+            --report-json "$QA_OUT/security.json"
+          python tools/verify/benchmark.py \
+            --out "$QA_OUT/benchmark" --mpdfu "$CLI" --mode quick \
+            --repetitions 3 --report-json "$QA_OUT/benchmark.json"
+          python tools/verify/accessibility.py \
+            --skip-cargo --report-json "$QA_OUT/accessibility.json"
+          python tools/verify/sbom_audit.py \
+            --out "$QA_OUT/sbom" --self-test --report-json "$QA_OUT/sbom.json"
+          python tools/verify/docs_links.py --report-json "$QA_OUT/docs-links.json"
+          python -m pip install --quiet pillow
+          python tools/verify/ocr/word_recall.py --out "$QA_OUT/ocr-corpus" \
+            --report-json "$QA_OUT/ocr-word-recall.json"
+
+      # Runtime offline check. The harness probes unshare -n and sudo -n
+      # unshare -n; if namespace privileges are unavailable it reports PENDING
+      # rather than failing the job, and still runs the suite with dead-end
+      # proxy variables. Static audit and its injection test remain mandatory.
+      - name: Offline runtime audit (Linux, egress-blocked when supported)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python tools/verify/offline_audit.py --runtime --runtime-timeout 900 \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa/offline-runtime.json"
