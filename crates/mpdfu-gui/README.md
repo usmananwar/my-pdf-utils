@@ -122,6 +122,21 @@ undo/redo, local CSV/JSON export, and a background permanent-whiteout action
 with explicit destructive confirmation. The offline guide is
 [docs/annotations.md](../../docs/annotations.md).
 
+## Edit workspace
+
+The **Edit** option on the same editing screen is a strictly in-place page
+canvas. It lists the editable objects on the current page (text runs, image
+placements, and simple vector paths), draws selection handles over a live
+render of the working document, and offers mouse selection plus keyboard-first
+numeric fields for every operation: edit/insert text, insert a local PNG/JPEG,
+cut/copy/paste, move/resize/delete, font family/style/size/colour, page
+boxes/crop/rotation/orientation/margins, page and image extraction, undo/redo,
+and explicit Save As or confirmed overwrite. Each document tab owns its own
+editing session and undo history. Save and extraction run through the shared
+`JobManager`; font substitutions and non-editable-page guidance appear as
+notices. All strings are `TextId` entries in the English bundle. The offline
+guide is [docs/edit.md](../../docs/edit.md).
+
 ## Security workspace
 
 The security screen (`screens/security.rs`) has three workspaces:
