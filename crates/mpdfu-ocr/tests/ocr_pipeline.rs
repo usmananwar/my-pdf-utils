@@ -11,6 +11,9 @@
 //! product's own rotation math cannot hide inside its fixtures or its
 //! reported numbers.
 
+// Not every fixture helper is used by every test binary that includes the
+// shared support module.
+#[allow(dead_code)]
 mod support;
 
 use std::error::Error;
@@ -24,79 +27,12 @@ use mpdfu_ocr::{
     ProgressObserver, execute_task, helper,
 };
 use mpdfu_runtime::OperationContext;
+use support::{
+    EXPECTED_WORDS, LINES, image_stream, layer_text, local_helper, local_tessdata, options_for,
+    page_content, render_page, run,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
-
-const LINES: &[&str] = &[
-    "The quick brown fox jumps over the lazy dog",
-    "Clean printed English words for recognition",
-    "Searchable text layers align with the page image",
-    "Local offline recognition needs no network access",
-];
-
-/// Words every English fixture must recognise (subset of [`LINES`]).
-const EXPECTED_WORDS: &[&str] = &["quick", "fox", "dog", "searchable", "network"];
-
-fn page_content(path: &Path, page: u32) -> Result<Vec<u8>, Box<dyn Error>> {
-    let doc = lopdf::Document::load(path)?;
-    let id = *doc.get_pages().get(&page).ok_or("missing page")?;
-    Ok(doc.get_page_content(id)?)
-}
-
-fn resolved<'a>(doc: &'a lopdf::Document, object: &'a lopdf::Object) -> &'a lopdf::Object {
-    match object {
-        lopdf::Object::Reference(id) => doc.get_object(*id).unwrap_or(object),
-        other => other,
-    }
-}
-
-fn image_stream(path: &Path, page: u32) -> Result<Vec<u8>, Box<dyn Error>> {
-    let doc = lopdf::Document::load(path)?;
-    let id = *doc.get_pages().get(&page).ok_or("missing page")?;
-    let page_dict = doc.get_object(id)?.as_dict()?;
-    let resources = resolved(&doc, page_dict.get(b"Resources")?).as_dict()?;
-    let xobjects = resolved(&doc, resources.get(b"XObject")?).as_dict()?;
-    for (_, value) in xobjects {
-        let object = resolved(&doc, value);
-        if let lopdf::Object::Stream(stream) = object {
-            return Ok(stream.content.clone());
-        }
-    }
-    Err("no image XObject".into())
-}
-
-fn local_helper() -> Option<PathBuf> {
-    std::env::var_os("MPDFU_TESSERACT").map(PathBuf::from)
-}
-
-/// Local tessdata directory holding `eng.traineddata`, from the environment
-/// or the tessdata next to the explicit helper.
-fn local_tessdata() -> TestResult<PathBuf> {
-    if let Some(dir) = std::env::var_os("TESSDATA_PREFIX").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(dir));
-    }
-    let helper = local_helper()
-        .ok_or("set MPDFU_TESSERACT or TESSDATA_PREFIX so the test can use local language data")?;
-    let adjacent = helper
-        .parent()
-        .ok_or("the helper path has no parent directory")?
-        .join("tessdata");
-    if adjacent.join("eng.traineddata").is_file() {
-        return Ok(adjacent);
-    }
-    Err("no local tessdata directory with eng.traineddata; set TESSDATA_PREFIX".into())
-}
-
-fn options_for(helper: Option<&Path>) -> OcrOptions {
-    let mut options = OcrOptions {
-        dpi: 300,
-        ..OcrOptions::default()
-    };
-    if let Some(path) = helper {
-        options.helper = Some(path.to_path_buf());
-    }
-    options
-}
 
 fn fixture(temp: &Path, pages: &[&[&str]]) -> TestResult<PathBuf> {
     let lines: Vec<&str> = pages.iter().flat_map(|page| page.iter().copied()).collect();
@@ -108,30 +44,6 @@ fn fixture(temp: &Path, pages: &[&[&str]]) -> TestResult<PathBuf> {
     let path = temp.join("scan.pdf");
     fs::write(&path, pdf)?;
     Ok(path)
-}
-
-/// Render one page of a PDF at `dpi` so tests can inspect the real ink.
-fn render_page(path: &Path, page: u32, dpi: f64) -> TestResult<DynamicImage> {
-    let doc = PdfEngine::new().open(path, None)?;
-    let rendered = doc.render_page_at_dpi(page, dpi)?;
-    let image = image::RgbaImage::from_raw(rendered.width_px, rendered.height_px, rendered.rgba8)
-        .ok_or("the rendered page had an unexpected pixel buffer")?;
-    Ok(DynamicImage::ImageRgba8(image))
-}
-
-/// Text of the invisible layer: every `(word) Tj` literal in the content.
-fn layer_text(content: &[u8]) -> String {
-    let text = String::from_utf8_lossy(content);
-    let mut out = String::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix('(') {
-            if let Some(end) = rest.find(") Tj") {
-                out.push_str(&rest[..end]);
-                out.push(' ');
-            }
-        }
-    }
-    out
 }
 
 /// Baseline positions `(x, y)` in PDF points of every `Tm` text matrix.
@@ -223,14 +135,6 @@ fn data_of(outcome: &mpdfu_runtime::CommandOutcome) -> TestResult<serde_json::Va
         .data
         .clone()
         .ok_or_else(|| "missing JSON data".into())
-}
-
-fn run(input: &Path, options: OcrOptions) -> mpdfu_runtime::Result<mpdfu_runtime::CommandOutcome> {
-    execute_task(
-        &OcrTask::new(input, options),
-        &OperationContext::new(),
-        &mut NoopObserver,
-    )
 }
 
 /// Observer that asks for cancellation as soon as the first progress event
