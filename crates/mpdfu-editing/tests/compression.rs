@@ -11,12 +11,13 @@ use std::path::PathBuf;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, RgbImage};
-use lopdf::{Dictionary, Document as LopdfDocument, Object, Stream};
+use lopdf::{Dictionary, Document as LopdfDocument, Object, ObjectId, Stream};
 use mpdfu_editing::{CompressJob, CompressObserver, NoopCompressObserver, execute_compress};
 use mpdfu_engine::{
     CompressionProfile, Document, PdfEngine, compress_document, compression_quality_score,
 };
 use mpdfu_runtime::OperationContext;
+use mpdfu_runtime::atomic_io::{FaultPlan, FaultPoint};
 use support::{DocSpec, encrypt_bytes};
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -377,5 +378,263 @@ fn missing_input_is_an_input_error() -> TestResult<()> {
     let job = CompressJob::new(missing, CompressionProfile::Screen);
     let outcome = execute_compress(&job, &OperationContext::new(), &mut NoopCompressObserver);
     assert_eq!(outcome.err().map(|err| err.exit_code()), Some(3));
+    Ok(())
+}
+
+fn find_image(doc: &LopdfDocument) -> Option<(Dictionary, Vec<u8>)> {
+    for object in doc.objects.values() {
+        if let Ok(stream) = object.as_stream() {
+            let is_image = stream
+                .dict
+                .get(b"Subtype")
+                .and_then(|value| value.as_name())
+                .ok()
+                == Some(b"Image".as_slice());
+            if is_image {
+                return Some((stream.dict.clone(), stream.content.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn image_fixture(
+    color_space: Object,
+    filter: Option<&str>,
+    pixels: Vec<u8>,
+    smask: Option<ObjectId>,
+) -> TestResult<Vec<u8>> {
+    let mut doc = LopdfDocument::with_version("1.7");
+    image_fixture_bytes(&mut doc, color_space, filter, pixels, smask)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "linear PDF object graph assembly; each object has distinct fields"
+)]
+fn image_fixture_bytes(
+    doc: &mut LopdfDocument,
+    color_space: Object,
+    filter: Option<&str>,
+    pixels: Vec<u8>,
+    smask: Option<ObjectId>,
+) -> TestResult<Vec<u8>> {
+    let font_id = doc.add_object(dict(&[
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Courier")),
+    ]));
+    let width = 400_i64;
+    let height = 400_i64;
+    let mut image_entries = vec![
+        ("Type", name("XObject")),
+        ("Subtype", name("Image")),
+        ("Width", Object::Integer(width)),
+        ("Height", Object::Integer(height)),
+        ("ColorSpace", color_space),
+        ("BitsPerComponent", Object::Integer(8)),
+    ];
+    if let Some(filter) = filter {
+        image_entries.push(("Filter", name(filter)));
+    }
+    if let Some(mask) = smask {
+        image_entries.push(("SMask", Object::Reference(mask)));
+    }
+    let image_id = doc.add_object(Object::Stream(Stream::new(dict(&image_entries), pixels)));
+    let resources_id = doc.add_object(dict(&[
+        (
+            "Font",
+            Object::Dictionary(dict(&[("F1", Object::Reference(font_id))])),
+        ),
+        (
+            "XObject",
+            Object::Dictionary(dict(&[("Im1", Object::Reference(image_id))])),
+        ),
+    ]));
+    let content_id = doc.add_object(Object::Stream(Stream::new(
+        Dictionary::new(),
+        b"q 300 0 0 300 100 200 cm /Im1 Do Q\n".to_vec(),
+    )));
+    let pages_id = doc.new_object_id();
+    doc.objects.insert(pages_id, Object::Null);
+    let one_page_id = doc.new_object_id();
+    doc.objects.insert(one_page_id, Object::Null);
+    doc.objects.insert(
+        one_page_id,
+        Object::Dictionary(dict(&[
+            ("Type", name("Page")),
+            ("Parent", Object::Reference(pages_id)),
+            (
+                "MediaBox",
+                array(vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(612),
+                    Object::Integer(792),
+                ]),
+            ),
+            ("Contents", Object::Reference(content_id)),
+            ("Resources", Object::Reference(resources_id)),
+        ])),
+    );
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dict(&[
+            ("Type", name("Pages")),
+            ("Kids", array(vec![Object::Reference(one_page_id)])),
+            ("Count", Object::Integer(1)),
+        ])),
+    );
+    let catalog_id = doc.add_object(dict(&[
+        ("Type", name("Catalog")),
+        ("Pages", Object::Reference(pages_id)),
+    ]));
+    doc.trailer.set("Root", Object::Reference(catalog_id));
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn array(items: Vec<Object>) -> Object {
+    Object::Array(items)
+}
+
+#[test]
+fn iccbased_four_component_image_is_skipped_without_corruption() -> TestResult<()> {
+    // The profile object must belong to the same fixture document as the
+    // image, so build that graph directly here.
+    let mut fixture = LopdfDocument::with_version("1.7");
+    let profile_id = fixture.add_object(Object::Stream(Stream::new(
+        dict(&[("N", Object::Integer(4))]),
+        vec![0_u8; 64],
+    )));
+    let pixels = vec![7_u8; 400 * 400 * 4];
+    let bytes = image_fixture_bytes(
+        &mut fixture,
+        array(vec![name("ICCBased"), Object::Reference(profile_id)]),
+        Some("FlateDecode"),
+        pixels.clone(),
+        None,
+    )?;
+
+    let mut document = Document::open_from_bytes(&bytes, None)?;
+    let summary = compress_document(&mut document, &CompressionProfile::Screen)?;
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unsupported codec or colour space"))
+    );
+    assert_eq!(summary.images_skipped, 1);
+    let output = document.to_bytes()?;
+    let parsed = LopdfDocument::load_mem(&output)?;
+    let (image_dict, content) = find_image(&parsed).ok_or("image disappeared")?;
+    assert_eq!(image_dict.get(b"Width")?.as_i64()?, 400);
+    assert_eq!(image_dict.get(b"Height")?.as_i64()?, 400);
+    assert_eq!(
+        content.len(),
+        pixels.len(),
+        "unsupported image bytes must be untouched"
+    );
+    Ok(())
+}
+
+#[test]
+fn cmyk_image_is_skipped_without_corruption() -> TestResult<()> {
+    let bytes = image_fixture(
+        name("DeviceCMYK"),
+        Some("FlateDecode"),
+        vec![9_u8; 400 * 400 * 4],
+        None,
+    )?;
+    let mut document = Document::open_from_bytes(&bytes, None)?;
+    let summary = compress_document(&mut document, &CompressionProfile::Ebook)?;
+    assert_eq!(summary.images_skipped, 1);
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unsupported codec or colour space"))
+    );
+    let output = document.to_bytes()?;
+    let parsed = LopdfDocument::load_mem(&output)?;
+    let (image_dict, content) = find_image(&parsed).ok_or("image disappeared")?;
+    assert_eq!(image_dict.get(b"ColorSpace")?.as_name()?, b"DeviceCMYK");
+    assert_eq!(content.len(), 400 * 400 * 4);
+    Ok(())
+}
+
+#[test]
+fn soft_masked_image_is_skipped_and_reported() -> TestResult<()> {
+    let bytes = image_fixture(
+        name("DeviceRGB"),
+        Some("DCTDecode"),
+        noisy_jpeg(400)?,
+        Some((9, 0)),
+    )?;
+    let mut document = Document::open_from_bytes(&bytes, None)?;
+    let summary = compress_document(&mut document, &CompressionProfile::Screen)?;
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("soft mask"))
+    );
+    let output = document.to_bytes()?;
+    let parsed = LopdfDocument::load_mem(&output)?;
+    let (image_dict, content) = find_image(&parsed).ok_or("image disappeared")?;
+    assert!(
+        image_dict.get(b"SMask").is_ok(),
+        "soft mask must be preserved"
+    );
+    assert!(!content.is_empty());
+    Ok(())
+}
+
+#[test]
+fn forced_write_failure_leaves_no_output_or_temp() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("fault.pdf");
+    std::fs::write(&input, build_fixture(false)?)?;
+    let before = std::fs::read(&input)?;
+    for fault in [
+        FaultPoint::PermissionDenied,
+        FaultPoint::DiskFull,
+        FaultPoint::FailBeforePersist,
+        FaultPoint::RenameFailure,
+    ] {
+        let mut job = CompressJob::new(input.clone(), CompressionProfile::Printer);
+        job.output = Some(dir.path().join("fault-compress.pdf"));
+        job.faults = FaultPlan::with(fault);
+        let outcome = execute_compress(&job, &OperationContext::new(), &mut NoopCompressObserver);
+        assert!(outcome.is_err(), "fault {fault:?} must fail the write");
+        assert!(!dir.path().join("fault-compress.pdf").exists());
+        assert_eq!(
+            std::fs::read_dir(dir.path())?
+                .filter_map(Result::ok)
+                .count(),
+            1
+        );
+        assert_eq!(std::fs::read(&input)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn filterless_raw_rgb_image_is_reencoded() -> TestResult<()> {
+    let bytes = image_fixture(name("DeviceRGB"), None, vec![120_u8; 400 * 400 * 3], None)?;
+    let mut document = Document::open_from_bytes(&bytes, None)?;
+    let summary = compress_document(&mut document, &CompressionProfile::Screen)?;
+    assert!(
+        !summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unsupported codec"))
+    );
+    assert!(summary.images_reencoded + summary.images_downsampled > 0);
+    let output = document.to_bytes()?;
+    let parsed = LopdfDocument::load_mem(&output)?;
+    let (image_dict, _) = find_image(&parsed).ok_or("image disappeared")?;
+    assert_eq!(image_dict.get(b"Filter")?.as_name()?, b"DCTDecode");
     Ok(())
 }

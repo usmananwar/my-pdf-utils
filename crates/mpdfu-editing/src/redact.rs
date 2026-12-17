@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use mpdfu_engine::{Document, RedactionRect, RedactionSpec, RedactionSummary, redact_document};
+use mpdfu_runtime::atomic_io::{FaultPlan, WriteOptions, write_atomic_with};
 use mpdfu_runtime::command::DETERMINISTIC_PDF_TIMESTAMP;
 use mpdfu_runtime::naming::Operation;
 use mpdfu_runtime::{CommandOutcome, MpdfuError, OperationContext, Result};
@@ -32,6 +33,8 @@ pub struct RedactJob {
     pub output: Option<PathBuf>,
     /// Explicit destructive-action confirmation (GUI checkbox / CLI `--yes`).
     pub confirmed: bool,
+    /// Test-only write faults; always empty in production jobs.
+    pub faults: FaultPlan,
 }
 
 impl RedactJob {
@@ -45,6 +48,7 @@ impl RedactJob {
             dpi: 240.0,
             output: None,
             confirmed: false,
+            faults: FaultPlan::default(),
         }
     }
 
@@ -230,7 +234,18 @@ pub fn execute_redact(
     if observer.is_cancelled() {
         return Err(MpdfuError::cancelled("redact operation"));
     }
-    let planned = context.write_output(&output, &bytes)?.as_str() == "dry-run";
+    let planned = if context.dry_run {
+        true
+    } else {
+        let mut options = if context.overwrite {
+            WriteOptions::default().overwrite()
+        } else {
+            WriteOptions::default()
+        };
+        options.faults = job.faults.clone();
+        write_atomic_with(&output, &bytes, &options)?;
+        false
+    };
     let mut warnings = summary.warnings.clone();
     if document.was_encrypted() {
         warnings.push(

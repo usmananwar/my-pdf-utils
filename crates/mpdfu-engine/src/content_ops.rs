@@ -1464,7 +1464,7 @@ fn append_page_content(doc: &mut lopdf::Document, page_id: ObjectId, snippet: &[
 // ---------------------------------------------------------------------------
 
 /// One token of a page content stream, as far as text search needs it.
-enum ContentToken {
+pub(crate) enum ContentToken {
     Number(f64),
     Text(Vec<u8>),
     Array(Vec<ContentToken>),
@@ -1483,7 +1483,7 @@ fn is_delimiter(byte: u8) -> bool {
     )
 }
 
-fn tokenize_content(content: &[u8]) -> Vec<ContentToken> {
+pub(crate) fn tokenize_content(content: &[u8]) -> Vec<ContentToken> {
     let mut tokens = Vec::new();
     let mut stack: Vec<Vec<ContentToken>> = Vec::new();
     let mut current: Vec<ContentToken> = Vec::new();

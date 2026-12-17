@@ -17,8 +17,12 @@ use mpdfu_engine::{
     Document, PdfEngine, RedactionRect, RedactionSpec, redact_document as engine_redact,
 };
 use mpdfu_runtime::OperationContext;
+use mpdfu_runtime::atomic_io::{FaultPlan, FaultPoint};
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Text on page 1 outside the redaction rectangle: must stay searchable.
+const VISIBLE_OUTSIDE: &str = "VISIBLE-OUTSIDE-KEEP-91";
 
 fn dict(entries: &[(&str, Object)]) -> Dictionary {
     let mut result = Dictionary::new();
@@ -95,6 +99,10 @@ fn build_fixture(inside: &str, outside: &str) -> TestResult<Vec<u8>> {
         escaped(inside)
     );
     page1_ops.push_str("EMC\n");
+    let _ = writeln!(
+        page1_ops,
+        "BT /F1 14 Tf 100 300 Td ({VISIBLE_OUTSIDE}) Tj ET"
+    );
     page1_ops.push_str("q 100 0 0 100 100 100 cm /Im1 Do Q\n");
     let page1_content = doc.add_object(Object::Stream(Stream::new(
         Dictionary::new(),
@@ -300,6 +308,43 @@ fn scan_output(bytes: &[u8], inside: &str, outside: &str) -> TestResult<(usize, 
     Ok((raw + objects + trailer, objects + trailer, outside_raw))
 }
 
+fn page_content_bytes(bytes: &[u8], page_number: u32) -> TestResult<Vec<u8>> {
+    let doc = LopdfDocument::load_mem(bytes)?;
+    let page_id = doc
+        .get_pages()
+        .get(&page_number)
+        .copied()
+        .ok_or("page out of range")?;
+    let page = doc
+        .objects
+        .get(&page_id)
+        .and_then(|object| object.as_dict().ok())
+        .ok_or("page dictionary missing")?;
+    let ids: Vec<lopdf::ObjectId> = match page.get(b"Contents")? {
+        Object::Reference(id) => vec![*id],
+        Object::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_reference().ok())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(stream) = doc
+            .objects
+            .get(&id)
+            .and_then(|object| object.as_stream().ok())
+        {
+            out.extend_from_slice(
+                &stream
+                    .get_plain_content()
+                    .unwrap_or_else(|_| stream.content.clone()),
+            );
+        }
+    }
+    Ok(out)
+}
+
 fn redact_bytes(bytes: &[u8], rect: RedactionRect) -> TestResult<Vec<u8>> {
     let mut doc = Document::open_from_bytes(bytes, None)?;
     let summary = engine_redact(&mut doc, &RedactionSpec::new(vec![rect]))?;
@@ -328,6 +373,20 @@ fn deep_scan_finds_zero_targeted_sentinels_in_every_structure() -> TestResult<()
     assert!(
         outside_count > 0,
         "the unredacted page must keep its own text"
+    );
+    let page1 = page_content_bytes(&output, 1)?;
+    assert!(
+        count_needle(&page1, VISIBLE_OUTSIDE.as_bytes()) > 0,
+        "text outside the rectangle on the redacted page must stay searchable"
+    );
+    assert!(
+        count_needle(&page1, b"Tj") > 0,
+        "the redacted page must retain real text-showing operators"
+    );
+    assert_eq!(
+        count_needle(&page1, inside.as_bytes()),
+        0,
+        "targeted content must not reappear in the text layer"
     );
     Ok(())
 }
@@ -509,5 +568,177 @@ fn scanner_finds_sentinels_in_the_parsed_stream_view() -> TestResult<()> {
     let (raw, parsed, _) = scan_output(&fixture, inside, outside)?;
     assert!(raw > 0, "raw fixture scan must see the sentinel");
     assert!(parsed > 0, "parsed stream scan must see the sentinel");
+    Ok(())
+}
+
+/// One-page fixture with an explicit rotation and non-zero `CropBox` origin.
+fn rotated_fixture(rotation: i32, inside: &str, outside: &str) -> TestResult<Vec<u8>> {
+    let mut doc = LopdfDocument::with_version("1.7");
+    let font_id = doc.add_object(dict(&[
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Courier")),
+    ]));
+    let ops = format!(
+        "1 0 0 rg 140 140 260 30 re f\n0 g\nBT /F1 18 Tf 150 150 Td ({}) Tj ET\nBT /F1 18 Tf 150 250 Td ({}) Tj ET\n",
+        escaped(inside),
+        escaped(outside)
+    );
+    let content_id = doc.add_object(Object::Stream(Stream::new(
+        Dictionary::new(),
+        ops.into_bytes(),
+    )));
+    let resources_id = doc.add_object(dict(&[(
+        "Font",
+        Object::Dictionary(dict(&[("F1", Object::Reference(font_id))])),
+    )]));
+    let pages_id = doc.new_object_id();
+    doc.objects.insert(pages_id, Object::Null);
+    let one_page_id = doc.new_object_id();
+    doc.objects.insert(one_page_id, Object::Null);
+    doc.objects.insert(
+        one_page_id,
+        Object::Dictionary(dict(&[
+            ("Type", name("Page")),
+            ("Parent", Object::Reference(pages_id)),
+            (
+                "MediaBox",
+                array(vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(500),
+                    Object::Integer(500),
+                ]),
+            ),
+            (
+                "CropBox",
+                array(vec![
+                    Object::Integer(100),
+                    Object::Integer(100),
+                    Object::Integer(400),
+                    Object::Integer(400),
+                ]),
+            ),
+            ("Rotate", Object::Integer(i64::from(rotation))),
+            ("Contents", Object::Reference(content_id)),
+            ("Resources", Object::Reference(resources_id)),
+        ])),
+    );
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dict(&[
+            ("Type", name("Pages")),
+            ("Kids", array(vec![Object::Reference(one_page_id)])),
+            ("Count", Object::Integer(1)),
+        ])),
+    );
+    let catalog_id = doc.add_object(dict(&[
+        ("Type", name("Catalog")),
+        ("Pages", Object::Reference(pages_id)),
+    ]));
+    doc.trailer.set("Root", Object::Reference(catalog_id));
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "pixel coordinates are clamped to the rendered page"
+)]
+fn absolute_rect_and_all_rotations_land_the_box_without_displacement() -> TestResult<()> {
+    for rotation in [0, 90, 180, 270] {
+        let inside = format!("ROT-{rotation}-INSIDE-X");
+        let outside = format!("ROT-{rotation}-OUTSIDE-KEEP");
+        let fixture = rotated_fixture(rotation, &inside, &outside)?;
+        // Absolute user-space rectangle: valid despite a non-zero CropBox.
+        let rect = RedactionRect::new(1, 140.0, 140.0, 260.0, 30.0)?;
+        let output = redact_bytes(&fixture, rect)?;
+        let content = page_content_bytes(&output, 1)?;
+        assert_eq!(
+            count_needle(&content, inside.as_bytes()),
+            0,
+            "rot {rotation}"
+        );
+        assert!(
+            count_needle(&content, outside.as_bytes()) > 0,
+            "rot {rotation} must keep outside text searchable"
+        );
+
+        let document = Document::open_from_bytes(&output, None)?;
+        assert_eq!(document.page_count(), 1);
+        let info = document.inspect();
+        assert_eq!(info.pages[0].rotation_degrees, rotation);
+        let rendered = document.render_page_at_dpi(1, 150.0)?;
+        // Independent expected display coordinates for the rect centre
+        // (270,155) in absolute user space, crop-local (170,55).
+        let (dx, dy) = match rotation {
+            90 => (55.0, 300.0 - 170.0),
+            180 => (300.0 - 170.0, 300.0 - 55.0),
+            270 => (300.0 - 55.0, 170.0),
+            _ => (170.0, 55.0),
+        };
+        let px = (dx * f64::from(rendered.width_px) / 300.0) as usize;
+        let py = ((300.0 - dy) * f64::from(rendered.height_px) / 300.0) as usize;
+        let index = (py * rendered.width_px as usize + px) * 4;
+        assert_eq!(
+            &rendered.rgba8[index..index + 3],
+            &[0, 0, 0],
+            "rot {rotation}: black box landed at the wrong displayed location"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn forced_write_failure_leaves_no_output_or_temp() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("fault.pdf");
+    std::fs::write(&input, build_fixture("FAULT-INSIDE", "FAULT-KEEP")?)?;
+    let before = std::fs::read(&input)?;
+    for fault in [
+        FaultPoint::PermissionDenied,
+        FaultPoint::DiskFull,
+        FaultPoint::FailBeforePersist,
+        FaultPoint::RenameFailure,
+    ] {
+        let mut job = RedactJob::new(
+            input.clone(),
+            vec![RedactionRect::new(1, 80.0, 660.0, 460.0, 100.0)?],
+        );
+        job.confirmed = true;
+        job.output = Some(dir.path().join("fault-redact.pdf"));
+        job.faults = FaultPlan::with(fault);
+        let outcome = execute_redact(&job, &OperationContext::new(), &mut NoopRedactObserver);
+        assert!(outcome.is_err(), "fault {fault:?} must fail the write");
+        assert!(!dir.path().join("fault-redact.pdf").exists());
+        assert_eq!(
+            std::fs::read_dir(dir.path())?
+                .filter_map(Result::ok)
+                .count(),
+            1
+        );
+        assert_eq!(std::fs::read(&input)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn rect_outside_media_box_is_rejected() -> TestResult<()> {
+    let fixture = rotated_fixture(0, "A-INSIDE", "B-OUTSIDE")?;
+    let document = Document::open_from_bytes(&fixture, None)?;
+    assert!(
+        RedactionSpec::new(vec![RedactionRect::new(1, 10.0, 10.0, 600.0, 600.0)?])
+            .validate(&document)
+            .is_err(),
+        "rectangles beyond the MediaBox must be rejected"
+    );
+    assert!(
+        RedactionSpec::new(vec![RedactionRect::new(1, 140.0, 140.0, 260.0, 30.0)?])
+            .validate(&document)
+            .is_ok()
+    );
     Ok(())
 }
