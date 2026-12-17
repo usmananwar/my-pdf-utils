@@ -7,12 +7,14 @@
 
 use std::path::PathBuf;
 
+use image::ImageEncoder as _;
 use mpdfu_runtime::{MpdfuError, OperationContext, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::image2pdf::{
-    BuiltImagePdf, FitMode, Image2PdfTask, ImageLayout, OcrAssistant, OcrRequest, OrderMode,
-    PageOrientation, PagePlacement, PageSizeOption, build_document, secret_from_text,
+    BuiltImagePdf, ConversionObserver, FitMode, Image2PdfTask, ImageLayout, OcrAssistant,
+    OcrRequest, OrderMode, PageOrientation, PagePlacement, PageSizeOption, build_document_with,
+    secret_from_text,
 };
 use crate::ocr_hook::CliOcrAssistant;
 use crate::scanner::{
@@ -73,6 +75,9 @@ pub struct ScanOutcome {
     pub ocr: bool,
     /// Non-fatal warnings.
     pub warnings: Vec<String>,
+    /// Small PNG thumbnail of the first captured page, kept for GUI preview.
+    #[serde(skip)]
+    pub preview_png: Option<Vec<u8>>,
 }
 
 /// In-memory scan result ready for atomic output writing.
@@ -82,6 +87,36 @@ pub struct BuiltScan {
     pub bytes: Vec<u8>,
     /// Structured outcome data.
     pub outcome: ScanOutcome,
+}
+
+fn first_page_thumbnail(pages: &[PathBuf]) -> Option<Vec<u8>> {
+    let image = image::open(pages.first()?).ok()?;
+    let thumb = image.thumbnail(160, 120).to_rgb8();
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+    encoder
+        .write_image(
+            thumb.as_raw(),
+            thumb.width(),
+            thumb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(bytes)
+}
+
+struct PdfObserver<'a> {
+    inner: &'a mut dyn CaptureObserver,
+}
+
+impl ConversionObserver for PdfObserver<'_> {
+    fn progress(&mut self, done: u32, total: u32, stage: &str) {
+        self.inner.progress(done, total, stage);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
 }
 
 /// Run one scan job against `backend`.
@@ -144,7 +179,15 @@ pub fn run_scan(
     }
 
     let work = crate::scanner::unique_dir("scan-pages")?;
-    let pages = backend.acquire(&device.id, &task.settings, work.path(), observer)?;
+    let mut warnings = Vec::new();
+    let pages = backend.acquire(
+        &device.id,
+        &task.settings,
+        work.path(),
+        observer,
+        &mut warnings,
+    )?;
+    let preview_png = first_page_thumbnail(&pages);
     if pages.is_empty() {
         return Err(MpdfuError::unsupported(
             "the scanner produced no page images",
@@ -166,11 +209,17 @@ pub fn run_scan(
     image_task.layout = layout;
     image_task.ocr = task.ocr.clone();
 
-    let built: BuiltImagePdf = build_document(&image_task, context, ocr)?;
+    let built: BuiltImagePdf = build_document_with(
+        &image_task,
+        context,
+        ocr,
+        &mut PdfObserver { inner: observer },
+    )?;
     observer.progress(4, 4, "done");
 
-    let mut warnings = built.warnings;
-    warnings.push(format!(
+    let mut final_warnings = built.warnings;
+    final_warnings.extend(warnings);
+    final_warnings.push(format!(
         "scanned with {} on '{}' at {} dpi",
         backend.label(),
         device.name,
@@ -189,7 +238,8 @@ pub fn run_scan(
             placements: built.placements,
             pages: u32::try_from(pages.len()).unwrap_or(u32::MAX),
             ocr: task.ocr.is_some(),
-            warnings,
+            warnings: final_warnings,
+            preview_png,
         },
     })
 }

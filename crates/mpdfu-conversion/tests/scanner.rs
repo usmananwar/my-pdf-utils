@@ -77,6 +77,14 @@ fn mock_acquisition_produces_a_verifiable_multipage_pdf() -> TestResult {
     assert_eq!(built.outcome.pages, 3);
     assert_eq!(built.outcome.captured_pages.len(), 3);
     assert_eq!(built.outcome.placements.len(), 3);
+    let preview = built
+        .outcome
+        .preview_png
+        .as_deref()
+        .ok_or("scan result did not retain a thumbnail")?;
+    let preview_image = image::load_from_memory(preview)?;
+    assert!(preview_image.width() <= 160);
+    assert!(preview_image.height() <= 120);
     let document = Document::open_from_bytes(&built.bytes, None)?;
     assert_eq!(document.page_count(), 3);
     assert_eq!(built.outcome.backend, "mock");
