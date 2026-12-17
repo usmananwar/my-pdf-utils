@@ -148,6 +148,8 @@ pub struct AnnotationDraft {
     pub occurrence: usize,
     /// Freehand strokes in page coordinates.
     pub strokes: Vec<Vec<(f64, f64)>>,
+    /// Explicit line endpoints captured from a drag, when available.
+    pub line_endpoints: Option<((f64, f64), (f64, f64))>,
     /// Explicit modification date (PDF date string), when deterministic
     /// output is wanted.
     pub modified: Option<String>,
@@ -175,6 +177,7 @@ impl AnnotationDraft {
             markup_text: String::new(),
             occurrence: 0,
             strokes: Vec::new(),
+            line_endpoints: None,
             modified: None,
         }
     }
@@ -313,12 +316,19 @@ impl AnnotationDraft {
                     .with_opacity(self.opacity);
             }
             AnnotationTool::Line => {
-                spec = spec.with_color(self.color);
+                let (start, end) = self
+                    .line_endpoints
+                    .unwrap_or(((self.rect.x1, self.rect.y1), (self.rect.x2, self.rect.y2)));
+                spec = spec.with_color(self.color).with_line_endpoints(start, end);
             }
             AnnotationTool::Arrow => {
+                let (start, end) = self
+                    .line_endpoints
+                    .unwrap_or(((self.rect.x1, self.rect.y1), (self.rect.x2, self.rect.y2)));
                 spec = spec
                     .with_color(self.color)
-                    .with_line_ends(LineEnding::None, LineEnding::OpenArrow);
+                    .with_line_ends(LineEnding::None, LineEnding::OpenArrow)
+                    .with_line_endpoints(start, end);
             }
             AnnotationTool::Whiteout => {
                 spec = spec.with_fill([1.0, 1.0, 1.0]).with_color([1.0, 1.0, 1.0]);

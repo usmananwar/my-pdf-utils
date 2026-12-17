@@ -156,6 +156,9 @@ mod tests {
             width: 1.0,
             quad_points: Vec::new(),
             ink_points: Vec::new(),
+            line_endpoints: Vec::new(),
+            points: Vec::new(),
+            line_ends: None,
             has_appearance: true,
             summary: "note: a note".to_owned(),
         }
