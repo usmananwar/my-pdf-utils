@@ -21,7 +21,9 @@ pub mod langpack;
 pub mod options;
 
 pub use cli::HANDLERS;
-pub use controller::{NoopObserver, OcrForm, OcrSummary, OcrTask, ProgressObserver, execute_task};
+pub use controller::{
+    NoopObserver, OcrForm, OcrSummary, OcrTask, ProgressObserver, execute_task, execute_task_list,
+};
 pub use langpack::{LangpackInfo, LangpackInstall, LangpackStore};
 pub use options::{OcrOptions, OrientationMode, PageSelection, parse_page_range};
 

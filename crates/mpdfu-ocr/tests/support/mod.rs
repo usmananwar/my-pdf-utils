@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, RgbaImage};
+use image::{DynamicImage, GenericImage, GenericImageView, RgbaImage};
 use mpdfu_engine::Document;
 
 /// Build a PDF whose pages show `lines` as selectable Helvetica text.
@@ -144,6 +144,97 @@ pub fn jpeg_bytes(image: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
     let mut cursor = Cursor::new(Vec::new());
     JpegEncoder::new_with_quality(&mut cursor, 94).encode_image(image)?;
     Ok(cursor.into_inner())
+}
+
+/// Rotate an image clockwise by `degrees` around its centre with a forward
+/// mapping (every source pixel is written to its destination).
+///
+/// This is deliberately a *different* implementation from the product's
+/// `helper::deskew_image` (which inverse-maps every destination pixel), so
+/// fixtures and measurements built with it cannot share a rotation bug with
+/// the code under test. Pixels that land outside the canvas are dropped and
+/// uncovered areas stay white.
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "destination coordinates are bounds-checked before the cast"
+)]
+pub fn rotate_image(image: &DynamicImage, degrees: f64) -> DynamicImage {
+    let (width, height) = image.dimensions();
+    let mut canvas = white_background(width, height);
+    let center_x = f64::from(width) / 2.0;
+    let center_y = f64::from(height) / 2.0;
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    for y in 0..height {
+        for x in 0..width {
+            let dx = f64::from(x) - center_x;
+            let dy = f64::from(y) - center_y;
+            // Forward clockwise rotation in screen coordinates (y grows down).
+            let dest_x = center_x + dx * cos - dy * sin;
+            let dest_y = center_y + dx * sin + dy * cos;
+            if dest_x < 0.0 || dest_y < 0.0 {
+                continue;
+            }
+            let dest_x = dest_x as u32;
+            let dest_y = dest_y as u32;
+            if dest_x >= width || dest_y >= height {
+                continue;
+            }
+            canvas.put_pixel(dest_x, dest_y, image.get_pixel(x, y));
+        }
+    }
+    canvas
+}
+
+fn white_background(width: u32, height: u32) -> DynamicImage {
+    DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        width,
+        height,
+        image::Rgba([255, 255, 255, 255]),
+    ))
+}
+
+/// Measure the skew of text-like rows with an independent projection
+/// profile: for each candidate angle the image is rotated with
+/// [`rotate_image`] and the sum of squared dark-pixel counts per row is
+/// scored; the best angle is the correction that makes the rows horizontal.
+///
+/// Returns the same convention as [`rotate_image`] (the clockwise angle to
+/// apply), computed without any product code.
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "angle steps and sample dimensions are small, bounded positive values"
+)]
+pub fn independent_skew(image: &DynamicImage) -> f64 {
+    let scale = (400.0 / f64::from(image.width())).min(1.0);
+    let width = ((f64::from(image.width()) * scale).max(1.0)) as u32;
+    let height = ((f64::from(image.height()) * scale).max(1.0)) as u32;
+    let sample = image.resize_exact(width, height, image::imageops::FilterType::Nearest);
+    let mut best_score = f64::NEG_INFINITY;
+    let mut best_angle = 0.0;
+    let mut angle = -6.0_f64;
+    while angle <= 6.0 + f64::EPSILON {
+        let rotated = rotate_image(&sample, angle);
+        let mut score = 0.0;
+        for row in 0..rotated.height() {
+            let mut count = 0_u32;
+            for column in 0..rotated.width() {
+                if rotated.get_pixel(column, row).0[0] < 160 {
+                    count = count.saturating_add(1);
+                }
+            }
+            score += f64::from(count) * f64::from(count);
+        }
+        if score > best_score {
+            best_score = score;
+            best_angle = angle;
+        }
+        angle += 0.25;
+    }
+    best_angle
 }
 
 fn assemble(objects: &[(u32, Vec<u8>)]) -> Vec<u8> {

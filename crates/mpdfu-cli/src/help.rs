@@ -132,7 +132,7 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
         out.push_str(concat!(
             "  <INPUT>                  Image or image-only PDF to recognize\n",
             "  --pages <RANGE>          1-based range: 1-3,5,last, 4- (default: all)\n",
-            "  --lang <CODE>            Language code, repeatable or comma-separated (default: eng)\n",
+            "  --lang <CODE>            Language codes (comma-separated/repeatable; replaces the default eng)\n",
             "  --dpi <N>                Rasterisation DPI, 72..600 (default: 300)\n",
             "  --orientation auto|on|off  Deskew/orientation mode (default: auto)\n",
             "  --deskew auto|on|off     Alias for --orientation\n",
