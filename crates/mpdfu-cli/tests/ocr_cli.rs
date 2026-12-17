@@ -219,7 +219,12 @@ fn batch_runs_twenty_ocr_items_and_reports_statuses() -> TestResult<()> {
         args.push("--input".to_owned());
         args.push(input.to_string_lossy().into_owned());
     }
-    args.extend(["--dry-run".to_owned(), "--json".to_owned()]);
+    args.extend([
+        "--cli-bin".to_owned(),
+        env!("CARGO_BIN_EXE_mpdfu").to_owned(),
+        "--dry-run".to_owned(),
+        "--json".to_owned(),
+    ]);
     let (code, stdout, _) = run(&args);
     assert_eq!(code, 0, "dry-run batch of 20 OCR items should succeed");
     let env = envelope(&stdout)?;
