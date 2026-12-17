@@ -7,6 +7,8 @@
 //! frontend or on other domain crates. Its CLI handler module ([`cli`])
 //! owns the verbs while they are stubs.
 
+/// Annotation authoring, editing, inventory, and local export.
+pub mod annotate;
 /// Domain-owned CLI handlers for the editing verbs.
 pub mod cli;
 /// Visual document comparison: page rendering, difference regions,
@@ -20,6 +22,10 @@ pub mod insert;
 /// True redaction job shared by the CLI and GUI.
 pub mod redact;
 
+pub use annotate::{
+    AnnotationDraft, AnnotationSession, AnnotationTool, InventoryFormat, StampMode,
+    export_inventory, planned_output,
+};
 pub use cli::HANDLERS;
 pub use compare::{
     CompareObserver, CompareOutcome, CompareSession, CompareTask, NoopCompareObserver,

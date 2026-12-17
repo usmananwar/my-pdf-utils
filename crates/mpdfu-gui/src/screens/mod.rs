@@ -34,6 +34,7 @@ use crate::i18n::{TextId, t};
 use crate::locale::Locale;
 use crate::model::tabs::{DocumentTab, TabTitle, ViewMode};
 
+pub mod annotate;
 pub mod batch;
 pub mod conversion;
 pub mod editing;

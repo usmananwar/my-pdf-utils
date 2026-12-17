@@ -74,6 +74,7 @@
 //!   exhaustion. Files with no readable catalog/page tree are rejected
 //!   as unsupported even when lenient parsing recovers their objects.
 
+mod annotations;
 mod compress;
 mod content_ops;
 pub mod document;
@@ -82,6 +83,8 @@ mod redact;
 pub mod render;
 pub mod security;
 pub mod signature;
+#[cfg(test)]
+mod test_support;
 
 mod form_appearance;
 mod form_field;
@@ -89,6 +92,10 @@ mod form_flatten;
 mod form_ops;
 mod page_ops;
 
+pub use annotations::{
+    AnnotationFilter, AnnotationId, AnnotationPatch, AnnotationRecord, AnnotationSpec,
+    AnnotationType, LineEnding, count_by_kind,
+};
 pub use compress::{
     CompressionPreview, CompressionProfile, CompressionSummary, compress_document,
     compression_preview, compression_quality_score,

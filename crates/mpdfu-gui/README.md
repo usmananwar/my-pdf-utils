@@ -101,6 +101,17 @@ equivalent documents. The offline guides are
 [docs/redact.md](../../docs/redact.md); the redaction deep-scan harness is in
 `tools/verify/redaction/`.
 
+## Annotate workspace
+
+The **Annotate** option on the same editing screen authors standard PDF
+annotations: notes, built-in or custom text/image stamps, text markup anchored
+to real page text, freehand ink, rectangles, ellipses, lines, arrows, and
+removable whiteouts. It provides a page preview with mouse placement plus
+numeric keyboard alternatives, an inventory with filters/jump/edit/delete,
+undo/redo, local CSV/JSON export, and a background permanent-whiteout action
+with explicit destructive confirmation. The offline guide is
+[docs/annotations.md](../../docs/annotations.md).
+
 ## Security workspace
 
 The security screen (`screens/security.rs`) has three workspaces:
