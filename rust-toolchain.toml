@@ -1,0 +1,8 @@
+[toolchain]
+# Pinned to a stable release that is published on every GitHub Actions
+# runner image and supports edition 2024. Newer local toolchains (for
+# example a locally installed 1.100.x) are not assumed to exist on CI,
+# so CI always installs exactly this version. See docs/architecture.md.
+channel = "1.88.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

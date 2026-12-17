@@ -1,0 +1,98 @@
+# Dependency policy (cargo-deny).
+#
+# Run locally:  cargo deny check
+# Run in CI:    .github/workflows/ci.yml installs cargo-deny and runs the
+#               same command. See docs/architecture.md ("Dependency
+#               policy") for the rationale and the helper-executable
+#               exception process.
+#
+# Summary:
+#   * Linked/bundled libraries: permissive licenses only (allow list below).
+#     In current cargo-deny, any license not listed is denied, so AGPL/GPL,
+#     proprietary, unknown, and unlicensed dependencies all fail by
+#     omission; weak-copyleft licenses (MPL-2.0, LGPL-*, EPL-2.0) are also
+#     denied by omission for linked libraries.
+#   * Weak copyleft may only ever apply to a separate, unmodified helper
+#     executable that this project invokes as a subprocess and never links
+#     (statically or dynamically). cargo-deny cannot tell the two cases
+#     apart, so the default here is conservative: a helper exception must
+#     be recorded per-crate under [licenses] exceptions (below).
+#   * No network, telemetry, or self-update crates (bans below).
+
+[graph]
+# Check every target/feature combination present in Cargo.lock, not just
+# the host platform, so a license that only appears on another OS still
+# has to pass the policy.
+all-features = true
+
+[advisories]
+# Nothing to tune to pass: vulnerabilities are denied by cargo-deny's
+# current defaults, and other advisory kinds surface as warnings. The
+# advisory database is fetched by this CI/local tool only; neither
+# shipped binary contains network or update code.
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+# Permissive licenses allowed for linked/bundled libraries. Everything
+# else -- AGPL-*, GPL-*, LGPL-*, MPL-*, EPL-*, proprietary, unknown -- is
+# denied by omission.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+# Per-crate exceptions go here ONLY through the reviewed processes
+# documented in docs/architecture.md. Example helper shape:
+#     { allow = ["MPL-2.0"], crate = "example-helper-crate",
+#       reason = "separate unmodified helper executable; never linked" }
+exceptions = [
+    # The egui default-fonts crate bundles two font files under font
+    # licenses (all of its code is MIT/Apache-2.0, allowed above). The
+    # fonts are embedded unmodified; no code is licensed under these
+    # terms, so this exception is scoped to that one crate.
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# Offline runtime rule: no networking, telemetry, or self-update crates
+# anywhere in the dependency graph.
+deny = [
+    { crate = "reqwest", reason = "network crate; runtime must stay offline" },
+    { crate = "ureq", reason = "network crate; runtime must stay offline" },
+    { crate = "hyper", reason = "network crate; runtime must stay offline" },
+    { crate = "curl", reason = "network crate; runtime must stay offline" },
+    { crate = "curl-sys", reason = "network crate; runtime must stay offline" },
+    { crate = "isahc", reason = "network crate; runtime must stay offline" },
+    { crate = "attohttpc", reason = "network crate; runtime must stay offline" },
+    { crate = "native-tls", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "openssl", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "openssl-sys", reason = "network/TLS stack; runtime must stay offline" },
+    { crate = "sentry", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "sentry-core", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "opentelemetry", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "opentelemetry-api", reason = "telemetry crate; runtime must stay offline" },
+    { crate = "self_update", reason = "self-update crate; runtime must stay offline" },
+    { crate = "update-informer", reason = "update-check crate; runtime must stay offline" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

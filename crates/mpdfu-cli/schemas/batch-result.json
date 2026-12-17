@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/batch-result.json",
+  "title": "Batch result and local batch report",
+  "description": "The `result` object emitted by `mpdfu batch --json` carries this report under `report`. The same object is written atomically to the local report path. No passwords or document content are included.",
+  "type": "object",
+  "required": ["schema_version", "settings", "items", "summary", "cancelled", "warnings", "duration_ms"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "settings": {
+      "type": "object",
+      "required": ["verb", "item_count", "argument_token_count", "overwrite", "dry_run", "stop_on_error", "report_format", "deterministic"],
+      "additionalProperties": false,
+      "properties": {
+        "verb": { "type": "string", "minLength": 1 },
+        "item_count": { "type": "integer", "minimum": 0 },
+        "argument_token_count": { "type": "integer", "minimum": 0 },
+        "out_dir": { "type": ["string", "null"] },
+        "overwrite": { "type": "boolean" },
+        "dry_run": { "type": "boolean" },
+        "stop_on_error": { "type": "boolean" },
+        "report_format": { "enum": ["json", "text"] },
+        "deterministic": { "type": "boolean" }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["total", "ok", "failed", "unsupported", "cancelled", "pending"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "ok": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unsupported": { "type": "integer", "minimum": 0 },
+        "cancelled": { "type": "integer", "minimum": 0 },
+        "pending": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cancelled": { "type": "boolean" },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "duration_ms": { "type": "integer", "minimum": 0 }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": ["index", "inputs", "outputs", "status", "duration_ms", "error", "exit_code"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 1 },
+        "inputs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "outputs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "status": { "enum": ["pending", "running", "ok", "failed", "cancelled", "unsupported"] },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "error": { "type": ["string", "null"] },
+        "exit_code": { "type": ["integer", "null"], "minimum": 0, "maximum": 255 }
+      }
+    }
+  }
+}

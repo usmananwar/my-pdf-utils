@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/form-result.json",
+  "title": "mpdfu form result",
+  "description": "The `result` object of the JSON envelope for `mpdfu form` subcommands. `inspect` returns the interactive-form report; editing and data-exchange subcommands return a mutation result tagged with the subcommand, the output path, and the write status.",
+  "anyOf": [
+    { "$ref": "#/$defs/inspect_report" },
+    { "$ref": "#/$defs/mutation" }
+  ],
+  "$defs": {
+    "box": {
+      "type": "object",
+      "required": ["x1", "y1", "x2", "y2"],
+      "additionalProperties": false,
+      "properties": {
+        "x1": { "type": "number" },
+        "y1": { "type": "number" },
+        "x2": { "type": "number" },
+        "y2": { "type": "number" }
+      }
+    },
+    "xfa": {
+      "type": "object",
+      "required": ["present", "packet_count", "packets"],
+      "additionalProperties": false,
+      "properties": {
+        "present": { "type": "boolean" },
+        "packet_count": { "type": "integer", "minimum": 0 },
+        "packets": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "name", "kind", "value", "values", "default_value", "tooltip",
+        "read_only", "required", "multiline", "page_numbers", "rect",
+        "widget_count", "options", "tab_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text", "checkbox", "radio_group", "combo_box", "list_box",
+            "push_button", "signature", "unknown"
+          ]
+        },
+        "value": { "type": ["string", "null"] },
+        "values": { "type": "array", "items": { "type": "string" } },
+        "default_value": { "type": ["string", "null"] },
+        "tooltip": { "type": ["string", "null"] },
+        "read_only": { "type": "boolean" },
+        "required": { "type": "boolean" },
+        "multiline": { "type": "boolean" },
+        "page_numbers": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "rect": { "$ref": "#/$defs/box" },
+        "widget_count": { "type": "integer", "minimum": 0 },
+        "options": { "type": "array", "items": { "type": "string" } },
+        "tab_index": { "type": ["integer", "null"] }
+      }
+    },
+    "page_tab_order": {
+      "type": "object",
+      "required": ["page_number", "field_names"],
+      "additionalProperties": false,
+      "properties": {
+        "page_number": { "type": "integer", "minimum": 1 },
+        "field_names": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "inspect_report": {
+      "type": "object",
+      "required": [
+        "has_acroform", "need_appearances", "xfa", "fields",
+        "document_tab_order", "page_tab_orders", "signature_fields",
+        "push_buttons", "warnings"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "has_acroform": { "type": "boolean" },
+        "need_appearances": { "type": "boolean" },
+        "xfa": { "$ref": "#/$defs/xfa" },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+        "document_tab_order": { "type": "array", "items": { "type": "string" } },
+        "page_tab_orders": { "type": "array", "items": { "$ref": "#/$defs/page_tab_order" } },
+        "signature_fields": { "type": "integer", "minimum": 0 },
+        "push_buttons": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "mutation": {
+      "type": "object",
+      "required": ["subcommand", "output", "written"],
+      "properties": {
+        "subcommand": {
+          "type": "string",
+          "enum": [
+            "fill", "export", "import", "reset", "flatten", "create",
+            "edit", "delete", "tab-order"
+          ]
+        },
+        "output": { "type": "string" },
+        "written": { "type": "string", "enum": ["written", "dry-run"] },
+        "applied": { "type": "array", "items": { "type": "object" } },
+        "flattened": { "type": ["object", "null"] },
+        "fields_before": { "type": "integer", "minimum": 0 },
+        "fields_after": { "type": "integer", "minimum": 0 },
+        "widgets_flattened": { "type": "integer", "minimum": 0 },
+        "annotations_flattened": { "type": "integer", "minimum": 0 },
+        "field": { "type": "string" },
+        "kind": { "type": "string" },
+        "value": { "type": ["string", "null"] },
+        "deleted": { "type": "array", "items": { "type": "string" } },
+        "page": { "type": ["integer", "null"] },
+        "order": { "type": "array", "items": { "type": "string" } },
+        "mismatch": { "type": "object" },
+        "data": { "type": "string" },
+        "format": { "type": "string" },
+        "fields": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

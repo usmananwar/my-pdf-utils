@@ -1,0 +1,83 @@
+//! Conversion domain.
+//!
+//! Owns import/export conversion operations: `image2pdf`, `scan`, and
+//! `convert`. This crate depends only on `mpdfu-engine` and
+//! `mpdfu-runtime`; it must not depend on either frontend or on other
+//! domain crates. Its CLI handler module ([`cli`]) owns the verbs while
+//! they are stubs.
+
+/// Domain-owned CLI handlers for the conversion verbs.
+pub mod cli;
+/// Headless virtual-printer job handling (`mpdfu-printer` helper).
+pub mod printer;
+
+pub use cli::HANDLERS;
+pub use printer::{
+    ColorMode, JobFormat, Orientation, PrintJobOptions, PrintScaling, PrinterPaper,
+    WatchPassOutcome, collision_safe_path, default_output_dir, options_from_cups_argv,
+    parse_cups_options, parse_print_options, process_job_bytes, process_job_file,
+    process_job_reader, process_watch_dir_once, process_watch_file, sanitize_stem,
+};
+
+use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
+
+/// CLI verbs registered by this domain.
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        verb: "image2pdf",
+        about: "Create a PDF from image files",
+    },
+    CommandSpec {
+        verb: "scan",
+        about: "Scan pages into a PDF",
+    },
+    CommandSpec {
+        verb: "convert",
+        about: "Convert a document to another format",
+    },
+];
+
+/// GUI screens registered by this domain.
+pub const SCREENS: &[ScreenSpec] = &[ScreenSpec {
+    id: "conversion",
+    title: "Convert",
+    about: "Convert documents between supported formats",
+}];
+
+/// Registration consumed by the CLI and GUI frontends.
+pub const REGISTRATION: DomainRegistration = DomainRegistration {
+    domain: "conversion",
+    commands: COMMANDS,
+    screens: SCREENS,
+};
+
+/// Run a stub conversion operation. Kept for compatibility with older
+/// callers; new work goes through [`cli::dispatch`].
+///
+/// # Errors
+/// Always returns a "not implemented" error while this is a stub.
+pub fn run_stub(verb: &str) -> Result<()> {
+    let _engine = mpdfu_engine::PdfEngine::new();
+    Err(not_implemented(&format!("conversion operation '{verb}'")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REGISTRATION, cli, run_stub};
+
+    #[test]
+    fn registration_covers_the_conversion_verbs() {
+        assert_eq!(REGISTRATION.domain, "conversion");
+        let verbs: Vec<&str> = REGISTRATION.commands.iter().map(|c| c.verb).collect();
+        assert_eq!(verbs, vec!["image2pdf", "scan", "convert"]);
+        assert_eq!(REGISTRATION.screens.len(), 1);
+        assert_eq!(REGISTRATION.screens[0].id, "conversion");
+        let handler_verbs: Vec<&str> = cli::HANDLERS.iter().map(|h| h.verb).collect();
+        assert_eq!(handler_verbs, verbs);
+    }
+
+    #[test]
+    fn stub_returns_not_implemented() {
+        assert!(run_stub("convert").is_err());
+    }
+}

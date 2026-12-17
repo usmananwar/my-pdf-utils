@@ -1,0 +1,49 @@
+[package]
+name = "mpdfu-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Security and signing domain: encryption, permissions, PAdES signatures"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Structured result data for the CLI JSON envelope (permissive, pinned).
+serde_json = "=1.0.157"
+serde = { version = "=1.0.220", features = ["derive"] }
+# Random number source for generated keys and serial numbers.
+rand = "=0.10.5"
+# PNG/JPEG decoding for the optional visible-signature appearance image.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Signing stack (permissive licenses, MSRV <= 1.88 as pinned here):
+# CMS SignedData structures, ASN.1 DER, X.509 certificates, PKCS#12
+# bundles, RSA PKCS#1 v1.5 and ECDSA P-256 keys/signatures, SHA-2
+# digests, and calendar/time formatting for the local signing clock.
+# Versions are pinned to releases cleared by cargo deny's advisory check.
+cms = { version = "=0.3.0-rc.2", default-features = false, features = ["std"] }
+der = { version = "=0.8.3", features = ["oid", "std"] }
+p12 = "=0.6.3"
+pem-rfc7468 = "=1.0.0"
+# PBES2 decryption for modern PKCS#12 bundles (the p12 crate handles only
+# the classic SHA-1/3DES and SHA-1/RC2-40 schemes).
+pkcs5 = { version = "=0.8.1", features = ["pbes2"] }
+yasna = "=0.5.2"
+p256 = { version = "=0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
+pkcs8 = { version = "=0.11.0", features = ["encryption", "pem", "std"] }
+rsa = { version = "=0.10.0", features = ["std", "encoding", "pkcs1v15"] }
+sha2 = "=0.11.3"
+signature = "=3.0.0"
+spki = "=0.8.1"
+time = { version = "=0.3.55", features = ["formatting", "local-offset", "macros", "parsing"] }
+x509-cert = { version = "=0.3.2", features = ["builder", "hazmat", "pem", "std"] }
+zeroize = "=1.8.1"
+
+[dev-dependencies]
+tempfile = "=3.14.0"

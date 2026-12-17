@@ -1,0 +1,327 @@
+{
+  "batch_result_schema": "schemas/batch-result.json",
+  "binary": "mpdfu",
+  "envelope_schema": "schemas/envelope.json",
+  "exit_codes": [
+    {
+      "code": 0,
+      "meaning": "success"
+    },
+    {
+      "code": 1,
+      "meaning": "completed verification with a negative result"
+    },
+    {
+      "code": 2,
+      "meaning": "usage (including not implemented yet)"
+    },
+    {
+      "code": 3,
+      "meaning": "missing or unreadable input"
+    },
+    {
+      "code": 4,
+      "meaning": "password required or incorrect"
+    },
+    {
+      "code": 5,
+      "meaning": "unsupported or corrupt input"
+    },
+    {
+      "code": 6,
+      "meaning": "output collision"
+    },
+    {
+      "code": 7,
+      "meaning": "batch completed with item failures"
+    },
+    {
+      "code": 8,
+      "meaning": "cancelled"
+    },
+    {
+      "code": 9,
+      "meaning": "internal error"
+    }
+  ],
+  "global_flags": [
+    {
+      "description": "Write outputs to this directory instead of beside the input",
+      "name": "--out-dir",
+      "short": null,
+      "takes_value": true,
+      "value_name": "<DIR>"
+    },
+    {
+      "description": "Allow replacing an existing output file",
+      "name": "--overwrite",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Plan and report outputs without writing any files",
+      "name": "--dry-run",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Suppress confirmation prompts (never enables overwriting)",
+      "name": "--yes",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Emit one structured JSON result object on stdout",
+      "name": "--json",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Suppress progress and warning messages on stderr",
+      "name": "--quiet",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Print extra diagnostics on stderr",
+      "name": "--verbose",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Normalise timestamps and other varying output metadata",
+      "name": "--deterministic",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Document password (highest precedence; see the CLI README)",
+      "name": "--password",
+      "short": null,
+      "takes_value": true,
+      "value_name": "<PASSWORD>"
+    },
+    {
+      "description": "Read the document password from the first line of stdin",
+      "name": "--password-stdin",
+      "short": null,
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Show help",
+      "name": "--help",
+      "short": "-h",
+      "takes_value": false,
+      "value_name": ""
+    },
+    {
+      "description": "Show version and build information",
+      "name": "--version",
+      "short": "-V",
+      "takes_value": false,
+      "value_name": ""
+    }
+  ],
+  "inspect_result_schema": "schemas/inspect-result.json",
+  "password_precedence": [
+    "--password flag",
+    "MPDFU_PASSWORD environment variable",
+    "--password-stdin",
+    "interactive TTY prompt"
+  ],
+  "schema_version": 1,
+  "unimplemented_exit_code": 2,
+  "verbs": [
+    {
+      "about": "Show document information: pages, sizes, version, fields, and metadata",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT>",
+      "verb": "inspect"
+    },
+    {
+      "about": "Merge multiple documents into one",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT>... [--pages <RANGE>] [--out <STEM>] [--blank-pages <N>] [--blank-size letter|a4|WxH] [--outlines keep|drop|prefix] [--form-collisions rename|drop|fail]",
+      "verb": "merge"
+    },
+    {
+      "about": "Split a document into parts",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT> (--at <PAGES> | --every <N> | --target-size <SIZE> | --bookmark-level <N> [--bookmark-regex <REGEX>]) [--out <STEM>]",
+      "verb": "split"
+    },
+    {
+      "about": "Extract selected pages into a new document",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT> --pages <RANGE> [--separate] [--out <STEM>]",
+      "verb": "extract"
+    },
+    {
+      "about": "Rotate pages",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT>... --angle <DEG> [--pages <RANGE>]... [--mode absolute|delta]",
+      "verb": "rotate"
+    },
+    {
+      "about": "Intermix pages from multiple documents round-robin",
+      "domain": "pages",
+      "implemented": true,
+      "usage_args": "<INPUT> <INPUT>... [--pages <RANGE>]... [--reverse] [--out <STEM>]",
+      "verb": "mix"
+    },
+    {
+      "about": "Create a PDF from image files",
+      "domain": "conversion",
+      "implemented": false,
+      "usage_args": "[ARGS]...",
+      "verb": "image2pdf"
+    },
+    {
+      "about": "Scan pages into a PDF",
+      "domain": "conversion",
+      "implemented": false,
+      "usage_args": "[ARGS]...",
+      "verb": "scan"
+    },
+    {
+      "about": "Convert a document to another format",
+      "domain": "conversion",
+      "implemented": false,
+      "usage_args": "[ARGS]...",
+      "verb": "convert"
+    },
+    {
+      "about": "Add a searchable text layer with OCR",
+      "domain": "ocr",
+      "implemented": false,
+      "usage_args": "[ARGS]...",
+      "verb": "ocr"
+    },
+    {
+      "about": "Compress a document with a size/quality profile",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT> [--profile screen|ebook|printer|custom] [--dpi <N>] [--quality <1..100>] [--out <PATH>]",
+      "verb": "compress"
+    },
+    {
+      "about": "Apply a text or image watermark",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT>... (--text <TEXT> | --image <FILE>) [--pages <RANGE>] [--position <PRESET>] [--x <N> --y <N>] [--size <N>] [--opacity <0..1>] [--rotation <DEG>] [--font <NAME>] [--color R,G,B] [--scale <0..1>] [--flatten] [--out <PATH>] [--preset <NAME>] [--save-preset <NAME>]",
+      "verb": "watermark"
+    },
+    {
+      "about": "Add or edit headers and footers",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT>... [--header <TEXT>] [--footer <TEXT>] [--pages <RANGE>] [--align left|center|right] [--font <NAME>] [--size <N>] [--color R,G,B] [--margin-top <N>] [--margin-bottom <N>] [--margin-left <N>] [--margin-right <N>] [--flatten] [--out <PATH>]",
+      "verb": "header-footer"
+    },
+    {
+      "about": "Add automatic page numbers",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT>... [--format <TEXT>] [--start <N>] [--position <PRESET>] [--pages <RANGE>] [--font <NAME>] [--size <N>] [--color R,G,B] [--flatten] [--out <PATH>]",
+      "verb": "page-numbers"
+    },
+    {
+      "about": "Insert pages or content into a document",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<SUBCOMMAND> [ARGS]... (pages | image | link | help; run 'mpdfu insert help')",
+      "verb": "insert"
+    },
+    {
+      "about": "Inspect and edit document form fields: fill, create, edit, flatten, tab order, data exchange",
+      "domain": "forms",
+      "implemented": true,
+      "usage_args": "<SUBCOMMAND> [ARGS]... (inspect | fill | export | import | reset | flatten | create | edit | delete | tab-order; run 'mpdfu form help')",
+      "verb": "form"
+    },
+    {
+      "about": "Permanently remove sensitive content",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... [--dpi <24..600>] [--out <PATH>]",
+      "verb": "redact"
+    },
+    {
+      "about": "Encrypt a document with passwords and permissions",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> [--out <PATH>] [--user-password <PW>] [--owner-password <PW>] [--allow-<PERM> | --deny-<PERM>]... (permissions: print, modify, copy, annotate, fill-forms, assemble, high-quality-print; extract is an alias of copy)",
+      "verb": "encrypt"
+    },
+    {
+      "about": "Remove encryption from a document with its password",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> [--out <PATH>]",
+      "verb": "decrypt"
+    },
+    {
+      "about": "Inspect or change document permissions",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> [--out <PATH>] [--user-password <PW>] [--owner-password <PW>] [--allow-<PERM> | --deny-<PERM>]... (no permission flags inspects the document)",
+      "verb": "permissions"
+    },
+    {
+      "about": "Sign a document",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> (--pkcs12 <FILE> [--pkcs12-password <PW>] | --cert <PEM> --key <PEM> [--key-password <PW>] | --keystore <DIR> --keystore-passphrase <PW> (--cert-label <LABEL> | --generate-self-signed [SUBJECT FLAGS])) [--field <NAME>] [--visible [--page <N>] [--rect X,Y,W,H] [--image <FILE>] [--label <TEXT>] | --invisible] [--reason <TEXT>] [--location <TEXT>] [--name <TEXT>] [--out <PATH>] | --keystore <DIR> --keystore-passphrase <PW> (--list-certificates | --export-certificate <LABEL> --out <PEM>)",
+      "verb": "sign"
+    },
+    {
+      "about": "Verify signatures on a document",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> [--trust <PEM>]... [--revocation <JSON>]",
+      "verb": "verify"
+    },
+    {
+      "about": "Clear signatures from a document",
+      "domain": "security",
+      "implemented": true,
+      "usage_args": "<INPUT> (--all | --signature <INDEX|NAME>)... --yes [--out <PATH>]",
+      "verb": "clear"
+    },
+    {
+      "about": "Apply an operation to many documents",
+      "domain": "batch",
+      "implemented": true,
+      "usage_args": "--operation <VERB> --input <PATH> [--arg <TOKEN>]... [OPTIONS]",
+      "verb": "batch"
+    },
+    {
+      "about": "Flatten dynamic content into static page content",
+      "domain": "editing",
+      "implemented": true,
+      "usage_args": "<INPUT>... [--forms on|off] [--annotations on|off] [--links on|off] [--out <PATH>]",
+      "verb": "flatten"
+    },
+    {
+      "about": "Manage local OCR language packs",
+      "domain": "ocr",
+      "implemented": false,
+      "usage_args": "[ARGS]...",
+      "verb": "langpack"
+    }
+  ],
+  "version": "0.1.0"
+}
