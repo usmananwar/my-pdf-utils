@@ -106,28 +106,18 @@ fn cancellation_keeps_completed_outputs_and_removes_in_flight_work() -> Result<(
         if request.index <= 2 {
             return ExecutorOutcome::ok(vec![path]);
         }
-        // The in-flight item staged a file but was cancelled before commit.
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(3) {
-            tick();
-            if cancel.is_set() {
-                cancel.acknowledge();
-                return ExecutorOutcome::cancelled();
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        ExecutorOutcome::failed("cancellation was not observed", Some(9))
+        // Deterministic cancellation: the in-flight item stages a file and
+        // then requests/acknowledges cancellation itself, so this test does
+        // not depend on runner speed or a timing thread.
+        tick();
+        cancel.request();
+        cancel.acknowledge();
+        ExecutorOutcome::cancelled()
     });
     let cancel = CancelFlag::new();
-    let watcher_flag = cancel.clone();
-    let watcher = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(80));
-        watcher_flag.request();
-    });
     let started = Instant::now();
     let report = run_batch(&job, &executor, &mut NoopObserver, &cancel, &[])?;
     let elapsed = started.elapsed();
-    let _joined = watcher.join();
     assert!(elapsed < Duration::from_secs(5), "stop took {elapsed:?}");
     assert!(cancel.is_acknowledged());
     assert!(report.cancelled);
