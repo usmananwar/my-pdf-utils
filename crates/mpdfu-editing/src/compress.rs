@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use mpdfu_engine::{CompressionProfile, CompressionSummary, Document, compress_document};
+use mpdfu_runtime::atomic_io::{FaultPlan, WriteOptions, write_atomic_with};
 use mpdfu_runtime::command::DETERMINISTIC_PDF_TIMESTAMP;
 use mpdfu_runtime::naming::Operation;
 use mpdfu_runtime::{CommandOutcome, MpdfuError, OperationContext, Result};
@@ -28,6 +29,8 @@ pub struct CompressJob {
     pub profile: CompressionProfile,
     /// Explicit output path, when the caller supplied one.
     pub output: Option<PathBuf>,
+    /// Test-only write faults; always empty in production jobs.
+    pub faults: FaultPlan,
 }
 
 impl CompressJob {
@@ -39,6 +42,7 @@ impl CompressJob {
             password: None,
             profile,
             output: None,
+            faults: FaultPlan::default(),
         }
     }
 
@@ -221,7 +225,18 @@ pub fn execute_compress(
     if observer.is_cancelled() {
         return Err(MpdfuError::cancelled("compress operation"));
     }
-    let planned = context.write_output(&output, &bytes)?.as_str() == "dry-run";
+    let planned = if context.dry_run {
+        true
+    } else {
+        let mut options = if context.overwrite {
+            WriteOptions::default().overwrite()
+        } else {
+            WriteOptions::default()
+        };
+        options.faults = job.faults.clone();
+        write_atomic_with(&output, &bytes, &options)?;
+        false
+    };
     let mut warnings = summary.warnings.clone();
     if document.was_encrypted() {
         warnings.push(

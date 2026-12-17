@@ -29,10 +29,17 @@ is `compress`; the desktop app exposes a **Compress** workspace on the
 The DPI cap is applied assuming an image spans the width and height of the
 page that draws it: an image is downsampled only when it exceeds
 `page_width_points × dpi / 72` (or the equivalent height). Smaller images
-keep their resolution. An image whose codec cannot be decoded (JPX, JBIG2,
-CCITT fax) or whose colour space is not 8-bit gray/RGB is left unchanged and
-listed in the operation's warnings. Images with a soft mask have the mask
-discarded when they are re-encoded; that is reported too.
+keep their resolution.
+
+Supported image inputs are 8-bit `DeviceGray`, `DeviceRGB`, `ICCBased` with
+`N` 1 or 3, JPEG (`DCTDecode`) data with a supported colour space, and raw
+or Flate/LZW/ASCII85-decoded image streams with no `/Filter` at all. An
+image whose codec cannot be decoded (JPX, JBIG2, CCITT fax), whose colour
+space is CMYK, `ICCBased` with `N` other than 1 or 3, indexed, separation,
+device-N or a calibration space, or whose data cannot be reinterpreted as
+RGB without changing colour is **left unchanged** and listed in the
+operation's warnings. Images with a soft mask (`/SMask`) are also left
+unchanged and reported, so transparency is never silently lost.
 
 `printer` never changes image dimensions or pixel data. Other streams are
 losslessly recompressed in every profile, and objects no longer reachable
@@ -130,11 +137,15 @@ visible string comes from the string bundle.
 
 - Image re-encoding is lossy for `screen`, `ebook` and `custom`; `printer`
   is the lossless choice.
-- Only raster image XObjects with decodable 8-bit colour data are
-  downsampled; unsupported codecs are reported and skipped.
+- Only supported 8-bit colour spaces and decodable codecs are re-encoded;
+  unsupported codecs, CMYK/four-component spaces and non-RGB interpretations
+  are reported and skipped with their original bytes intact.
 - The DPI cap is an estimate based on the page box, not a measurement of the
   image's actual placement transform. An image drawn small will keep more
   resolution than an image drawn full-page.
-- Transparency soft masks are discarded when an image is re-encoded.
+- Soft-masked images are skipped rather than re-encoded, so their transparency
+  is preserved; the operation summary says so.
+- Filter-less raw image streams are supported, but streams with unusual
+  `/Decode` inversions or non-8-bit components are skipped with a warning.
 - Very large pages are bounded by the engine's render caps during preview.
 - Everything is local and offline: no uploads, no telemetry, no account.

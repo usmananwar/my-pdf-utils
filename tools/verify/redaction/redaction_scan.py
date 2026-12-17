@@ -15,6 +15,11 @@ Usage (from the repository root):
 defaults to ``target/debug/mpdfu``; ``--build`` runs ``cargo build -q -p
 mpdfu-cli`` when that binary is missing. Python 3.11+, standard library
 only. No network, no third-party PDF product, no committed fixtures.
+
+Sentinels inside the targeted rectangle and in globally scrubbed structures
+must be absent from every view. A separate sentinel on the same page outside
+the rectangle is expected to stay searchable, and the second page is
+expected to keep its own text.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from fixtures import Pdf, esc, stream_obj  # noqa: E402
 
 DEFAULT_SENTINEL = "ZERO_LEAK_7F3A9C2E"
 OUTSIDE_SENTINEL = "KEEP_OUTSIDE_4B1D92"
+VISIBLE_OUTSIDE_SENTINEL = "VISIBLE-KEEP-91A7"
 RECT = (1, 80, 660, 460, 100)  # page, x, y, width, height in PDF points
 
 
@@ -62,6 +68,7 @@ def build_fixture(inside: str, outside: str) -> bytes:
         b"/OC /Rm0 BDC\n"
         b"BT /F1 12 Tf 100 650 Td (" + esc(inside) + b") Tj ET\n"
         b"EMC\n"
+        b"BT /F1 14 Tf 100 300 Td (" + esc(VISIBLE_OUTSIDE_SENTINEL) + b") Tj ET\n"
         b"q 100 0 0 100 100 100 cm /Im1 Do Q\n"
     )
     page2_text = b"BT /F1 18 Tf 100 700 Td (" + esc(outside) + b") Tj ET\n"
@@ -268,11 +275,19 @@ def main(argv: list[str] | None = None) -> int:
     after = scan(data, args.sentinel)
     checks: list[tuple[str, bool]] = []
     for view, count in before.items():
-        checks.append((f"fixture contains sentinel in {view}", count > 0))
+        checks.append((f"fixture contains targeted sentinel in {view}", count > 0))
     for view, count in after.items():
-        checks.append((f"output has zero sentinels in {view}", count == 0))
+        checks.append((f"output has zero targeted sentinels in {view}", count == 0))
     kept = occurrences(data, OUTSIDE_SENTINEL)
     checks.append(("untouched page keeps its own text", kept > 0))
+    visible_literal = occurrences(
+        b"\n".join(stream_bodies(data)),
+        b"(" + VISIBLE_OUTSIDE_SENTINEL.encode() + b")",
+    )
+    checks.append((
+        "outside-rect text on the redacted page stays searchable",
+        occurrences(data, VISIBLE_OUTSIDE_SENTINEL) > 0 and visible_literal > 0,
+    ))
 
     inspect = run_cli(cli, ["--json", "inspect", str(output_path)])
     import json
