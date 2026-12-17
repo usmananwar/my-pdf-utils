@@ -319,7 +319,8 @@ pub fn execute_task(
         summary.max_rotation_applied = summary
             .max_rotation_applied
             .max(page_result.rotation_applied.abs());
-        let added = document.add_searchable_text_layer(*page, &placed)?;
+        let added =
+            document.add_searchable_text_layer(*page, &placed, page_info.rotation_degrees)?;
         summary.words = summary.words.saturating_sub(added.glyphs_replaced);
         summary.pages_ocr = summary.pages_ocr.saturating_add(1);
         observer.progress(
@@ -653,6 +654,43 @@ fn path_for(dir: &Path, index: usize, name: &str) -> PathBuf {
     dir.join(format!("page-{index:03}-{name}"))
 }
 
+/// Map recognised word boxes onto the page for the invisible text layer.
+///
+/// # Coordinate transform
+///
+/// Two coordinate spaces are involved; the mapping below is the exact chain
+/// the renderer performs, run in reverse:
+///
+/// 1. **Display raster** (what [`mpdfu_engine::Document::render_page_at_dpi`]
+///    returns, and therefore what the helper recognises): pixels with the
+///    origin at the top-left of the page *as displayed*, i.e. after the page
+///    dictionary's `/Rotate` has been applied and after the visible box has
+///    been clipped. Its point size is the effective displayed size
+///    (`page.width_points` x `page.height_points`, already swapped for
+///    `90`/`270`), so one axis of the scale is
+///    `displayed_points / image_pixels`.
+/// 2. **PDF user space**: absolute coordinates of the visible box
+///    (`CropBox`, else `MediaBox`), y growing up, *before* `/Rotate`.
+///
+/// The word box supplies the baseline start as display pixels
+/// (`left`, `top + 0.85 * height` — the same baseline convention as before,
+/// 15 % above the box bottom). Scaling by (1) gives the baseline in display
+/// points `(X, Y)` with `Y` measured from the top of the displayed page.
+/// Undoing `/Rotate` — which the PDF specification defines as a **clockwise**
+/// rotation of the page when displayed — into crop-local coordinates
+/// (`x`, `y`, with `cw`/`ch` the visible box size) is:
+///
+/// ```text
+/// rotate 0  : x = X,      y = ch - Y     rotate 90  : x = Y,      y = X
+/// rotate 180: x = cw - X, y = Y          rotate 270 : x = cw - Y, y = ch - X
+/// ```
+///
+/// and the anchor in user space is `(page_box.x1 + x, page_box.y1 + y)`, so
+/// a non-zero `CropBox` origin is honoured. The engine then emits a
+/// counter-rotated text matrix (see [`mpdfu_engine::layer_text_basis`]) so
+/// the glyphs read horizontally in the displayed page. Font size and width
+/// are lengths of the displayed word box and are therefore unchanged by the
+/// rotation itself.
 fn place_words(
     result: &OcrPageResult,
     page: &mpdfu_engine::PageInfo,
@@ -665,13 +703,40 @@ fn place_words(
     let page_box = page.crop_box.or(page.media_box).ok_or_else(|| {
         MpdfuError::unsupported(format!("page {} has no usable page box", page.page_number))
     })?;
-    let scale_x = page_box.width() / f64::from(image_width);
-    let scale_y = page_box.height() / f64::from(image_height);
+    let display_width = page.width_points;
+    let display_height = page.height_points;
+    if display_width <= 0.0
+        || display_height <= 0.0
+        || page_box.width() <= 0.0
+        || page_box.height() <= 0.0
+    {
+        return Err(MpdfuError::unsupported(format!(
+            "page {} has no usable page box",
+            page.page_number
+        )));
+    }
+    // Displayed points per raster pixel, per axis: the raster *is* the page
+    // as displayed, so this absorbs both the DPI and any odd crop dimension.
+    let scale_x = display_width / f64::from(image_width);
+    let scale_y = display_height / f64::from(image_height);
+    let crop_width = page_box.width();
+    let crop_height = page_box.height();
+    let rotation = mpdfu_engine::effective_display_rotation(page.rotation_degrees);
     let mut out = Vec::with_capacity(result.words.len());
     for word in &result.words {
-        let baseline_x = page_box.x1 + f64::from(word.left) * scale_x;
-        let box_bottom = page_box.y2 - f64::from(word.top + word.height) * scale_y;
-        let baseline_y = box_bottom + f64::from(word.height) * scale_y * 0.15;
+        // Baseline start in display points, `Y` measured from the top.
+        let baseline_pixel_y = f64::from(word.top) + f64::from(word.height) * 0.85;
+        let display_x = f64::from(word.left) * scale_x;
+        let display_y = baseline_pixel_y * scale_y;
+        // Display point -> crop-local user space, undoing `/Rotate`.
+        let (local_x, local_y) = match rotation {
+            90 => (display_y, display_x),
+            180 => (crop_width - display_x, display_y),
+            270 => (crop_width - display_y, crop_height - display_x),
+            _ => (display_x, crop_height - display_y),
+        };
+        let baseline_x = page_box.x1 + local_x;
+        let baseline_y = page_box.y1 + local_y;
         let font_size = (f64::from(word.height) * scale_y * 0.9).max(1.0);
         let width = (f64::from(word.width) * scale_x).max(0.1);
         out.push(SearchableWord::new(
@@ -732,8 +797,12 @@ impl Drop for TempWork {
 
 #[cfg(test)]
 mod tests {
-    use super::{NoopObserver, OcrTask, ProgressObserver, TempWork, execute_task_list};
+    use super::{
+        NoopObserver, OcrTask, ProgressObserver, TempWork, execute_task_list, place_words,
+    };
+    use crate::helper::{OcrPageResult, OcrWordBox};
     use crate::options::{OcrOptions, PageSelection};
+    use mpdfu_engine::{PageBox, PageInfo};
     use mpdfu_runtime::OperationContext;
     use std::error::Error;
     use std::path::Path;
@@ -863,6 +932,235 @@ mod tests {
             Err(err) => err,
         };
         assert_eq!(err.exit_code(), 8, "cancellation maps to exit 8: {err}");
+        Ok(())
+    }
+
+    /// One rotation case: page rotation, raster size, word box and the
+    /// hand-computed user-space anchor the box must map to.
+    struct RotationCase {
+        rotation: i32,
+        image: (u32, u32),
+        word: (u32, u32, u32, u32),
+        anchor: (f64, f64),
+    }
+
+    /// A page whose visible box is 540 x 700 pt at a non-zero origin
+    /// (`CropBox [40 60 580 760]` inside a 612 x 792 pt media box), with the
+    /// effective displayed size swapped for a quarter turn like the renderer
+    /// reports it.
+    fn rotated_page(rotation: i32) -> PageInfo {
+        let quarter_turn = rotation == 90 || rotation == 270;
+        PageInfo {
+            page_number: 1,
+            media_box: Some(PageBox {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 612.0,
+                y2: 792.0,
+            }),
+            crop_box: Some(PageBox {
+                x1: 40.0,
+                y1: 60.0,
+                x2: 580.0,
+                y2: 760.0,
+            }),
+            rotation_degrees: rotation,
+            width_points: if quarter_turn { 700.0 } else { 540.0 },
+            height_points: if quarter_turn { 540.0 } else { 700.0 },
+            annotation_count: 0,
+        }
+    }
+
+    fn rotation_cases() -> [RotationCase; 4] {
+        [
+            RotationCase {
+                rotation: 0,
+                image: (540, 700),
+                word: (60, 540, 40, 20),
+                anchor: (100.0, 203.0),
+            },
+            RotationCase {
+                rotation: 90,
+                image: (700, 540),
+                word: (140, 60, 20, 40),
+                anchor: (134.0, 200.0),
+            },
+            RotationCase {
+                rotation: 180,
+                image: (540, 700),
+                word: (440, 140, 40, 20),
+                anchor: (140.0, 217.0),
+            },
+            RotationCase {
+                rotation: 270,
+                image: (700, 540),
+                word: (540, 440, 20, 40),
+                anchor: (106.0, 220.0),
+            },
+        ]
+    }
+
+    fn single_word_result(
+        (left, top, width, height): (u32, u32, u32, u32),
+        (image_w, image_h): (u32, u32),
+    ) -> OcrPageResult {
+        OcrPageResult {
+            words: vec![OcrWordBox {
+                text: "word".to_owned(),
+                left,
+                top,
+                width,
+                height,
+                confidence: 95.0,
+                line: 0,
+                block: 1,
+                paragraph: 1,
+            }],
+            width_px: image_w,
+            height_px: image_h,
+            observed_skew: 0.0,
+            skew_degrees: 0.0,
+            rotation_applied: 0,
+        }
+    }
+
+    /// A word box recognised on the displayed raster must land on the
+    /// matching user-space anchor for every `/Rotate` value with a
+    /// non-zero-origin `CropBox`. The expected anchors were computed by hand
+    /// from the inverse transform documented on `place_words`.
+    #[test]
+    fn place_words_anchors_follow_page_rotation_and_crop_origin()
+    -> std::result::Result<(), Box<dyn Error>> {
+        for case in rotation_cases() {
+            let RotationCase {
+                rotation,
+                image: (image_w, image_h),
+                word: (left, top, width, height),
+                anchor: expected,
+            } = case;
+            let page = rotated_page(rotation);
+            let result = single_word_result((left, top, width, height), (image_w, image_h));
+            let placed = place_words(&result, &page, image_w, image_h)?;
+            assert_eq!(placed.len(), 1);
+            let word = &placed[0];
+            assert!(
+                (word.baseline_x - expected.0).abs() < 0.01
+                    && (word.baseline_y - expected.1).abs() < 0.01,
+                "rotate {rotation}: anchor ({}, {}) pt, expected ({}, {}) pt",
+                word.baseline_x,
+                word.baseline_y,
+                expected.0,
+                expected.1
+            );
+            assert!(
+                (word.font_size - f64::from(height) * 0.9).abs() < 0.01,
+                "rotate {rotation}: font size {} for box height {height}",
+                word.font_size
+            );
+            assert!(
+                (word.width - f64::from(width)).abs() < 0.01,
+                "rotate {rotation}: width {} for box width {width}",
+                word.width
+            );
+        }
+        Ok(())
+    }
+
+    /// Each anchor must map back onto the baseline the word box came from
+    /// when pushed through an *independent* forward map: the crop-local
+    /// point is rotated clockwise with the rotation matrix and shifted into
+    /// the displayed box, i.e. a different derivation from the product's
+    /// per-quadrant inverse table, so a swapped axis or flipped sign cannot
+    /// pass in both directions.
+    #[test]
+    fn place_words_anchors_map_back_to_the_recognised_baseline()
+    -> std::result::Result<(), Box<dyn Error>> {
+        for case in rotation_cases() {
+            let RotationCase {
+                rotation,
+                image: (image_w, image_h),
+                word: (left, top, width, height),
+                anchor,
+            } = case;
+            let page = rotated_page(rotation);
+            let crop = page.crop_box.ok_or("the case needs a crop box")?;
+            let result = single_word_result((left, top, width, height), (image_w, image_h));
+            let placed = place_words(&result, &page, image_w, image_h)?;
+            let word = placed.first().ok_or("no placed word")?;
+            let (x, y) = (word.baseline_x - crop.x1, word.baseline_y - crop.y1);
+            let (crop_w, crop_h) = (crop.width(), crop.height());
+            let (sin, cos) = (f64::from(rotation).to_radians()).sin_cos();
+            let (rotated_x, rotated_y) = (x * cos + y * sin, -x * sin + y * cos);
+            let (shift_x, shift_y) = match rotation {
+                90 => (0.0, crop_w),
+                180 => (crop_w, crop_h),
+                270 => (crop_h, 0.0),
+                _ => (0.0, 0.0),
+            };
+            let raster_x = (rotated_x + shift_x) / page.width_points * f64::from(image_w);
+            let raster_y = (page.height_points - (rotated_y + shift_y)) / page.height_points
+                * f64::from(image_h);
+            let expected_x = f64::from(left);
+            let expected_y = f64::from(top) + f64::from(height) * 0.85;
+            assert!(
+                (raster_x - expected_x).abs() < 0.05 && (raster_y - expected_y).abs() < 0.05,
+                "rotate {rotation}: anchor ({}, {}) maps back to ({raster_x:.2}, {raster_y:.2}) px, \
+                 expected ({expected_x}, {expected_y}) px (hand anchor {}, {})",
+                word.baseline_x,
+                word.baseline_y,
+                anchor.0,
+                anchor.1
+            );
+        }
+        Ok(())
+    }
+
+    /// Media-box-only pages (the shape every image-to-PDF input has) keep the
+    /// original unrotated placement, and an empty result stays empty.
+    #[test]
+    fn place_words_keeps_media_box_pages_and_empty_results_working()
+    -> std::result::Result<(), Box<dyn Error>> {
+        let media = PageBox {
+            x1: 0.0,
+            y1: 0.0,
+            x2: 612.0,
+            y2: 792.0,
+        };
+        let page = PageInfo {
+            page_number: 1,
+            media_box: Some(media),
+            crop_box: None,
+            rotation_degrees: 0,
+            width_points: 612.0,
+            height_points: 792.0,
+            annotation_count: 0,
+        };
+        let mut result = OcrPageResult {
+            words: Vec::new(),
+            width_px: 612,
+            height_px: 792,
+            observed_skew: 0.0,
+            skew_degrees: 0.0,
+            rotation_applied: 0,
+        };
+        assert!(place_words(&result, &page, 612, 792)?.is_empty());
+        result.words.push(OcrWordBox {
+            text: "hi".to_owned(),
+            left: 72,
+            top: 72,
+            width: 36,
+            height: 18,
+            confidence: 95.0,
+            line: 0,
+            block: 1,
+            paragraph: 1,
+        });
+        let placed = place_words(&result, &page, 612, 792)?;
+        assert_eq!(placed.len(), 1);
+        // 1 px/pt: the baseline sits 15 % above the box bottom, i.e. at
+        // y = 792 - (72 + 0.85 * 18) = 704.7 pt.
+        assert!((placed[0].baseline_x - 72.0).abs() < 0.01);
+        assert!((placed[0].baseline_y - 704.7).abs() < 0.01);
         Ok(())
     }
 }
