@@ -43,6 +43,7 @@ use mpdfu_runtime::{MpdfuError, OperationContext, Result, ScreenSpec};
 use crate::i18n::{TextId, t, t_args};
 use crate::model::errors::ErrorReport;
 use crate::model::jobs::{Job, JobContext, JobId, JobManager, JobProgress};
+use crate::screens::annotate::AnnotateWorkspace;
 use crate::screens::{ScreenContext, ScreenRegistry, ScreenView};
 
 /// Shared slot the worker fills with its result before finishing.
@@ -93,6 +94,8 @@ pub enum EditingMode {
     Compress,
     /// Permanent, destructive redaction of page regions.
     Redact,
+    /// Standard PDF annotation tools and inventory review.
+    Annotate,
 }
 
 /// Raw text fields of the compare form.
@@ -607,6 +610,8 @@ pub struct EditingScreen {
     redact_cancelled: bool,
     redact_preview: Option<(u32, PreviewTexture, f64, f64)>,
     redact_preview_key: String,
+    // ---- Annotate workspace ----
+    annotate: AnnotateWorkspace,
 }
 
 impl EditingScreen {
@@ -659,6 +664,7 @@ impl EditingScreen {
             redact_cancelled: false,
             redact_preview: None,
             redact_preview_key: String::new(),
+            annotate: AnnotateWorkspace::default(),
         }
     }
 
@@ -1695,6 +1701,11 @@ impl EditingScreen {
                 EditingMode::Redact,
                 t(TextId::EDITING_MODE_REDACT),
             );
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Annotate,
+                t(TextId::EDITING_MODE_ANNOTATE),
+            );
         });
     }
 
@@ -2534,6 +2545,10 @@ impl ScreenView for EditingScreen {
                     EditingMode::Insert => self.render_insert(ui),
                     EditingMode::Compress => self.render_compress(ui),
                     EditingMode::Redact => self.render_redact(ui),
+                    EditingMode::Annotate => {
+                        let egui_ctx = ui.ctx().clone();
+                        self.annotate.render(ui, &egui_ctx, &mut self.jobs);
+                    }
                 }
             });
     }
@@ -3578,6 +3593,26 @@ mod tests {
         assert!(
             !screen.redact_form.confirmed,
             "redaction starts unconfirmed"
+        );
+    }
+
+    #[test]
+    fn annotate_mode_renders_headlessly_without_regressing_other_modes() {
+        let mut screen = screen();
+        for mode in [
+            EditingMode::Compare,
+            EditingMode::Insert,
+            EditingMode::Compress,
+            EditingMode::Redact,
+            EditingMode::Annotate,
+        ] {
+            screen.mode = mode;
+            render(&mut screen);
+        }
+        assert_eq!(screen.mode, EditingMode::Annotate);
+        assert!(
+            !screen.annotate.form.confirmed,
+            "permanent whiteout starts unconfirmed"
         );
     }
 
