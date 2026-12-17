@@ -42,11 +42,13 @@ XObject in the appearance stream.
    entering the page number and X/Y/width/height in the numeric fields. The
    numeric fields are the keyboard alternative: every tool is fully usable
    without a mouse. The preview, the inventory list, the X/Y/width/height
-   geometry fields, the tool buttons, the filter fields, and the action
+   geometry fields, the tool buttons, the stamp source modes and their
+   conditional fields, the colour rows, the page/zoom and opacity/width
+   fields, the inventory filters, the edit/geometry rows, and the action
    buttons expose AccessKit names, and all of them are reachable by Tab. The
-   GUI tests assert those names and roles against the headlessly generated
-   AccessKit tree; a screen-reader pass with the OS accessibility API remains
-   a manual check.
+   GUI tests assert those names, roles, and selection states against the
+   headlessly generated AccessKit tree; a screen-reader pass with the OS
+   accessibility API remains a manual check.
 4. Press **Add annotation**. The new annotation appears in the inventory and
    as an outline marker on the preview while it is unapplied.
 
@@ -64,6 +66,14 @@ kept exactly as drawn, so an ink annotation's `/Rect` always has positive
 dimensions and move/resize has a safe denominator. The same minimum applies
 to the engine's own freehand bounds and to the draft built from the numeric
 fields.
+
+Rectangles are also checked at the precision the file actually stores: PDF
+coordinates are written as 32-bit floats, so a box that is still positive in
+64-bit arithmetic but whose corners merge once rounded (for example `1.0` and
+`1.0000000000000002`, or a width of `1e-6` at a coordinate of one million) is
+rejected by add, move, and resize with a clear error instead of being stored
+as a zero-width `/Rect`. Every saved `/Rect` therefore keeps a positive width
+and height.
 
 Placement and the preview markers use a transform that honours the page's
 `/CropBox` origin and `/Rotate` value (0, 90, 180, or 270 degrees). Mouse

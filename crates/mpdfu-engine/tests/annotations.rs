@@ -1326,3 +1326,158 @@ fn zero_length_line_endpoints_stay_finite_through_retarget() -> TestResult<()> {
     );
     Ok(())
 }
+
+/// Rectangles that are still positive in `f64` but collapse once written as
+/// PDF reals (32-bit floats) must be rejected by every write path, while a
+/// rectangle that survives the conversion serialises with a positive extent.
+// i18n-exempt: clippy allow reason, not UI copy.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one regression covers add, update, retarget, and the saved file"
+)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::float_cmp,
+    reason = "the test compares f64 geometry with the f32 PDF real it becomes"
+)]
+fn rectangles_collapsing_at_pdf_real_precision_are_rejected() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_in(
+        dir.path(),
+        "precision.pdf",
+        &build_bytes(&DocSpec {
+            pages: vec![PageSpec::new("precision text").sized(300.0, 400.0)],
+            ..DocSpec::default()
+        })?,
+    )?;
+    let mut doc = Document::open(&input, None)?;
+
+    // `1.0` and the next representable `f64` are distinct but both serialise
+    // as the PDF real `1.0`, so the box would become zero-width on disk.
+    let collapsing = PageBox {
+        x1: 1.0,
+        y1: 100.0,
+        x2: 1.0 + f64::EPSILON,
+        y2: 140.0,
+    };
+    assert!(
+        collapsing.width() > 0.0,
+        "the fixture must still be positive in f64"
+    );
+    assert_eq!(
+        collapsing.x1 as f32, collapsing.x2 as f32,
+        "the fixture must collapse at f32 precision"
+    );
+
+    // `add_annotation` refuses the rectangle and writes no object at all.
+    let error = doc
+        .add_annotation(&AnnotationSpec::new(AnnotationType::Square, 1, collapsing))
+        .err()
+        .ok_or("a collapsing rectangle must be rejected by add_annotation")?;
+    assert!(
+        error.to_string().contains("PDF real precision"),
+        "the rejection must name the precision problem: {error}"
+    );
+
+    let id = doc.add_annotation(&AnnotationSpec::new(AnnotationType::Square, 1, rect()))?;
+    assert_eq!(doc.annotation_inventory(&AnnotationFilter::new())?.len(), 1);
+    let before = doc.annotation(id)?.ok_or("square missing")?.rect;
+
+    // `update_annotation` and `retarget_annotation` share the validation and
+    // leave the stored rectangle untouched.
+    assert!(
+        doc.update_annotation(id, &AnnotationPatch::new().with_rect(collapsing))
+            .is_err()
+    );
+    assert!(doc.retarget_annotation(id, collapsing).is_err());
+    assert_eq!(doc.annotation(id)?.ok_or("square missing")?.rect, before);
+
+    // A tiny width at large coordinates: still positive in `f64`, but far
+    // below the `f32` spacing at that magnitude.
+    let far = PageBox {
+        x1: 1.0e6,
+        y1: 100.0,
+        x2: 1.0e6 + 1.0e-6,
+        y2: 140.0,
+    };
+    assert!(far.width() > 0.0, "the far fixture must be positive in f64");
+    assert!(doc.retarget_annotation(id, far).is_err());
+    let huge = PageBox {
+        x1: 1.0e12,
+        y1: 100.0,
+        x2: 1.0e12 + 0.001,
+        y2: 140.0,
+    };
+    assert!(
+        huge.width() > 0.0,
+        "the huge fixture must be positive in f64"
+    );
+    assert!(doc.retarget_annotation(id, huge).is_err());
+
+    // Half an `f32` ULP collapses onto `1.0`...
+    let half_ulp = PageBox {
+        x1: 1.0,
+        y1: 100.0,
+        x2: 1.0 + f64::from(f32::EPSILON) / 2.0,
+        y2: 140.0,
+    };
+    assert!(half_ulp.width() > 0.0, "half an ULP is positive in f64");
+    assert!(doc.retarget_annotation(id, half_ulp).is_err());
+    // ...while one full ULP survives and is accepted.
+    let full_ulp = PageBox {
+        x1: 1.0,
+        y1: 100.0,
+        x2: 1.0 + f64::from(f32::EPSILON),
+        y2: 140.0,
+    };
+    doc.retarget_annotation(id, full_ulp)?;
+
+    let output = dir.path().join("precision-out.pdf");
+    doc.save(&output)?;
+    let bytes = std::fs::read(&output)?;
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("NaN"), "no NaN may reach the file");
+    assert!(!text.contains("Infinity"), "no infinity may reach the file");
+
+    // The saved file holds exactly one annotation and its raw `/Rect` keeps a
+    // positive extent, so a reopened reader never sees a degenerate box.
+    let parsed = lopdf::Document::load_mem(&bytes)?;
+    let annots = raw_annotations(&bytes)?;
+    assert_eq!(
+        annots.len(),
+        1,
+        "rejected adds must not leave objects behind"
+    );
+    let square = find_annot(&annots, "Square").ok_or("square missing after save")?;
+    let stored = array_of(square, b"Rect").ok_or("no /Rect")?;
+    let values: Vec<f64> = stored
+        .iter()
+        .map(|value| number_of_value(&parsed, value))
+        .collect();
+    assert_eq!(values.len(), 4);
+    assert!(
+        values.iter().all(|value| value.is_finite()),
+        "non-finite /Rect value: {values:?}"
+    );
+    assert!(
+        values[2] > values[0] && values[3] > values[1],
+        "the serialised /Rect must keep a positive extent: {values:?}"
+    );
+
+    let reopened = Document::open(&output, None)?;
+    let record = reopened.annotation(id)?.ok_or("square lost on save")?;
+    assert!(
+        record.rect.width() > 0.0 && record.rect.height() > 0.0,
+        "reopened rectangle must stay positive: {:?}",
+        record.rect
+    );
+    assert_eq!(
+        reopened
+            .annotation_inventory(&AnnotationFilter::new())?
+            .len(),
+        1
+    );
+    Ok(())
+}
