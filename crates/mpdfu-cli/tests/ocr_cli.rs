@@ -206,6 +206,58 @@ fn langpack_install_list_remove_and_json_schema() -> TestResult<()> {
     Ok(())
 }
 
+/// Image inputs plan `.pdf` outputs, and a requested language pack that is
+/// not installed fails with an actionable usage error instead of silently
+/// recognising in English.
+#[test]
+fn ocr_image_inputs_plan_pdf_outputs_and_missing_packs_fail() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let photo = dir.path().join("photo.png");
+    std::fs::write(&photo, b"not needed for a dry run")?;
+    let (code, stdout, _) = run(&argv(&[
+        "--json",
+        "ocr",
+        photo.to_str().ok_or("path")?,
+        "--dry-run",
+    ]));
+    assert_eq!(code, 0, "{stdout}");
+    let env = envelope(&stdout)?;
+    let outputs = env["outputs"].as_array().ok_or("outputs")?;
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    let expected = dir.path().join("photo-ocr.pdf");
+    assert_eq!(
+        outputs[0].as_str(),
+        expected.to_str(),
+        "image OCR output must be named <stem>-ocr.pdf"
+    );
+
+    let input = document(dir.path(), "pack-scan.pdf")?;
+    let config = dir.path().join("config");
+    let (code, stdout, _) = run(&argv(&[
+        "--json",
+        "ocr",
+        input.to_str().ok_or("path")?,
+        "--lang",
+        "fra",
+        "--config-dir",
+        config.to_str().ok_or("path")?,
+        "--out",
+        dir.path().join("pack-ocr.pdf").to_str().ok_or("path")?,
+    ]));
+    assert_eq!(code, 2, "a missing pack is a usage error: {stdout}");
+    let env = envelope(&stdout)?;
+    let message = env["errors"][0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("fra") && message.contains("langpack install"),
+        "the error must name the language and the fix: {message}"
+    );
+    assert!(
+        !dir.path().join("pack-ocr.pdf").exists(),
+        "a failed run writes nothing"
+    );
+    Ok(())
+}
+
 #[test]
 fn batch_runs_twenty_ocr_items_and_reports_statuses() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
