@@ -30,7 +30,7 @@ zeroize = "=1.8.1"
 # JPEG decode/encode for image downsampling in the compression profiles
 # (MIT OR Apache-2.0). The same pinned version is already used by the
 # editing domain, so this adds no new package to the lock file.
-image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
 serde_json = "=1.0.157"

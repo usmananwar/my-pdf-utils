@@ -1677,7 +1677,35 @@ fn multiply_translate(matrix: [f64; 6], tx: f64, ty: f64) -> [f64; 6] {
     ]
 }
 
+/// Every distinct occurrence of `needle` in a page content stream.
+///
+/// Uses the same best-effort walker as [`search_text`] but continues after
+/// each match. Capped at 64 results so a hostile stream cannot force
+/// unbounded work.
+pub(crate) fn search_text_all(content: &[u8], needle: &str) -> Vec<crate::model::PageBox> {
+    let mut out = Vec::new();
+    let mut skip = 0usize;
+    while out.len() < 64 {
+        match search_text_from(content, needle, skip) {
+            Some((region, end)) if end > skip => {
+                out.push(region);
+                skip = end;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
 fn search_text(content: &[u8], needle: &str) -> Option<crate::model::PageBox> {
+    search_text_from(content, needle, 0).map(|(region, _)| region)
+}
+
+fn search_text_from(
+    content: &[u8],
+    needle: &str,
+    skip: usize,
+) -> Option<(crate::model::PageBox, usize)> {
     let tokens = tokenize_content(content);
     let mut stack: Vec<ContentToken> = Vec::new();
     let mut state = TextState {
@@ -1741,7 +1769,7 @@ fn search_text(content: &[u8], needle: &str) -> Option<crate::model::PageBox> {
                     state.line_text.clear();
                 }
                 if let Some(ContentToken::Text(bytes)) = stack.last() {
-                    if let Some(region) = show_text(&mut state, bytes, needle) {
+                    if let Some(region) = show_text(&mut state, bytes, needle, skip) {
                         return Some(region);
                     }
                 }
@@ -1754,7 +1782,7 @@ fn search_text(content: &[u8], needle: &str) -> Option<crate::model::PageBox> {
                             combined.extend_from_slice(bytes);
                         }
                     }
-                    if let Some(region) = show_text(&mut state, &combined, needle) {
+                    if let Some(region) = show_text(&mut state, &combined, needle, skip) {
                         return Some(region);
                     }
                 }
@@ -1766,7 +1794,12 @@ fn search_text(content: &[u8], needle: &str) -> Option<crate::model::PageBox> {
     None
 }
 
-fn show_text(state: &mut TextState, bytes: &[u8], needle: &str) -> Option<crate::model::PageBox> {
+fn show_text(
+    state: &mut TextState,
+    bytes: &[u8],
+    needle: &str,
+    skip: usize,
+) -> Option<(crate::model::PageBox, usize)> {
     let text = String::from_utf8_lossy(bytes);
     if state.line_text.is_empty() {
         state.line_x = state.matrix[4];
@@ -1774,20 +1807,26 @@ fn show_text(state: &mut TextState, bytes: &[u8], needle: &str) -> Option<crate:
     }
     let offset = state.line_text.len();
     state.line_text.push_str(&text);
-    let position = state.line_text.find(needle)?;
-    // Only report a match that ends inside the text just shown or earlier.
+    let search_start = skip.max(offset);
+    let relative = state.line_text.get(search_start..)?.find(needle)?;
+    let position = search_start + relative;
+    // Only report a match that starts inside the text just shown or earlier.
     if position >= offset + text.len() {
         return None;
     }
     let prefix = &state.line_text[..position];
     let width = estimated_text_width(prefix, state.font_size, StandardFont::Helvetica);
     let match_width = estimated_text_width(needle, state.font_size, StandardFont::Helvetica);
-    Some(crate::model::PageBox {
-        x1: state.line_x + width,
-        y1: state.line_y - state.font_size * 0.2,
-        x2: state.line_x + width + match_width,
-        y2: state.line_y + state.font_size,
-    })
+    let end = position + needle.len();
+    Some((
+        crate::model::PageBox {
+            x1: state.line_x + width,
+            y1: state.line_y - state.font_size * 0.2,
+            x2: state.line_x + width + match_width,
+            y2: state.line_y + state.font_size,
+        },
+        end,
+    ))
 }
 
 // ---------------------------------------------------------------------------
