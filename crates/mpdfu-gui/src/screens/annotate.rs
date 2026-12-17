@@ -16,6 +16,7 @@ use mpdfu_editing::annotate::{
 };
 use mpdfu_engine::{
     AnnotationFilter, AnnotationId, AnnotationPatch, AnnotationRecord, AnnotationType, PageBox,
+    PageInfo,
 };
 use mpdfu_runtime::command::{OperationContext, WriteOutcome};
 use mpdfu_runtime::error::ErrorCategory;
@@ -86,6 +87,125 @@ fn kind_label(kind: AnnotationType) -> String {
     .to_owned()
 }
 
+/// Bidirectional mapping between PDF page points and the displayed,
+/// crop-aware and rotation-aware page image.
+///
+/// The engine renders the crop box (or media box) and applies `/Rotate`, so
+/// the visible image is `view.width x view.height` in points. Normalised
+/// display coordinates use `(u, v)` with `v` measured from the top, matching
+/// egui's coordinate system.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PageView {
+    /// Lower-left x of the visible page box.
+    x1: f64,
+    /// Lower-left y of the visible page box.
+    y1: f64,
+    /// Width of the visible page box before rotation.
+    box_width: f64,
+    /// Height of the visible page box before rotation.
+    box_height: f64,
+    /// Normalised clockwise rotation in degrees (0/90/180/270).
+    rotation: i32,
+}
+
+impl PageView {
+    /// Build the view from a page's effective geometry.
+    #[must_use]
+    fn from_info(info: &PageInfo) -> Self {
+        let box_rect = info.crop_box.or(info.media_box).unwrap_or(PageBox {
+            x1: 0.0,
+            y1: 0.0,
+            x2: info.width_points,
+            y2: info.height_points,
+        });
+        let rotation = info.rotation_degrees.rem_euclid(360);
+        Self {
+            x1: box_rect.x1,
+            y1: box_rect.y1,
+            box_width: box_rect.width().max(f64::MIN_POSITIVE),
+            box_height: box_rect.height().max(f64::MIN_POSITIVE),
+            rotation,
+        }
+    }
+
+    /// Displayed width in points (swapped for quarter turns).
+    #[must_use]
+    const fn display_width(self) -> f64 {
+        if self.rotation == 90 || self.rotation == 270 {
+            self.box_height
+        } else {
+            self.box_width
+        }
+    }
+
+    /// Displayed height in points (swapped for quarter turns).
+    #[must_use]
+    const fn display_height(self) -> f64 {
+        if self.rotation == 90 || self.rotation == 270 {
+            self.box_width
+        } else {
+            self.box_height
+        }
+    }
+
+    /// PDF point to normalised display coordinates `(u, v_from_top)`.
+    #[must_use]
+    fn pdf_to_display(self, x: f64, y: f64) -> (f64, f64) {
+        let local_x = (x - self.x1) / self.box_width;
+        let local_y = (y - self.y1) / self.box_height;
+        match self.rotation {
+            90 => (local_y, local_x),
+            180 => (1.0 - local_x, local_y),
+            270 => (1.0 - local_y, 1.0 - local_x),
+            _ => (local_x, 1.0 - local_y),
+        }
+    }
+
+    /// Normalised display coordinates `(u, v_from_top)` to a PDF point.
+    #[must_use]
+    fn display_to_pdf(self, u: f64, v: f64) -> (f64, f64) {
+        let (local_x, local_y) = match self.rotation {
+            90 => (v, u),
+            180 => (1.0 - u, v),
+            270 => (1.0 - v, 1.0 - u),
+            _ => (u, 1.0 - v),
+        };
+        (
+            self.x1 + local_x * self.box_width,
+            self.y1 + local_y * self.box_height,
+        )
+    }
+
+    /// PDF rectangle to a normalised display rectangle `(u1, v1, u2, v2)`.
+    #[must_use]
+    fn rect_to_display(self, rect: PageBox) -> (f32, f32, f32, f32) {
+        let corners = [
+            (rect.x1, rect.y1),
+            (rect.x2, rect.y1),
+            (rect.x1, rect.y2),
+            (rect.x2, rect.y2),
+        ]
+        .map(|(x, y)| self.pdf_to_display(x, y));
+        let u1 = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let u2 = corners
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let v1 = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let v2 = corners
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        // i18n-exempt: clippy allow reason, not UI copy.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "normalised display bounds are finite"
+        )]
+        let (u1, u2, v1, v2) = (u1 as f32, u2 as f32, v1 as f32, v2 as f32);
+        (u1, v1, u2, v2)
+    }
+}
+
 fn non_empty_path(text: &str) -> Option<PathBuf> {
     if text.trim().is_empty() {
         None
@@ -137,6 +257,21 @@ pub struct AnnotateForm {
     pub w: f64,
     /// Placement height in points.
     pub h: f64,
+    /// Sampled freehand path in PDF page coordinates, preserved from the
+    /// mouse drag instead of being replaced by a synthetic diagonal.
+    pub drag_points: Vec<(f64, f64)>,
+    /// Explicit line start captured from a drag.
+    pub line_start: Option<(f64, f64)>,
+    /// Explicit line end captured from a drag.
+    pub line_end: Option<(f64, f64)>,
+    /// Editable X of the selected annotation.
+    pub edit_x: f64,
+    /// Editable Y of the selected annotation.
+    pub edit_y: f64,
+    /// Editable width of the selected annotation.
+    pub edit_w: f64,
+    /// Editable height of the selected annotation.
+    pub edit_h: f64,
     /// Inventory kind filter index (0 = all).
     pub filter_kind: usize,
     /// Inventory page filter (0 = all).
@@ -182,6 +317,13 @@ impl Default for AnnotateForm {
             y: 300.0,
             w: 120.0,
             h: 24.0,
+            drag_points: Vec::new(),
+            line_start: None,
+            line_end: None,
+            edit_x: 0.0,
+            edit_y: 0.0,
+            edit_w: 0.0,
+            edit_h: 0.0,
             filter_kind: 0,
             filter_page: 0,
             filter_author: String::new(),
@@ -240,12 +382,22 @@ impl AnnotateForm {
         draft.image_path = non_empty_path(&self.image_path);
         draft.markup_text = self.markup_text.clone();
         draft.occurrence = self.occurrence;
-        if self.tool == AnnotationTool::Pencil && self.w > 0.0 && self.h > 0.0 {
-            draft.strokes = vec![vec![
-                (self.x, self.y),
-                (self.x + self.w * 0.5, self.y + self.h * 0.5),
-                (self.x + self.w, self.y + self.h),
-            ]];
+        if matches!(self.tool, AnnotationTool::Line | AnnotationTool::Arrow) {
+            if let (Some(start), Some(end)) = (self.line_start, self.line_end) {
+                draft.line_endpoints = Some((start, end));
+            }
+        }
+        if self.tool == AnnotationTool::Pencil {
+            if self.drag_points.len() >= 2 {
+                draft.strokes = vec![self.drag_points.clone()];
+            } else if self.w > 0.0 && self.h > 0.0 {
+                // Keyboard fallback when no mouse path was sampled.
+                draft.strokes = vec![vec![
+                    (self.x, self.y),
+                    (self.x + self.w * 0.5, self.y + self.h * 0.5),
+                    (self.x + self.w, self.y + self.h),
+                ]];
+            }
         }
         draft
     }
@@ -320,7 +472,7 @@ pub struct AnnotateWorkspace {
     pub form: AnnotateForm,
     session: Option<AnnotationSession>,
     session_key: String,
-    texture: Option<(u32, egui::TextureHandle, f64, f64)>,
+    texture: Option<(u32, egui::TextureHandle, PageView)>,
     texture_key: String,
     zoom: f32,
     inventory: Vec<AnnotationRecord>,
@@ -392,6 +544,14 @@ impl AnnotateWorkspace {
     #[must_use]
     pub const fn selected(&self) -> Option<AnnotationId> {
         self.selected
+    }
+
+    /// Whether the session has an undoable unapplied edit.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(mpdfu_editing::AnnotationSession::can_undo)
     }
 
     /// Current status text, if any.
@@ -490,6 +650,13 @@ impl AnnotateWorkspace {
             Ok(id) => {
                 self.selected = Some(id);
                 self.form.edit_contents = self.form.contents.clone();
+                self.form.edit_x = draft.rect.x1;
+                self.form.edit_y = draft.rect.y1;
+                self.form.edit_w = draft.rect.width();
+                self.form.edit_h = draft.rect.height();
+                self.form.drag_points.clear();
+                self.form.line_start = None;
+                self.form.line_end = None;
                 self.status = Some(t_args(
                     TextId::ANNOT_ADDED,
                     &[("kind", &label), ("page", &page.to_string())],
@@ -559,6 +726,35 @@ impl AnnotateWorkspace {
             }
             Err(error) => {
                 self.error = Some(ErrorReport::from_error(&error, t(TextId::ANNOT_SAVE_EDIT)));
+            }
+        }
+    }
+
+    /// Apply keyboard-entered move/resize values to the selected annotation.
+    pub fn apply_geometry(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let rect = PageBox {
+            x1: self.form.edit_x,
+            y1: self.form.edit_y,
+            x2: self.form.edit_x + self.form.edit_w,
+            y2: self.form.edit_y + self.form.edit_h,
+        };
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        match session.retarget(id, rect) {
+            Ok(()) => {
+                self.status = Some(t(TextId::ANNOT_EDITED).to_owned());
+                self.error = None;
+                self.refresh_inventory();
+            }
+            Err(error) => {
+                self.error = Some(ErrorReport::from_error(
+                    &error,
+                    t(TextId::ANNOT_APPLY_GEOMETRY),
+                ));
             }
         }
     }
@@ -649,7 +845,7 @@ impl AnnotateWorkspace {
             self.set_usage_error(TextId::ANNOT_WHITEOUT_CONFIRM);
             return;
         }
-        let Some(session) = &self.session else {
+        let Some(session) = self.session.as_mut() else {
             self.set_usage_error(TextId::ANNOT_NO_INPUT);
             return;
         };
@@ -662,12 +858,17 @@ impl AnnotateWorkspace {
             self.set_usage_error(TextId::ANNOT_TOOL_WHITEOUT);
             return;
         }
-        let input = PathBuf::from(self.form.input.trim());
-        let password = if self.form.password.trim().is_empty() {
-            None
-        } else {
-            Some(self.form.password.trim().to_owned())
+        // The selected whiteout may exist only in the in-memory session.
+        // Materialise the current document (unencrypted) for the worker so
+        // both newly added and pre-existing annotations are applied.
+        let working_bytes = match session.snapshot_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(ErrorReport::from_error(&error, t(TextId::ANNOT_JOB_LABEL)));
+                return;
+            }
         };
+        let input = PathBuf::from(self.form.input.trim());
         let output = match self.form.output_path() {
             Ok(path) => path,
             Err(error) => {
@@ -686,17 +887,26 @@ impl AnnotateWorkspace {
         let job_id = jobs.spawn(t(TextId::ANNOT_JOB_LABEL), move |job_ctx| {
             job_ctx.progress(0, 3);
             let result = (|| -> Result<ApplyOutcome> {
-                let mut worker = AnnotationSession::open(&input, password.as_deref())?;
+                let mut document = mpdfu_engine::Document::open_from_bytes(&working_bytes, None)?;
+                let record = document
+                    .annotation(id)?
+                    .ok_or_else(|| MpdfuError::usage(t(TextId::ANNOT_TOOL_WHITEOUT)))?;
+                if record.kind != AnnotationType::Whiteout {
+                    return Err(MpdfuError::usage(t(TextId::ANNOT_TOOL_WHITEOUT)));
+                }
                 job_ctx.progress(1, 3);
                 if job_ctx.is_cancelled() {
                     return Err(MpdfuError::cancelled(t(TextId::ANNOT_JOB_LABEL)));
                 }
-                let summary = worker.apply_whiteout(id, true)?;
+                let summary = document.apply_whiteout_annotation(id, true)?;
                 job_ctx.progress(2, 3);
                 if job_ctx.is_cancelled() {
                     return Err(MpdfuError::cancelled(t(TextId::ANNOT_JOB_LABEL)));
                 }
-                let written = worker.save(&output, &context)?;
+                context.ensure_output_not_input(&input, &output)?;
+                context.ensure_output_writable(&output)?;
+                let bytes = document.to_bytes()?;
+                let written = context.write_output(&output, &bytes)?;
                 Ok(ApplyOutcome {
                     output: output.clone(),
                     pages: summary.pages_redacted,
@@ -819,8 +1029,8 @@ impl AnnotateWorkspace {
         let Ok(rendered) = document.render_page_at_dpi(page, 120.0) else {
             return;
         };
-        self.texture = texture_from_render(ctx, &rendered)
-            .map(|handle| (page, handle, info.width_points, info.height_points));
+        let view = PageView::from_info(&info);
+        self.texture = texture_from_render(ctx, &rendered).map(|handle| (page, handle, view));
     }
 
     /// Render the whole workspace.
@@ -1030,13 +1240,12 @@ impl AnnotateWorkspace {
                 self.form.page += 1;
             }
         });
-        let Some((_, handle, page_width, page_height)) = &self.texture else {
+        let Some((_, handle, view)) = &self.texture else {
             ui.label(t(TextId::COMPARE_NO_PAGE_DATA));
             return;
         };
         let texture = handle.clone();
-        let page_width = *page_width;
-        let page_height = *page_height;
+        let view = *view;
         let zoom = self.zoom;
         let page = self.form.page;
         let selected = self.selected;
@@ -1059,16 +1268,19 @@ impl AnnotateWorkspace {
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
-        if page_width > 0.0 && page_height > 0.0 {
+        if view.display_width() > 0.0 && view.display_height() > 0.0 {
             for (box_rect, is_selected) in markers {
-                let left =
-                    rect.left() + (box_rect.x1 / page_width * f64::from(rect.width())) as f32;
-                let right =
-                    rect.left() + (box_rect.x2 / page_width * f64::from(rect.width())) as f32;
-                let top = rect.top() + (1.0 - box_rect.y2 / page_height) as f32 * rect.height();
-                let bottom = rect.top() + (1.0 - box_rect.y1 / page_height) as f32 * rect.height();
-                let marker =
-                    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+                let (u1, v1, u2, v2) = view.rect_to_display(box_rect);
+                let marker = egui::Rect::from_min_max(
+                    egui::pos2(
+                        rect.left() + u1 * rect.width(),
+                        rect.top() + v1 * rect.height(),
+                    ),
+                    egui::pos2(
+                        rect.left() + u2 * rect.width(),
+                        rect.top() + v2 * rect.height(),
+                    ),
+                );
                 let color = if is_selected {
                     egui::Color32::from_rgb(40, 130, 240)
                 } else {
@@ -1091,9 +1303,9 @@ impl AnnotateWorkspace {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
-        let page_x = f64::from(position.x - rect.left()) / f64::from(rect.width()) * page_width;
-        let page_y =
-            (1.0 - f64::from(position.y - rect.top()) / f64::from(rect.height())) * page_height;
+        let u = f64::from(position.x - rect.left()) / f64::from(rect.width());
+        let v = f64::from(position.y - rect.top()) / f64::from(rect.height());
+        let (page_x, page_y) = view.display_to_pdf(u, v);
         if response.drag_started() {
             self.drag_start = Some((page_x, page_y));
             self.drag_points = vec![(page_x, page_y)];
@@ -1138,6 +1350,9 @@ impl AnnotateWorkspace {
             self.form.y = ys.iter().copied().fold(f64::INFINITY, f64::min);
             self.form.w = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - self.form.x;
             self.form.h = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - self.form.y;
+            // Keep the sampled path so the Ink annotation stores the real
+            // drag instead of a synthetic three-point diagonal.
+            self.form.drag_points = self.drag_points.clone();
         } else if matches!(
             tool,
             AnnotationTool::Rectangle
@@ -1151,6 +1366,10 @@ impl AnnotateWorkspace {
             self.form.y = start.1.min(page_y);
             self.form.w = (page_x - start.0).abs().max(2.0);
             self.form.h = (page_y - start.1).abs().max(2.0);
+            if matches!(tool, AnnotationTool::Line | AnnotationTool::Arrow) {
+                self.form.line_start = Some(start);
+                self.form.line_end = Some((page_x, page_y));
+            }
         } else {
             self.form.x = page_x;
             self.form.y = page_y;
@@ -1253,6 +1472,10 @@ impl AnnotateWorkspace {
                         {
                             self.selected = Some(record.id);
                             self.form.edit_contents = record.contents.clone().unwrap_or_default();
+                            self.form.edit_x = record.rect.x1;
+                            self.form.edit_y = record.rect.y1;
+                            self.form.edit_w = record.rect.width();
+                            self.form.edit_h = record.rect.height();
                         }
                         if ui.button(t(TextId::ANNOT_JUMP)).clicked() {
                             self.form.page = record.page;
@@ -1278,6 +1501,24 @@ impl AnnotateWorkspace {
             }
             if ui.button(t(TextId::ANNOT_DELETE)).clicked() {
                 self.delete();
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::ANNOT_GEOMETRY));
+            ui.add(egui::DragValue::new(&mut self.form.edit_x).speed(1.0));
+            ui.add(egui::DragValue::new(&mut self.form.edit_y).speed(1.0));
+            ui.add(
+                egui::DragValue::new(&mut self.form.edit_w)
+                    .speed(1.0)
+                    .range(0.0..=10_000.0),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.form.edit_h)
+                    .speed(1.0)
+                    .range(0.0..=10_000.0),
+            );
+            if ui.button(t(TextId::ANNOT_APPLY_GEOMETRY)).clicked() {
+                self.apply_geometry();
             }
         });
     }
@@ -1453,9 +1694,17 @@ mod tests {
     type GuiTestResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn workspace() -> GuiTestResult<(tempfile::TempDir, AnnotateWorkspace)> {
+        workspace_with_pages(2)
+    }
+
+    fn single_page_workspace() -> GuiTestResult<(tempfile::TempDir, AnnotateWorkspace)> {
+        workspace_with_pages(1)
+    }
+
+    fn workspace_with_pages(pages: u32) -> GuiTestResult<(tempfile::TempDir, AnnotateWorkspace)> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("sample.pdf");
-        std::fs::write(&path, stub_page_pdf(2))?;
+        std::fs::write(&path, stub_page_pdf(pages))?;
         let mut workspace = AnnotateWorkspace::default();
         workspace.form.input = path.to_string_lossy().into_owned();
         workspace.open();
@@ -1577,5 +1826,280 @@ mod tests {
                 y2: 60.0
             }
         );
+    }
+
+    fn wait_for_whiteout(workspace: &mut AnnotateWorkspace, jobs: &mut JobManager) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while workspace.job.is_some() && std::time::Instant::now() < deadline {
+            workspace.poll(jobs);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn assert_whiteout_output(path: &Path) -> GuiTestResult<()> {
+        let bytes = std::fs::read(path)?;
+        let needle = "Annotate me";
+        assert!(
+            find_bytes(&bytes, needle.as_bytes()).is_none(),
+            "sentinel survived as ASCII"
+        );
+        let utf16: Vec<u8> = needle.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(
+            find_bytes(&bytes, &utf16).is_none(),
+            "sentinel survived as UTF-16"
+        );
+        let document = mpdfu_engine::Document::open(path, None)?;
+        assert!(
+            document
+                .annotation_inventory(&AnnotationFilter::new())?
+                .is_empty()
+        );
+        let rendered = document.render_page_at_dpi(1, 72.0)?;
+        let index = (100usize * rendered.width_px as usize + 100) * 4;
+        assert!(index + 2 < rendered.rgba8.len());
+        assert!(rendered.rgba8[index] < 16 && rendered.rgba8[index + 1] < 16);
+        Ok(())
+    }
+
+    fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        if needle.is_empty() || needle.len() > haystack.len() {
+            return None;
+        }
+        haystack
+            .windows(needle.len())
+            .position(|part| part == needle)
+    }
+
+    #[test]
+    fn permanent_whiteout_applies_a_newly_added_unsaved_annotation() -> GuiTestResult<()> {
+        let (dir, mut workspace) = single_page_workspace()?;
+        workspace.form.tool = AnnotationTool::Whiteout;
+        workspace.form.x = 30.0;
+        workspace.form.y = 280.0;
+        workspace.form.w = 160.0;
+        workspace.form.h = 40.0;
+        workspace.add();
+        assert!(workspace.selected().is_some(), "whiteout must be selected");
+        assert_eq!(workspace.inventory().len(), 1);
+        let output = dir.path().join("whiteout-new.pdf");
+        workspace.form.output = output.to_string_lossy().into_owned();
+        workspace.form.confirmed = true;
+        let mut jobs = JobManager::new();
+        workspace.start_whiteout(&mut jobs);
+        assert!(workspace.job.is_some());
+        wait_for_whiteout(&mut workspace, &mut jobs);
+        assert!(workspace.job.is_none());
+        assert!(
+            workspace.error.is_none(),
+            "apply failed: {:?}",
+            workspace.error
+        );
+        assert!(output.exists());
+        assert_whiteout_output(&output)?;
+        assert!(
+            !workspace.can_undo(),
+            "destructive apply clears undo history"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn permanent_whiteout_applies_a_pre_existing_unapplied_annotation() -> GuiTestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("source.pdf");
+        std::fs::write(&source, stub_page_pdf(1))?;
+        let mut session = AnnotationSession::open(&source, None)?;
+        session.add(&AnnotationDraft::new(
+            AnnotationTool::Whiteout,
+            1,
+            PageBox {
+                x1: 30.0,
+                y1: 280.0,
+                x2: 190.0,
+                y2: 320.0,
+            },
+        ))?;
+        let prepared = dir.path().join("prepared.pdf");
+        session.save(&prepared, &mpdfu_runtime::OperationContext::new())?;
+
+        let mut workspace = AnnotateWorkspace::default();
+        workspace.form.input = prepared.to_string_lossy().into_owned();
+        workspace.open();
+        assert_eq!(workspace.inventory().len(), 1);
+        workspace.selected = Some(workspace.inventory()[0].id);
+        let output = dir.path().join("whiteout-existing.pdf");
+        workspace.form.output = output.to_string_lossy().into_owned();
+        workspace.form.confirmed = true;
+        let mut jobs = JobManager::new();
+        workspace.start_whiteout(&mut jobs);
+        wait_for_whiteout(&mut workspace, &mut jobs);
+        assert!(
+            workspace.error.is_none(),
+            "apply failed: {:?}",
+            workspace.error
+        );
+        assert_whiteout_output(&output)?;
+        Ok(())
+    }
+
+    #[test]
+    fn freehand_drag_stores_every_sampled_point() -> GuiTestResult<()> {
+        let (dir, mut workspace) = workspace()?;
+        let samples = vec![(20.0, 300.0), (45.0, 335.0), (72.0, 312.0), (110.0, 350.0)];
+        workspace.form.tool = AnnotationTool::Pencil;
+        workspace.form.drag_points = samples.clone();
+        workspace.form.x = 20.0;
+        workspace.form.y = 300.0;
+        workspace.form.w = 90.0;
+        workspace.form.h = 50.0;
+        workspace.add();
+        let id = workspace.selected().ok_or("ink not selected")?;
+        let record = workspace.annotation_exists(id).ok_or("ink missing")?;
+        assert_eq!(record.kind, AnnotationType::Ink);
+        assert_eq!(record.ink_points.len(), 1);
+        assert_eq!(record.ink_points[0].len(), samples.len());
+        for (stored, sample) in record.ink_points[0].iter().zip(samples.iter()) {
+            assert!((stored.0 - sample.0).abs() < 0.01);
+            assert!((stored.1 - sample.1).abs() < 0.01);
+        }
+        let output = dir.path().join("ink.pdf");
+        workspace.form.output = output.to_string_lossy().into_owned();
+        workspace.save();
+        let document = mpdfu_engine::Document::open(&output, None)?;
+        let reopened = document
+            .annotation_inventory(&AnnotationFilter::new())?
+            .into_iter()
+            .next()
+            .ok_or("ink lost on save")?;
+        assert_eq!(reopened.ink_points[0].len(), samples.len());
+        Ok(())
+    }
+
+    #[test]
+    fn page_view_round_trips_crop_and_every_rotation() {
+        for rotation in [0, 90, 180, 270] {
+            let info = PageInfo {
+                page_number: 1,
+                media_box: Some(PageBox {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 300.0,
+                    y2: 400.0,
+                }),
+                crop_box: Some(PageBox {
+                    x1: 50.0,
+                    y1: 60.0,
+                    x2: 250.0,
+                    y2: 260.0,
+                }),
+                rotation_degrees: rotation,
+                width_points: 200.0,
+                height_points: 200.0,
+                annotation_count: 0,
+            };
+            let view = PageView::from_info(&info);
+            assert!((view.display_width() - info.width_points).abs() < 0.001);
+            assert!((view.display_height() - info.height_points).abs() < 0.001);
+            for point in [(50.0, 60.0), (150.0, 160.0), (250.0, 260.0), (90.0, 210.0)] {
+                let (u, v) = view.pdf_to_display(point.0, point.1);
+                let (x, y) = view.display_to_pdf(u, v);
+                assert!((x - point.0).abs() < 0.001 && (y - point.1).abs() < 0.001);
+            }
+            let center = view.pdf_to_display(150.0, 160.0);
+            assert!((center.0 - 0.5).abs() < 0.001 && (center.1 - 0.5).abs() < 0.001);
+            let corner = view.pdf_to_display(50.0, 60.0);
+            let expected = match rotation {
+                0 => (0.0, 1.0),
+                90 => (0.0, 0.0),
+                180 => (1.0, 0.0),
+                _ => (1.0, 1.0),
+            };
+            assert!((corner.0 - expected.0).abs() < 0.001 && (corner.1 - expected.1).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn move_resize_updates_rect_and_line_geometry() -> GuiTestResult<()> {
+        let (_dir, mut workspace) = workspace()?;
+        workspace.form.tool = AnnotationTool::Arrow;
+        workspace.form.x = 20.0;
+        workspace.form.y = 280.0;
+        workspace.form.w = 100.0;
+        workspace.form.h = 40.0;
+        workspace.form.line_start = Some((20.0, 280.0));
+        workspace.form.line_end = Some((120.0, 320.0));
+        workspace.add();
+        let id = workspace.selected().ok_or("arrow not selected")?;
+        let before = workspace.annotation_exists(id).ok_or("arrow missing")?;
+        assert_eq!(before.line_endpoints.len(), 2);
+        workspace.form.edit_x = 60.0;
+        workspace.form.edit_y = 300.0;
+        workspace.form.edit_w = 80.0;
+        workspace.form.edit_h = 60.0;
+        workspace.apply_geometry();
+        let after = workspace.annotation_exists(id).ok_or("arrow lost")?;
+        assert_eq!(
+            after.rect,
+            PageBox {
+                x1: 60.0,
+                y1: 300.0,
+                x2: 140.0,
+                y2: 360.0
+            }
+        );
+        assert_eq!(after.line_endpoints.len(), 2);
+        assert!(
+            after
+                .line_endpoints
+                .iter()
+                .any(|(x, y)| *x > 100.0 && *y > 320.0)
+        );
+        assert!(after.has_appearance);
+        Ok(())
+    }
+
+    #[test]
+    fn annotate_controls_are_keyboard_reachable_and_named() -> GuiTestResult<()> {
+        let (_dir, mut workspace) = workspace()?;
+        for tool in AnnotationTool::all() {
+            let id = tool_label(*tool);
+            assert_ne!(t(id), id.key(), "tool label must come from the bundle");
+        }
+        assert_eq!(
+            t(TextId::A11Y_ANNOT_PREVIEW),
+            "Page preview with annotation markers"
+        );
+        assert_eq!(t(TextId::A11Y_ANNOT_LIST), "Annotation inventory list");
+        assert!(t(TextId::ANNOT_APPLY_WHITEOUT).contains("permanently"));
+
+        let context = egui::Context::default();
+        let mut jobs = JobManager::new();
+        let mut focused = Vec::new();
+        for step in 0..14 {
+            let mut input = egui::RawInput::default();
+            if step > 0 {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = context.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    workspace.render(ui, ctx, &mut jobs);
+                });
+            });
+            if let Some(id) = context.memory(egui::Memory::focused) {
+                focused.push(id.value());
+            }
+        }
+        let distinct: std::collections::BTreeSet<u64> = focused.into_iter().collect();
+        assert!(
+            distinct.len() >= 3,
+            "Tab must move focus across multiple annotate controls"
+        );
+        Ok(())
     }
 }

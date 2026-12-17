@@ -848,6 +848,8 @@
   "annotate.list.entry": "{kind} | page {page} | {author} | {date} | {summary}",
   "annotate.jump": "Jump to page",
   "annotate.edit.contents": "Edit contents",
+  "annotate.edit.geometry": "Move/resize (X, Y, width, height)",
+  "annotate.edit.apply_geometry": "Apply geometry",
   "annotate.edit.save": "Save edit",
   "annotate.delete": "Delete annotation",
   "annotate.selected": "Selected: {summary}",
