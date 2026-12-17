@@ -4,17 +4,17 @@
 
 ## Status
 
-The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), the security domain implements AES-256 encryption, permission management, and offline PAdES signing with certificate management and verification, and the batch domain runs one non-interactive operation over many documents with local reports, cancellation, and atomic outputs, while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide, [docs/compress.md](docs/compress.md) and [docs/redact.md](docs/redact.md) for the compression profiles and true-redaction security model, [docs/annotations.md](docs/annotations.md) for the standard annotation tools, inventory, and whiteout semantics, [docs/encryption.md](docs/encryption.md) for the encryption and permissions guide, and [docs/signing.md](docs/signing.md) for the certificate, signing, and verification guide, and [docs/batch.md](docs/batch.md) for the CLI/GUI batch queue, argument templates, reports, and fault-safety rules.
+The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), the security domain implements AES-256 encryption, permission management, and offline PAdES signing with certificate management and verification, and the batch domain runs one non-interactive operation over many documents with local reports, cancellation, and atomic outputs, while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide, [docs/compress.md](docs/compress.md) and [docs/redact.md](docs/redact.md) for the compression profiles and true-redaction security model, [docs/annotations.md](docs/annotations.md) for the standard annotation tools, inventory, and whiteout semantics, [docs/encryption.md](docs/encryption.md) for the encryption and permissions guide, and [docs/signing.md](docs/signing.md) for the certificate, signing, and verification guide, [docs/batch.md](docs/batch.md) for the CLI/GUI batch queue, argument templates, reports, and fault-safety rules, and [docs/ocr.md](docs/ocr.md) for offline OCR, searchable PDFs, local language packs, deskew, and the word-recall gate.
 
 ## Workspace overview
 
-The dependency direction is strict and acyclic — frontends depend on feature domains, domains depend on the shared document engine, and the engine depends on the runtime/safety layer:
+The dependency direction is strict and acyclic â€” frontends depend on feature domains, domains depend on the shared document engine, and the engine depends on the runtime/safety layer:
 
-- `mpdfu-runtime` — errors, config/logging/atomic-I/O/key-store APIs, registration types
-- `mpdfu-engine` — shared document engine interface
-- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` — feature domains (implemented where their issues have landed, stubs otherwise)
-- `mpdfu-cli` — CLI frontend, binary `mpdfu`
-- `mpdfu-gui` — GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
+- `mpdfu-runtime` â€” errors, config/logging/atomic-I/O/key-store APIs, registration types
+- `mpdfu-engine` â€” shared document engine interface
+- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch` â€” feature domains (implemented where their issues have landed, stubs otherwise)
+- `mpdfu-cli` â€” CLI frontend, binary `mpdfu`
+- `mpdfu-gui` â€” GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
 
 ## Build and test
 

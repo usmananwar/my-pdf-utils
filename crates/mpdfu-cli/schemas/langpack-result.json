@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/langpack-result.json",
+  "title": "mpdfu langpack result",
+  "description": "The `result` object of the JSON envelope for `langpack`. Install, list and remove share one result schema; all paths are local.",
+  "type": "object",
+  "required": [],
+  "additionalProperties": true,
+  "properties": {
+    "installed": { "type": "array", "items": { "type": "string" } },
+    "skipped": { "type": "array", "items": { "type": "string" } },
+    "removed": { "type": "integer", "minimum": 0 },
+    "codes": { "type": "array", "items": { "type": "string" } },
+    "source": { "type": "string" },
+    "store": { "type": "string" },
+    "dry_run": { "type": "boolean" },
+    "packs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "path", "bytes", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string" },
+          "path": { "type": "string" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    }
+  }
+}
