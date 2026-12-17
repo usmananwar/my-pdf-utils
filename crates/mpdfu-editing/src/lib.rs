@@ -16,6 +16,8 @@ pub mod cli;
 pub mod compare;
 /// Size/quality compression job shared by the CLI and GUI.
 pub mod compress;
+/// In-place page-layout editing: session, commands, and undo/redo. GUI-only.
+pub mod edit;
 /// Insert tools: watermarks, headers/footers, page numbers, content
 /// insertion, presets, batch runs, and flattening.
 pub mod insert;
@@ -33,6 +35,10 @@ pub use compare::{
 };
 pub use compress::{
     CompressJob, CompressObserver, CompressOutcome, NoopCompressObserver, execute_compress,
+};
+pub use edit::{
+    EditCommand, EditOutcome, EditSession, EditTool, GeometryScope, ImageSource, MAX_EDIT_HISTORY,
+    PageSelection, SaveOutcome, TextStyle,
 };
 pub use insert::{
     InsertForm, InsertJob, InsertOperation, InsertOutcome, InsertPresets, InsertTool, execute_job,

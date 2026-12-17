@@ -19,6 +19,7 @@
 //! [`CompareSession`] the worker returns; the comparison itself is fully
 //! backgrounded and cancellable. Every user-visible string is a [`TextId`].
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -27,14 +28,21 @@ use mpdfu_editing::compare::model::{
     COMPARE_DPI, CompareReport, DiffRegion, PageDimensions, PageSide, PageStatus, PixelRect,
 };
 use mpdfu_editing::compress::{CompressJob, CompressObserver, CompressOutcome, execute_compress};
+use mpdfu_editing::edit::{
+    EditSession, EditTool, GeometryScope, ImageSource, PageSelection, TextStyle,
+};
 use mpdfu_editing::insert::controller::InsertForm;
 use mpdfu_editing::insert::model::{InsertObserver, InsertOperation, InsertOutcome, InsertTool};
 use mpdfu_editing::insert::ops::execute_job;
 use mpdfu_editing::insert::presets::InsertPresets;
 use mpdfu_editing::redact::{RedactJob, RedactOutcome, execute_redact};
-use mpdfu_editing::{CompareObserver, CompareOutcome, CompareSession, CompareTask};
+use mpdfu_editing::{
+    CompareObserver, CompareOutcome, CompareSession, CompareTask, EditCommand as DomainEditCommand,
+    SaveOutcome,
+};
 use mpdfu_engine::{
-    CompressionPreview, CompressionProfile, LinkHighlight, RedactionRect, StandardFont, TextPreset,
+    CompressionPreview, CompressionProfile, FontCatalog, FontRequest, FontStyle, LinkHighlight,
+    PageBox, PageGeometry, RedactionRect, StandardFont, TextPreset,
 };
 use mpdfu_runtime::atomic_io::{WriteOptions, write_atomic_with};
 use mpdfu_runtime::error::ErrorCategory;
@@ -57,6 +65,66 @@ type SharedCompressOutcome = Arc<Mutex<Option<Result<CompressOutcome>>>>;
 
 /// Shared slot for a finished redaction job.
 type SharedRedactOutcome = Arc<Mutex<Option<Result<RedactOutcome>>>>;
+
+/// Shared slot for a finished editing job (save or extraction).
+type SharedEditOutcome = Arc<Mutex<Option<Result<EditJobResult>>>>;
+
+/// Outcome of a background editing job.
+#[derive(Debug, Clone, PartialEq)]
+struct EditJobResult {
+    /// Short status text to display.
+    message: String,
+    /// Loss or limitation notes from the domain.
+    warnings: Vec<String>,
+}
+
+/// Work performed by a background editing job on a detached session fork.
+#[derive(Debug, Clone, PartialEq)]
+enum EditJobKind {
+    /// Save a copy, optionally replacing an existing target.
+    SaveAs {
+        /// Destination path.
+        path: PathBuf,
+        /// Whether an existing target may be replaced.
+        overwrite: bool,
+    },
+    /// Explicitly overwrite the input file.
+    Overwrite {
+        /// Whether the user confirmed the overwrite.
+        confirmed: bool,
+    },
+    /// Extract pages to a new document.
+    ExtractPages {
+        /// 1-based pages to extract.
+        pages: Vec<u32>,
+        /// Destination path.
+        path: PathBuf,
+    },
+    /// Extract embedded images into a folder.
+    ExtractImages {
+        /// Destination folder.
+        dir: PathBuf,
+    },
+}
+
+/// Worker-side observer for editing jobs.
+struct JobEditObserver {
+    ctx: JobContext,
+}
+
+impl JobEditObserver {
+    fn progress(&mut self) {
+        self.ctx.progress(1, 1);
+    }
+
+    fn finish(self, terminal: Terminal) {
+        match terminal {
+            Terminal::Succeeded => self.ctx.succeed(),
+            Terminal::Cancelled => self.ctx.cancelled(),
+            Terminal::Failed(message) => self.ctx.fail(message),
+        }
+    }
+}
 
 /// Zoom limits for the page views.
 const MIN_ZOOM: f32 = 0.25;
@@ -96,6 +164,8 @@ pub enum EditingMode {
     Redact,
     /// Standard PDF annotation tools and inventory review.
     Annotate,
+    /// In-place page-layout editor with undo/redo.
+    Edit,
 }
 
 /// Raw text fields of the compare form.
@@ -550,6 +620,665 @@ impl RedactForm {
     }
 }
 
+/// One copied text run. The clipboard lives in the workspace, so it can be
+/// pasted into a different open document tab.
+#[derive(Debug, Clone)]
+struct ClipboardObject {
+    text: String,
+    font_family: Option<String>,
+    font_size: Option<f64>,
+}
+
+/// Keyboard-accessible state of the in-place editor. All operations have
+/// numeric field equivalents; the canvas handles are a convenience only.
+#[derive(Debug)]
+pub struct EditWorkspace {
+    input: String,
+    password: String,
+    sessions: BTreeMap<String, EditSession>,
+    active_key: String,
+    error: Option<ErrorReport>,
+    status: Option<String>,
+    notices: Vec<String>,
+    tool: EditTool,
+    selected: Vec<String>,
+    clipboard: Vec<ClipboardObject>,
+    page: u32,
+    zoom: f32,
+    preview: Option<(u32, PreviewTexture, f64, f64)>,
+    preview_key: String,
+    edit_text: String,
+    family: String,
+    style: FontStyle,
+    size: f64,
+    color: [f64; 3],
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    dx: f64,
+    dy: f64,
+    sx: f64,
+    sy: f64,
+    scope: GeometryScope,
+    geom_width: f64,
+    geom_height: f64,
+    margin: f64,
+    rotation: i32,
+    extract_pages: String,
+    save_path: String,
+    overwrite_confirmed: bool,
+    last_save: Option<SaveOutcome>,
+    job: Option<JobId>,
+    job_kind: Option<EditJobKind>,
+    shared: Option<SharedEditOutcome>,
+    cancelled: bool,
+    font_catalog: FontCatalog,
+}
+
+impl Default for EditWorkspace {
+    fn default() -> Self {
+        Self {
+            input: String::new(),
+            password: String::new(),
+            sessions: BTreeMap::new(),
+            active_key: String::new(),
+            error: None,
+            status: None,
+            notices: Vec::new(),
+            tool: EditTool::default(),
+            selected: Vec::new(),
+            clipboard: Vec::new(),
+            page: 1,
+            zoom: 1.0,
+            preview: None,
+            preview_key: String::new(),
+            edit_text: String::new(),
+            family: "Helvetica".to_owned(),
+            style: FontStyle::Regular,
+            size: 12.0,
+            color: [0.0, 0.0, 0.0],
+            x: 20.0,
+            y: 60.0,
+            width: 120.0,
+            height: 20.0,
+            dx: 10.0,
+            dy: 0.0,
+            sx: 1.1,
+            sy: 1.0,
+            scope: GeometryScope::Selected,
+            geom_width: 612.0,
+            geom_height: 792.0,
+            margin: 36.0,
+            rotation: 0,
+            extract_pages: String::new(),
+            save_path: String::new(),
+            overwrite_confirmed: false,
+            last_save: None,
+            job: None,
+            job_kind: None,
+            shared: None,
+            cancelled: false,
+            font_catalog: FontCatalog::discover(),
+        }
+    }
+}
+
+impl EditWorkspace {
+    /// Open (or re-open) the current input path as a document tab.
+    pub fn open(&mut self) {
+        let path = self.input.trim();
+        if path.is_empty() {
+            self.error = Some(ErrorReport::from_error(
+                &MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW)),
+                t(TextId::EDIT_JOB_LABEL),
+            ));
+            return;
+        }
+        let password = password_value(&self.password).map(str::to_owned);
+        match EditSession::open(Path::new(path), password.as_deref()) {
+            Ok(session) => {
+                self.sessions.insert(path.to_owned(), session);
+                self.active_key = path.to_owned();
+                self.page = 1;
+                self.selected.clear();
+                self.preview = None;
+                self.preview_key.clear();
+                self.error = None;
+                self.status = Some(t(TextId::EDIT_JOB_DONE).to_owned());
+            }
+            Err(error) => {
+                self.error = Some(ErrorReport::from_error(&error, t(TextId::EDIT_JOB_LABEL)));
+            }
+        }
+    }
+
+    /// Activate an already-open document tab by its path key.
+    pub fn activate(&mut self, key: &str) {
+        if self.sessions.contains_key(key) {
+            key.clone_into(&mut self.active_key);
+            key.clone_into(&mut self.input);
+            self.selected.clear();
+            self.preview = None;
+            self.preview_key.clear();
+        }
+    }
+
+    /// Active session, when a document is open.
+    #[must_use]
+    pub fn session(&self) -> Option<&EditSession> {
+        self.sessions.get(&self.active_key)
+    }
+
+    /// Mutable active session, when a document is open.
+    pub fn session_mut(&mut self) -> Option<&mut EditSession> {
+        self.sessions.get_mut(&self.active_key)
+    }
+
+    /// Number of open document tabs.
+    #[must_use]
+    pub fn tab_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn report(&mut self, result: Result<()>) {
+        match result {
+            Ok(()) => self.status = Some(t(TextId::EDIT_JOB_DONE).to_owned()),
+            Err(error) => {
+                self.error = Some(ErrorReport::from_error(&error, t(TextId::EDIT_JOB_LABEL)));
+            }
+        }
+    }
+
+    fn apply(&mut self, command: &DomainEditCommand) {
+        let Some(session) = self.session_mut() else {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW))));
+            return;
+        };
+        match session.apply(command) {
+            Ok(outcome) => {
+                self.notices = outcome.notices();
+                self.status = Some(t(TextId::EDIT_JOB_DONE).to_owned());
+                self.error = None;
+                self.preview_key.clear();
+            }
+            Err(error) => {
+                self.error = Some(ErrorReport::from_error(&error, t(TextId::EDIT_JOB_LABEL)));
+            }
+        }
+    }
+
+    fn style(&self) -> TextStyle {
+        let mut style = TextStyle::new()
+            .font(FontRequest::new(self.family.clone()).style(self.style))
+            .size(self.size)
+            .color(self.color);
+        if self.family.trim().is_empty() {
+            style = TextStyle::new().size(self.size).color(self.color);
+        }
+        style
+    }
+
+    fn apply_text(&mut self) {
+        if self.selected.len() != 1 {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_OBJECT_NONE))));
+            return;
+        }
+        let id = self.selected[0].clone();
+        self.apply(&DomainEditCommand::EditText {
+            page: self.page,
+            id,
+            text: self.edit_text.clone(),
+            style: self.style(),
+        });
+    }
+
+    fn insert_text(&mut self) {
+        if self.edit_text.trim().is_empty() {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_TEXT))));
+            return;
+        }
+        let bounds = PageBox {
+            x1: self.x,
+            y1: self.y,
+            x2: self.x + self.width,
+            y2: self.y + self.height,
+        };
+        self.apply(&DomainEditCommand::InsertText {
+            page: self.page,
+            bounds,
+            text: self.edit_text.clone(),
+            style: self.style(),
+        });
+    }
+
+    fn insert_image(&mut self) {
+        let path = PathBuf::from(self.save_path.trim());
+        if self.save_path.trim().is_empty() {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_IMAGE_FILE))));
+            return;
+        }
+        let source = ImageSource::Path(path);
+        let bounds = PageBox {
+            x1: self.x,
+            y1: self.y,
+            x2: self.x + self.width,
+            y2: self.y + self.height,
+        };
+        self.apply(&DomainEditCommand::InsertImage {
+            page: self.page,
+            bounds,
+            image: source,
+        });
+    }
+
+    fn selected_ids(&self) -> Vec<String> {
+        self.selected.clone()
+    }
+
+    fn snapshot_clipboard(&self) -> Vec<ClipboardObject> {
+        let Some(session) = self.session() else {
+            return Vec::new();
+        };
+        let Ok(info) = session.page(self.page) else {
+            return Vec::new();
+        };
+        self.selected
+            .iter()
+            .filter_map(|id| info.objects.iter().find(|object| object.id == *id))
+            .filter(|object| object.kind == mpdfu_engine::EditableKind::Text)
+            .map(|object| ClipboardObject {
+                text: object.text.clone().unwrap_or_default(),
+                font_family: object.font_name.clone(),
+                font_size: object.font_size,
+            })
+            .collect()
+    }
+
+    fn cut(&mut self) {
+        self.clipboard = self.snapshot_clipboard();
+        self.delete();
+    }
+
+    fn copy(&mut self) {
+        self.clipboard = self.snapshot_clipboard();
+        self.status = Some(t(TextId::EDIT_JOB_DONE).to_owned());
+    }
+
+    fn paste(&mut self) {
+        let clipboard = self.clipboard.clone();
+        if clipboard.is_empty() {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_OBJECT_NONE))));
+            return;
+        }
+        for (index, item) in clipboard.iter().enumerate() {
+            if item.text.is_empty() {
+                continue;
+            }
+            let mut style = TextStyle::new().size(item.font_size.unwrap_or(self.size));
+            if let Some(family) = &item.font_family {
+                style = style.font(FontRequest::new(family.clone()));
+            }
+            let offset = f64::from(u32::try_from(index).unwrap_or(0)) * 12.0;
+            let bounds = PageBox {
+                x1: self.x + offset,
+                y1: self.y + offset,
+                x2: self.x + offset + self.width,
+                y2: self.y + offset + self.height,
+            };
+            self.apply(&DomainEditCommand::InsertText {
+                page: self.page,
+                bounds,
+                text: item.text.clone(),
+                style,
+            });
+        }
+    }
+
+    fn move_selected(&mut self) {
+        let ids = self.selected_ids();
+        self.apply(&DomainEditCommand::Move {
+            page: self.page,
+            ids,
+            dx: self.dx,
+            dy: self.dy,
+        });
+    }
+
+    fn resize_selected(&mut self) {
+        let ids = self.selected_ids();
+        self.apply(&DomainEditCommand::Resize {
+            page: self.page,
+            ids,
+            sx: self.sx,
+            sy: self.sy,
+        });
+    }
+
+    fn delete(&mut self) {
+        let ids = self.selected_ids();
+        self.apply(&DomainEditCommand::Delete {
+            page: self.page,
+            ids,
+        });
+        self.selected.clear();
+    }
+
+    fn undo(&mut self) {
+        let result = self
+            .session_mut()
+            .ok_or_else(|| MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW)));
+        let result = result.and_then(EditSession::undo);
+        self.report(result);
+        self.preview_key.clear();
+    }
+
+    fn redo(&mut self) {
+        let result = self
+            .session_mut()
+            .ok_or_else(|| MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW)));
+        let result = result.and_then(EditSession::redo);
+        self.report(result);
+        self.preview_key.clear();
+    }
+
+    fn geometry_pages(&self) -> PageSelection {
+        match self.scope {
+            GeometryScope::Selected => PageSelection::One(self.page),
+            GeometryScope::All => PageSelection::All,
+        }
+    }
+
+    fn apply_geometry(&mut self) {
+        let media = PageBox {
+            x1: 0.0,
+            y1: 0.0,
+            x2: self.geom_width,
+            y2: self.geom_height,
+        };
+        let crop = PageBox {
+            x1: self.margin,
+            y1: self.margin,
+            x2: self.geom_width - self.margin,
+            y2: self.geom_height - self.margin,
+        };
+        let geometry = PageGeometry {
+            media_box: Some(media),
+            crop_box: Some(crop),
+            rotation: Some(self.rotation),
+        };
+        self.apply(&DomainEditCommand::SetGeometry {
+            pages: self.geometry_pages(),
+            geometry,
+        });
+    }
+
+    fn orientation(&mut self, portrait: bool) {
+        let (width, height) = if portrait {
+            (
+                self.geom_height.min(self.geom_width),
+                self.geom_width.max(self.geom_height),
+            )
+        } else {
+            (
+                self.geom_width.max(self.geom_height),
+                self.geom_height.min(self.geom_width),
+            )
+        };
+        self.geom_width = width;
+        self.geom_height = height;
+    }
+
+    fn parse_extract_pages(&self) -> Vec<u32> {
+        self.extract_pages
+            .split([',', ' ', ';'])
+            .filter_map(|part| part.trim().parse::<u32>().ok())
+            .collect()
+    }
+
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let key = format!(
+            "{}|{}|{}|{}",
+            self.active_key,
+            self.page,
+            self.zoom,
+            self.session()
+                .map_or(0, |session| session.undo_depth() + session.redo_depth())
+        );
+        if key == self.preview_key && self.preview.is_some() {
+            return;
+        }
+        self.preview_key = key;
+        self.preview = None;
+        let page = self.page;
+        let Some(session) = self.session() else {
+            return;
+        };
+        let Ok(info) = session.document().page_info(page) else {
+            return;
+        };
+        let dpi = 96.0 * f64::from(self.zoom);
+        let Ok(rendered) = session.document().render_page_at_dpi(page, dpi) else {
+            return;
+        };
+        if let Some(texture) = texture_from_render(ctx, &rendered) {
+            self.preview = Some((
+                page,
+                PreviewTexture(texture),
+                info.width_points,
+                info.height_points,
+            ));
+        }
+    }
+
+    /// Run one editing job synchronously (used by headless tests and by the
+    /// job worker through a forked session).
+    #[cfg(test)]
+    #[allow(
+        dead_code,
+        clippy::implicit_clone,
+        reason = "headless test helper for the job worker path"
+    )]
+    fn run_blocking(&mut self, kind: EditJobKind) -> Result<EditJobResult> {
+        let mut session = self
+            .session()
+            .ok_or_else(|| MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW)))?
+            .fork_for_job()?;
+        let mut saved = false;
+        let result = match kind {
+            EditJobKind::SaveAs { path, overwrite } => {
+                let outcome = session.save_as(&path, overwrite)?;
+                self.last_save = Some(outcome.clone());
+                saved = true;
+                Ok(EditJobResult {
+                    message: t_args(
+                        TextId::EDIT_SAVE_RESULT,
+                        &[("path", &path.display().to_string())],
+                    )
+                    .to_owned(),
+                    warnings: outcome.warnings,
+                })
+            }
+            EditJobKind::Overwrite { confirmed } => {
+                let outcome = session.save_overwrite(confirmed)?;
+                self.last_save = Some(outcome.clone());
+                saved = true;
+                Ok(EditJobResult {
+                    message: t_args(
+                        TextId::EDIT_SAVE_RESULT,
+                        &[("path", &outcome.path.display().to_string())],
+                    )
+                    .to_owned(),
+                    warnings: outcome.warnings,
+                })
+            }
+            EditJobKind::ExtractPages { pages, path } => {
+                session
+                    .document()
+                    .extract_pages(&pages, &path, &WriteOptions::new())?;
+                Ok(EditJobResult {
+                    message: path.display().to_string(),
+                    warnings: Vec::new(),
+                })
+            }
+            EditJobKind::ExtractImages { dir } => {
+                let paths = session.document().extract_images(&dir)?;
+                Ok(EditJobResult {
+                    message: t_args(
+                        TextId::EDIT_EXTRACT_IMAGES_DONE,
+                        &[("count", &paths.len().to_string())],
+                    )
+                    .to_owned(),
+                    warnings: Vec::new(),
+                })
+            }
+        };
+        if saved {
+            if let Some(session) = self.session_mut() {
+                session.clear_dirty();
+            }
+        }
+        result
+    }
+
+    fn start_job(&mut self, jobs: &mut JobManager, kind: EditJobKind) {
+        let Some(session) = self.session() else {
+            self.report(Err(MpdfuError::usage(t(TextId::EDIT_NO_PREVIEW))));
+            return;
+        };
+        let forked = match session.fork_for_job() {
+            Ok(forked) => forked,
+            Err(error) => {
+                self.report(Err(error));
+                return;
+            }
+        };
+        self.error = None;
+        self.cancelled = false;
+        let shared: SharedEditOutcome = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let worker_kind = kind.clone();
+        let id = jobs.spawn(t(TextId::EDIT_JOB_LABEL), move |ctx| {
+            let mut observer = JobEditObserver { ctx };
+            observer.progress();
+            let result = run_edit_job(forked, worker_kind);
+            let terminal = match &result {
+                Ok(_) => Terminal::Succeeded,
+                Err(error) if error.category() == ErrorCategory::Cancelled => Terminal::Cancelled,
+                Err(error) => Terminal::Failed(error.to_string()),
+            };
+            if let Ok(mut guard) = worker_slot.lock() {
+                *guard = Some(result);
+            }
+            observer.finish(terminal);
+        });
+        self.shared = Some(shared);
+        self.job = Some(id);
+        self.job_kind = Some(kind);
+    }
+
+    fn request_cancel(&mut self, jobs: &mut JobManager) {
+        if let Some(id) = self.job {
+            jobs.request_cancel(id);
+        }
+    }
+
+    fn poll_job(&mut self, jobs: &mut JobManager) {
+        jobs.poll();
+        let Some(id) = self.job else {
+            return;
+        };
+        let Some(status) = jobs.get(id).map(Job::status) else {
+            return;
+        };
+        if !status.is_terminal() {
+            return;
+        }
+        let result = self
+            .shared
+            .take()
+            .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+        self.job = None;
+        let kind = self.job_kind.take();
+        match result {
+            Some(Ok(result)) => {
+                self.status = Some(result.message);
+                self.notices = result.warnings;
+                self.cancelled = false;
+                // A successful save clears the marker on the source session
+                // as well, not just on the job's detached fork.
+                if matches!(
+                    kind,
+                    Some(EditJobKind::SaveAs { .. } | EditJobKind::Overwrite { .. })
+                ) {
+                    if let Some(session) = self.session_mut() {
+                        session.clear_dirty();
+                    }
+                }
+            }
+            Some(Err(error)) if error.category() == ErrorCategory::Cancelled => {
+                self.cancelled = true;
+            }
+            Some(Err(error)) => {
+                self.cancelled = false;
+                self.error = Some(ErrorReport::from_error(&error, t(TextId::EDIT_JOB_LABEL)));
+            }
+            None => {}
+        }
+    }
+}
+
+#[allow(
+    clippy::implicit_clone,
+    reason = "localised result strings are owned once"
+)]
+fn run_edit_job(mut session: EditSession, kind: EditJobKind) -> Result<EditJobResult> {
+    match kind {
+        EditJobKind::SaveAs { path, overwrite } => {
+            let outcome = session.save_as(&path, overwrite)?;
+            Ok(EditJobResult {
+                message: t_args(
+                    TextId::EDIT_SAVE_RESULT,
+                    &[("path", &path.display().to_string())],
+                )
+                .to_owned(),
+                warnings: outcome.warnings,
+            })
+        }
+        EditJobKind::Overwrite { confirmed } => {
+            let outcome = session.save_overwrite(confirmed)?;
+            Ok(EditJobResult {
+                message: t_args(
+                    TextId::EDIT_SAVE_RESULT,
+                    &[("path", &outcome.path.display().to_string())],
+                )
+                .to_owned(),
+                warnings: outcome.warnings,
+            })
+        }
+        EditJobKind::ExtractPages { pages, path } => {
+            session
+                .document()
+                .extract_pages(&pages, &path, &WriteOptions::new())?;
+            Ok(EditJobResult {
+                message: path.display().to_string(),
+                warnings: Vec::new(),
+            })
+        }
+        EditJobKind::ExtractImages { dir } => {
+            let paths = session.document().extract_images(&dir)?;
+            Ok(EditJobResult {
+                message: t_args(
+                    TextId::EDIT_EXTRACT_IMAGES_DONE,
+                    &[("count", &paths.len().to_string())],
+                )
+                .to_owned(),
+                warnings: Vec::new(),
+            })
+        }
+    }
+}
+
 fn non_empty_path(text: &str) -> Option<PathBuf> {
     if text.trim().is_empty() {
         None
@@ -612,6 +1341,8 @@ pub struct EditingScreen {
     redact_preview_key: String,
     // ---- Annotate workspace ----
     annotate: AnnotateWorkspace,
+    // ---- In-place Edit workspace ----
+    edit: EditWorkspace,
 }
 
 impl EditingScreen {
@@ -665,6 +1396,7 @@ impl EditingScreen {
             redact_preview: None,
             redact_preview_key: String::new(),
             annotate: AnnotateWorkspace::default(),
+            edit: EditWorkspace::default(),
         }
     }
 
@@ -1522,6 +2254,540 @@ impl EditingScreen {
             ui.add_enabled(false, egui::Button::new(t(TextId::SCREEN_NOT_IMPLEMENTED)));
         });
     }
+
+    fn render_edit_help(ui: &mut egui::Ui) {
+        ui.separator();
+        ui.collapsing(t(TextId::EDIT_HELP_TITLE), |ui| {
+            ui.label(t(TextId::EDIT_HELP_BODY));
+            for id in [
+                TextId::EDIT_LIMIT_NO_REFLOW,
+                TextId::EDIT_LIMIT_NO_INHERIT,
+                TextId::EDIT_LIMIT_FONTS,
+                TextId::EDIT_LIMIT_VECTORS,
+                TextId::EDIT_LIMIT_ENCODING,
+                TextId::EDIT_SHORTCUTS,
+            ] {
+                ui.label(format!("\u{2022} {}", t(id)));
+            }
+        });
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_lossless,
+        reason = "editor layout and preview overlay pixel coordinates are bounded by the render size"
+    )]
+    fn render_edit(&mut self, ui: &mut egui::Ui) {
+        ui.label(t(TextId::EDIT_SUBTITLE));
+        ui.separator();
+
+        // Document tab bar. Each tab owns its own session and undo history.
+        let tabs: Vec<String> = self.edit.sessions.keys().cloned().collect();
+        if !tabs.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for key in &tabs {
+                    if ui
+                        .selectable_label(self.edit.active_key == *key, file_name(key))
+                        .clicked()
+                    {
+                        self.edit.activate(key);
+                    }
+                }
+            });
+        }
+
+        ui.heading(t(TextId::EDIT_INPUTS));
+        egui::Grid::new("edit_inputs")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::COMPARE_LEFT_FILE));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.edit.input)
+                        .hint_text(t(TextId::COMPARE_PATH_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::EDIT_PASSWORD));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.edit.password)
+                        .password(true)
+                        .hint_text(t(TextId::COMPARE_PASSWORD_HINT)),
+                );
+                ui.end_row();
+            });
+        if ui.button(t(TextId::EDIT_OPEN)).clicked() {
+            self.edit.open();
+        }
+
+        // Keyboard undo/redo with toolbar-equivalent behaviour.
+        let (undo_key, redo_key) = ui.input(|input| {
+            let command = input.modifiers.ctrl || input.modifiers.command;
+            (
+                command && input.key_pressed(egui::Key::Z) && !input.modifiers.shift,
+                (command && input.key_pressed(egui::Key::Z) && input.modifiers.shift)
+                    || (command && input.key_pressed(egui::Key::Y)),
+            )
+        });
+        if undo_key {
+            self.edit.undo();
+        }
+        if redo_key {
+            self.edit.redo();
+        }
+
+        let page_count = self.edit.session().map_or(1, EditSession::page_count);
+        let page = self.edit.page.clamp(1, page_count);
+        self.edit.page = page;
+        let Some(session) = self.edit.session() else {
+            if let Some(error) = &self.edit.error {
+                ui.label(egui::RichText::new(t(error.title)).strong());
+                ui.label(&error.cause);
+            }
+            ui.label(t(TextId::EDIT_NO_PREVIEW));
+            Self::render_edit_help(ui);
+            return;
+        };
+        let page_info = session.page(page);
+        let objects: Vec<mpdfu_engine::EditableObject> = page_info
+            .as_ref()
+            .map(|info| info.objects.clone())
+            .unwrap_or_default();
+        let non_editable = page_info.ok().and_then(|info| info.non_editable);
+        let dirty = session.is_dirty();
+        let undo_depth = session.undo_depth();
+        let redo_depth = session.redo_depth();
+
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_PAGE_PREV)).clicked() {
+                self.edit.page = page.saturating_sub(1).max(1);
+                self.edit.preview_key.clear();
+            }
+            ui.label(t_args(
+                TextId::EDIT_PAGE,
+                &[
+                    ("page", &page.to_string()),
+                    ("total", &page_count.to_string()),
+                ],
+            ));
+            if ui.button(t(TextId::EDIT_PAGE_NEXT)).clicked() {
+                self.edit.page = (page + 1).min(page_count);
+                self.edit.preview_key.clear();
+            }
+            ui.separator();
+            if ui.button(t(TextId::EDIT_ZOOM_OUT)).clicked() {
+                self.edit.zoom = (self.edit.zoom - ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+                self.edit.preview_key.clear();
+            }
+            ui.label(t_args(
+                TextId::EDIT_ZOOM,
+                &[("percent", &format!("{:.0}", self.edit.zoom * 100.0))],
+            ));
+            if ui.button(t(TextId::EDIT_ZOOM_IN)).clicked() {
+                self.edit.zoom = (self.edit.zoom + ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+                self.edit.preview_key.clear();
+            }
+        });
+
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_UNDO)).clicked() {
+                self.edit.undo();
+            }
+            if ui.button(t(TextId::EDIT_REDO)).clicked() {
+                self.edit.redo();
+            }
+            ui.label(t_args(
+                TextId::EDIT_HISTORY,
+                &[
+                    ("undo", &undo_depth.to_string()),
+                    ("redo", &redo_depth.to_string()),
+                ],
+            ));
+            if dirty {
+                ui.label(egui::RichText::new(t(TextId::COMMON_MODIFIED)).weak());
+            }
+        });
+
+        // Page preview: edits are already applied in the working session, so
+        // this is the real document render, not an overlay that vanishes.
+        self.edit.refresh_preview(ui.ctx());
+        ui.heading(t(TextId::EDIT_PREVIEW));
+        if let Some((preview_page, texture, width_points, height_points)) =
+            self.edit.preview.clone()
+        {
+            if preview_page == page {
+                let size =
+                    texture.0.size_vec2() * (self.edit.zoom / self.edit.zoom.max(f32::EPSILON));
+                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Image,
+                        true,
+                        t(TextId::A11Y_EDIT_CANVAS),
+                    )
+                });
+                let painter = ui.painter_at(rect);
+                painter.image(
+                    texture.0.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                if width_points > 0.0 && height_points > 0.0 {
+                    for id in &self.edit.selected {
+                        if let Some(object) = objects.iter().find(|object| object.id == *id) {
+                            let scale_x = rect.width() / width_points as f32;
+                            let scale_y = rect.height() / height_points as f32;
+                            let bounds = egui::Rect::from_min_max(
+                                rect.min
+                                    + egui::vec2(
+                                        object.bounds.x1 as f32 * scale_x,
+                                        (height_points - object.bounds.y2) as f32 * scale_y,
+                                    ),
+                                rect.min
+                                    + egui::vec2(
+                                        object.bounds.x2 as f32 * scale_x,
+                                        (height_points - object.bounds.y1) as f32 * scale_y,
+                                    ),
+                            );
+                            painter.rect_stroke(
+                                bounds,
+                                egui::CornerRadius::ZERO,
+                                egui::Stroke::new(2.0, ui.visuals().selection.bg_fill),
+                                egui::StrokeKind::Outside,
+                            );
+                        }
+                    }
+                }
+                if let Some(position) = response.interact_pointer_pos() {
+                    if response.clicked() && width_points > 0.0 && height_points > 0.0 {
+                        let px = (position.x - rect.min.x) / rect.width() * width_points as f32;
+                        let py = (rect.max.y - position.y) / rect.height() * height_points as f32;
+                        let hit = objects.iter().find(|object| {
+                            px as f64 >= object.bounds.x1
+                                && px as f64 <= object.bounds.x2
+                                && py as f64 >= object.bounds.y1
+                                && py as f64 <= object.bounds.y2
+                        });
+                        if let Some(object) = hit {
+                            self.edit.selected = vec![object.id.clone()];
+                        }
+                    }
+                }
+            }
+        } else {
+            ui.label(t(TextId::EDIT_NO_PREVIEW));
+        }
+        if ui.button(t(TextId::EDIT_REFRESH_PREVIEW)).clicked() {
+            self.edit.preview_key.clear();
+            self.edit.refresh_preview(ui.ctx());
+        }
+
+        if let Some(reason) = non_editable {
+            let message = match reason {
+                mpdfu_engine::NonEditableReason::ImageOnly => TextId::EDIT_SCAN_MESSAGE,
+                mpdfu_engine::NonEditableReason::OutlinedText => TextId::EDIT_OUTLINE_MESSAGE,
+            };
+            ui.label(egui::RichText::new(t(message)).color(ui.visuals().warn_fg_color));
+        }
+
+        ui.separator();
+        ui.heading(t(TextId::EDIT_OBJECTS));
+        ui.label(egui::RichText::new(t(TextId::A11Y_EDIT_OBJECT_LIST)).weak());
+        if objects.is_empty() {
+            ui.label(t(TextId::EDIT_OBJECT_NONE));
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("edit_object_list")
+                .max_height(200.0)
+                .show(ui, |ui| {
+                    for object in &objects {
+                        let label = t_args(
+                            TextId::EDIT_OBJECT_ENTRY,
+                            &[
+                                ("id", &object.id),
+                                ("kind", object.kind.as_str()),
+                                ("text", object.text.as_deref().unwrap_or("")),
+                            ],
+                        );
+                        let selected = self.edit.selected.contains(&object.id);
+                        if ui.selectable_label(selected, label).clicked() {
+                            if selected {
+                                self.edit.selected.retain(|id| id != &object.id);
+                            } else {
+                                self.edit.selected.push(object.id.clone());
+                            }
+                        }
+                    }
+                });
+        }
+        if ui.button(t(TextId::EDIT_CLEAR_SELECTION)).clicked() {
+            self.edit.selected.clear();
+        }
+
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::EDIT_TOOL));
+            for (tool, label) in [
+                (EditTool::Text, TextId::EDIT_TOOL_TEXT),
+                (EditTool::InsertText, TextId::EDIT_TOOL_INSERT_TEXT),
+                (EditTool::InsertImage, TextId::EDIT_TOOL_INSERT_IMAGE),
+                (EditTool::Select, TextId::EDIT_TOOL_SELECT),
+            ] {
+                ui.selectable_value(&mut self.edit.tool, tool, t(label));
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::EDIT_TEXT));
+            ui.text_edit_singleline(&mut self.edit.edit_text);
+        });
+        egui::Grid::new("edit_properties")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::EDIT_FONT_FAMILY));
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.edit.family);
+                    egui::ComboBox::from_id_salt("edit_font_family")
+                        .selected_text(self.edit.family.clone())
+                        .show_ui(ui, |ui| {
+                            let mut families = vec![
+                                "Helvetica".to_owned(),
+                                "Times".to_owned(),
+                                "Courier".to_owned(),
+                            ];
+                            families.extend(self.edit.font_catalog.families());
+                            families.sort();
+                            families.dedup();
+                            for family in families {
+                                ui.selectable_value(&mut self.edit.family, family.clone(), family);
+                            }
+                        });
+                });
+                ui.end_row();
+                ui.label(t(TextId::EDIT_FONT_STYLE));
+                egui::ComboBox::from_id_salt("edit_font_style")
+                    .selected_text(t(match self.edit.style {
+                        FontStyle::Regular => TextId::EDIT_STYLE_REGULAR,
+                        FontStyle::Bold => TextId::EDIT_STYLE_BOLD,
+                        FontStyle::Italic => TextId::EDIT_STYLE_ITALIC,
+                        FontStyle::BoldItalic => TextId::EDIT_STYLE_BOLD_ITALIC,
+                    }))
+                    .show_ui(ui, |ui| {
+                        for (style, label) in [
+                            (FontStyle::Regular, TextId::EDIT_STYLE_REGULAR),
+                            (FontStyle::Bold, TextId::EDIT_STYLE_BOLD),
+                            (FontStyle::Italic, TextId::EDIT_STYLE_ITALIC),
+                            (FontStyle::BoldItalic, TextId::EDIT_STYLE_BOLD_ITALIC),
+                        ] {
+                            ui.selectable_value(&mut self.edit.style, style, t(label));
+                        }
+                    });
+                ui.end_row();
+                ui.label(t(TextId::EDIT_FONT_SIZE));
+                ui.add(egui::DragValue::new(&mut self.edit.size).range(1.0..=1000.0));
+                ui.end_row();
+                for (label, value) in [
+                    (TextId::EDIT_POSITION_X, &mut self.edit.x),
+                    (TextId::EDIT_POSITION_Y, &mut self.edit.y),
+                    (TextId::EDIT_SIZE_W, &mut self.edit.width),
+                    (TextId::EDIT_SIZE_H, &mut self.edit.height),
+                    (TextId::EDIT_MOVE_DX, &mut self.edit.dx),
+                    (TextId::EDIT_MOVE_DY, &mut self.edit.dy),
+                    (TextId::EDIT_RESIZE_SX, &mut self.edit.sx),
+                    (TextId::EDIT_RESIZE_SY, &mut self.edit.sy),
+                ] {
+                    ui.label(t(label));
+                    ui.add(egui::DragValue::new(value).speed(0.5));
+                    ui.end_row();
+                }
+            });
+        color_row(ui, "edit_color", &mut self.edit.color);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_APPLY_TEXT)).clicked() {
+                self.edit.apply_text();
+            }
+            if ui.button(t(TextId::EDIT_INSERT_TEXT)).clicked() {
+                self.edit.insert_text();
+            }
+            if ui.button(t(TextId::EDIT_INSERT_IMAGE)).clicked() {
+                self.edit.insert_image();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::EDIT_IMAGE_FILE));
+            ui.text_edit_singleline(&mut self.edit.save_path);
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_CUT)).clicked() {
+                self.edit.cut();
+            }
+            if ui.button(t(TextId::EDIT_COPY)).clicked() {
+                self.edit.copy();
+            }
+            if ui.button(t(TextId::EDIT_PASTE)).clicked() {
+                self.edit.paste();
+            }
+            if ui.button(t(TextId::EDIT_MOVE)).clicked() {
+                self.edit.move_selected();
+            }
+            if ui.button(t(TextId::EDIT_RESIZE)).clicked() {
+                self.edit.resize_selected();
+            }
+            if ui.button(t(TextId::EDIT_DELETE)).clicked() {
+                self.edit.delete();
+            }
+        });
+
+        ui.separator();
+        ui.heading(t(TextId::EDIT_GEOMETRY));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::EDIT_SCOPE));
+            ui.selectable_value(
+                &mut self.edit.scope,
+                GeometryScope::Selected,
+                t(TextId::EDIT_SCOPE_SELECTED),
+            );
+            ui.selectable_value(
+                &mut self.edit.scope,
+                GeometryScope::All,
+                t(TextId::EDIT_SCOPE_ALL),
+            );
+        });
+        egui::Grid::new("edit_geometry")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::EDIT_GEOMETRY_WIDTH));
+                ui.add(egui::DragValue::new(&mut self.edit.geom_width).range(1.0..=14400.0));
+                ui.end_row();
+                ui.label(t(TextId::EDIT_GEOMETRY_HEIGHT));
+                ui.add(egui::DragValue::new(&mut self.edit.geom_height).range(1.0..=14400.0));
+                ui.end_row();
+                ui.label(t(TextId::EDIT_MARGIN));
+                ui.add(egui::DragValue::new(&mut self.edit.margin).range(0.0..=1000.0));
+                ui.end_row();
+                ui.label(t(TextId::EDIT_ROTATION));
+                ui.add(egui::DragValue::new(&mut self.edit.rotation).range(0..=359));
+                ui.end_row();
+            });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_ORIENT_PORTRAIT)).clicked() {
+                self.edit.orientation(true);
+            }
+            if ui.button(t(TextId::EDIT_ORIENT_LANDSCAPE)).clicked() {
+                self.edit.orientation(false);
+            }
+            if ui.button(t(TextId::EDIT_APPLY_GEOMETRY)).clicked() {
+                self.edit.apply_geometry();
+            }
+        });
+
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::EDIT_EXTRACT_PAGE_LIST));
+            ui.text_edit_singleline(&mut self.edit.extract_pages);
+            if ui.button(t(TextId::EDIT_EXTRACT_PAGES)).clicked() {
+                let pages = self.edit.parse_extract_pages();
+                let target = PathBuf::from(self.edit.save_path.trim());
+                if pages.is_empty() || target.as_os_str().is_empty() {
+                    self.edit
+                        .report(Err(MpdfuError::usage(t(TextId::EDIT_EXTRACT_PAGE_LIST))));
+                } else {
+                    self.edit.start_job(
+                        &mut self.jobs,
+                        EditJobKind::ExtractPages {
+                            pages,
+                            path: target,
+                        },
+                    );
+                }
+            }
+            if ui.button(t(TextId::EDIT_EXTRACT_IMAGES)).clicked() {
+                let dir = PathBuf::from(self.edit.save_path.trim());
+                if dir.as_os_str().is_empty() {
+                    self.edit
+                        .report(Err(MpdfuError::usage(t(TextId::EDIT_SAVE_PATH))));
+                } else {
+                    self.edit
+                        .start_job(&mut self.jobs, EditJobKind::ExtractImages { dir });
+                }
+            }
+        });
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::EDIT_SAVE_PATH));
+            ui.text_edit_singleline(&mut self.edit.save_path);
+        });
+        ui.checkbox(
+            &mut self.edit.overwrite_confirmed,
+            t(TextId::EDIT_SAVE_CONFIRM),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t(TextId::EDIT_SAVE_AS)).clicked() {
+                let path = PathBuf::from(self.edit.save_path.trim());
+                if path.as_os_str().is_empty() {
+                    self.edit
+                        .report(Err(MpdfuError::usage(t(TextId::EDIT_SAVE_PATH))));
+                } else {
+                    let overwrite = self.edit.overwrite_confirmed;
+                    self.edit
+                        .start_job(&mut self.jobs, EditJobKind::SaveAs { path, overwrite });
+                }
+            }
+            if ui.button(t(TextId::EDIT_SAVE_OVERWRITE)).clicked() {
+                let confirmed = self.edit.overwrite_confirmed;
+                self.edit
+                    .start_job(&mut self.jobs, EditJobKind::Overwrite { confirmed });
+            }
+        });
+        Self::render_job_progress(
+            ui,
+            self.edit.job.and_then(|id| self.jobs.get(id)),
+            TextId::EDIT_JOB_IDLE,
+        );
+        if ui
+            .add_enabled(
+                self.edit.job.is_some(),
+                egui::Button::new(t(TextId::COMMON_CANCEL)),
+            )
+            .clicked()
+        {
+            self.edit.request_cancel(&mut self.jobs);
+        }
+        if self.edit.cancelled {
+            ui.label(t(TextId::EDIT_JOB_CANCELLED));
+        }
+        if let Some(status) = &self.edit.status {
+            ui.label(status);
+        }
+        if let Some(error) = &self.edit.error {
+            ui.label(egui::RichText::new(t(error.title)).strong());
+            ui.label(&error.cause);
+            ui.label(&error.next_action);
+        }
+
+        ui.separator();
+        ui.heading(t(TextId::EDIT_NOTICES));
+        if self.edit.notices.is_empty() {
+            ui.label(t(TextId::EDIT_NO_NOTICES));
+        } else {
+            for notice in &self.edit.notices {
+                ui.label(notice);
+            }
+        }
+        if let Some(saved) = &self.edit.last_save {
+            if !saved.warnings.is_empty() {
+                ui.label(t(TextId::EDIT_WARNINGS));
+                for warning in &saved.warnings {
+                    ui.label(warning);
+                }
+            }
+        }
+        Self::render_edit_help(ui);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1705,6 +2971,11 @@ impl EditingScreen {
                 &mut self.mode,
                 EditingMode::Annotate,
                 t(TextId::EDITING_MODE_ANNOTATE),
+            );
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Edit,
+                t(TextId::EDITING_MODE_EDIT),
             );
         });
     }
@@ -2534,6 +3805,7 @@ impl ScreenView for EditingScreen {
         self.poll_insert_job();
         self.poll_compress_job();
         self.poll_redact_job();
+        self.edit.poll_job(&mut self.jobs);
         egui::ScrollArea::vertical()
             .id_salt("editing_scroll")
             .show(ui, |ui| {
@@ -2549,6 +3821,7 @@ impl ScreenView for EditingScreen {
                         let egui_ctx = ui.ctx().clone();
                         self.annotate.render(ui, &egui_ctx, &mut self.jobs);
                     }
+                    EditingMode::Edit => self.render_edit(ui),
                 }
             });
     }
@@ -2906,8 +4179,8 @@ impl EditingScreen {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompareView, DiffEntry, EditingMode, EditingScreen, ExportStatus, InsertPresets,
-        InsertTool, RedactForm, entries_from_report, entry_label, write_report,
+        CompareView, DiffEntry, EditJobKind, EditingMode, EditingScreen, ExportStatus,
+        InsertPresets, InsertTool, RedactForm, entries_from_report, entry_label, write_report,
     };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
@@ -3742,6 +5015,379 @@ mod tests {
         assert!(form.rects.is_empty());
         form.remove_rect(9);
         assert!(form.rects.is_empty());
+        Ok(())
+    }
+
+    // ---- Edit workspace --------------------------------------------------
+
+    fn edit_screen_with(path: &Path) -> EditingScreen {
+        let mut screen = screen();
+        screen.mode = EditingMode::Edit;
+        screen.edit.input = path.display().to_string();
+        screen.edit.open();
+        screen
+    }
+
+    fn edit_target_id(screen: &EditingScreen, text: &str) -> TestResult<String> {
+        screen
+            .edit
+            .session()
+            .ok_or("no edit session")?
+            .page(1)?
+            .objects
+            .into_iter()
+            .find(|object| object.text.as_deref() == Some(text))
+            .map(|object| object.id)
+            .ok_or_else(|| format!("no object with text {text}").into())
+    }
+
+    fn snapshot(screen: &mut EditingScreen) -> TestResult<Vec<u8>> {
+        Ok(screen.edit.session_mut().ok_or("no session")?.snapshot()?)
+    }
+
+    fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    }
+
+    #[test]
+    fn edit_mode_renders_headlessly_alongside_every_other_mode() {
+        let mut screen = screen();
+        for mode in [
+            EditingMode::Compare,
+            EditingMode::Insert,
+            EditingMode::Compress,
+            EditingMode::Redact,
+            EditingMode::Annotate,
+            EditingMode::Edit,
+        ] {
+            screen.mode = mode;
+            render(&mut screen);
+        }
+        assert_eq!(screen.mode, EditingMode::Edit);
+        assert!(!t(TextId::EDIT_HELP_BODY).trim().is_empty());
+    }
+
+    #[test]
+    fn edit_open_lists_objects_and_renders_a_live_preview() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-input.pdf");
+        std::fs::write(
+            &input,
+            text_pdf(&["EDIT-KEEP-11;EDIT-TARGET-22", "EDIT-PAGE2-33"]),
+        )?;
+        let mut screen = edit_screen_with(&input);
+        assert!(screen.edit.session().is_some());
+        assert_eq!(screen.edit.tab_count(), 1);
+        assert_eq!(screen.edit.session().ok_or("no session")?.page_count(), 2);
+        let objects = screen.edit.session().ok_or("no session")?.page(1)?.objects;
+        assert_eq!(objects.len(), 3, "one shape and two text runs");
+        render(&mut screen);
+        screen.edit.refresh_preview(&egui::Context::default());
+        assert!(
+            screen.edit.preview.is_some(),
+            "the working page must be rendered"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edit_text_apply_and_save_reopens_with_expected_content() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-text.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-KEEP-11;EDIT-TARGET-22"]))?;
+        let mut screen = edit_screen_with(&input);
+        let id = edit_target_id(&screen, "EDIT-TARGET-22")?;
+        screen.edit.selected = vec![id];
+        screen.edit.edit_text = "GUI-EDITED-44".to_owned();
+        screen.edit.size = 18.0;
+        screen.edit.apply_text();
+        render(&mut screen);
+        assert!(screen.edit.session().ok_or("no session")?.is_dirty());
+        let out = dir.path().join("editor-text-out.pdf");
+        screen.edit.run_blocking(EditJobKind::SaveAs {
+            path: out.clone(),
+            overwrite: false,
+        })?;
+        let bytes = std::fs::read(&out)?;
+        assert!(contains_bytes(&bytes, "GUI-EDITED-44"));
+        assert!(!contains_bytes(&bytes, "EDIT-TARGET-22"));
+        assert!(contains_bytes(&bytes, "EDIT-KEEP-11"));
+        assert!(!screen.edit.session().ok_or("no session")?.is_dirty());
+        Ok(())
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "preview pixel coordinates are bounded by the rendered page"
+    )]
+    fn edit_move_resize_delete_keep_surrounding_pixels_unchanged() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-pixels.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-KEEP-11;EDIT-TARGET-22"]))?;
+        let mut screen = edit_screen_with(&input);
+        let id = edit_target_id(&screen, "EDIT-TARGET-22")?;
+        let region = {
+            let session = screen.edit.session().ok_or("no session")?;
+            session
+                .page(1)?
+                .objects
+                .into_iter()
+                .find(|object| object.id == id)
+                .map(|object| object.bounds)
+                .ok_or("no target bounds")?
+        };
+        let before = screen
+            .edit
+            .session()
+            .ok_or("no session")?
+            .document()
+            .render_page_at_dpi(1, 72.0)?;
+        screen.edit.selected = vec![id.clone()];
+        screen.edit.dx = 30.0;
+        screen.edit.move_selected();
+        let after = screen
+            .edit
+            .session()
+            .ok_or("no session")?
+            .document()
+            .render_page_at_dpi(1, 72.0)?;
+        let mut changed_outside = 0_usize;
+        for y in 0..before.height_px as usize {
+            for x in 0..before.width_px as usize {
+                let px = x as f64;
+                let py = 200.0 - y as f64;
+                if px >= region.x1 - 5.0
+                    && px <= region.x2 + 35.0
+                    && py >= region.y1 - 5.0
+                    && py <= region.y2 + 5.0
+                {
+                    continue;
+                }
+                let index = (y * before.width_px as usize + x) * 4;
+                if before.rgba8[index..index + 4] != after.rgba8[index..index + 4] {
+                    changed_outside += 1;
+                }
+            }
+        }
+        assert_eq!(changed_outside, 0, "surrounding content moved unexpectedly");
+        screen.edit.sx = 1.3;
+        screen.edit.resize_selected();
+        screen.edit.delete();
+        let bytes = snapshot(&mut screen)?;
+        assert!(!contains_bytes(&bytes, "EDIT-TARGET-22"));
+        assert!(contains_bytes(&bytes, "EDIT-KEEP-11"));
+        Ok(())
+    }
+
+    #[test]
+    fn edit_undo_redo_fifty_steps_survive_tab_switches() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("editor-tab-a.pdf");
+        let second = dir.path().join("editor-tab-b.pdf");
+        std::fs::write(&first, text_pdf(&["EDIT-A-1;EDIT-A-2"]))?;
+        std::fs::write(&second, text_pdf(&["EDIT-B-1;EDIT-B-2"]))?;
+        let mut screen = edit_screen_with(&first);
+        screen.edit.input = second.display().to_string();
+        screen.edit.open();
+        assert_eq!(screen.edit.tab_count(), 2);
+
+        screen.edit.activate(&first.display().to_string());
+        let original = snapshot(&mut screen)?;
+        let id = edit_target_id(&screen, "EDIT-A-2")?;
+        screen.edit.selected = vec![id.clone()];
+        screen.edit.dx = 1.0;
+        for _ in 0..50 {
+            screen.edit.move_selected();
+        }
+        assert_eq!(screen.edit.session().ok_or("no session")?.undo_depth(), 50);
+        let final_bytes = snapshot(&mut screen)?;
+
+        // Switching tabs neither loses nor corrupts either history.
+        screen.edit.activate(&second.display().to_string());
+        assert_eq!(screen.edit.session().ok_or("no session")?.undo_depth(), 0);
+        screen.edit.activate(&first.display().to_string());
+        assert_eq!(screen.edit.session().ok_or("no session")?.undo_depth(), 50);
+
+        for _ in 0..50 {
+            screen.edit.undo();
+        }
+        assert_eq!(snapshot(&mut screen)?, original);
+        for _ in 0..50 {
+            screen.edit.redo();
+        }
+        assert_eq!(snapshot(&mut screen)?, final_bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn edit_font_substitution_and_scan_guidance_are_visible() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-notices.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-KEEP-11"]))?;
+        let mut screen = edit_screen_with(&input);
+        screen.edit.family = "Missing GUI Font Family".to_owned();
+        screen.edit.edit_text = "SUB".to_owned();
+        screen.edit.insert_text();
+        assert!(
+            screen
+                .edit
+                .notices
+                .iter()
+                .any(|notice| notice.contains("Missing GUI Font Family"))
+        );
+        render(&mut screen);
+        assert!(!t(TextId::EDIT_SCAN_MESSAGE).trim().is_empty());
+        assert!(!t(TextId::EDIT_OUTLINE_MESSAGE).trim().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp, reason = "fixture geometry uses exact whole points")]
+    fn edit_geometry_and_extraction_controls_work() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-geometry.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-KEEP-11", "EDIT-PAGE2-22"]))?;
+        let mut screen = edit_screen_with(&input);
+        screen.edit.geom_width = 400.0;
+        screen.edit.geom_height = 300.0;
+        screen.edit.margin = 20.0;
+        screen.edit.rotation = 90;
+        screen.edit.apply_geometry();
+        let info = screen
+            .edit
+            .session()
+            .ok_or("no session")?
+            .document()
+            .page_info(1)?;
+        assert_eq!(info.rotation_degrees, 90);
+        let media = info.media_box.ok_or("no media box")?;
+        assert_eq!((media.width(), media.height()), (400.0, 300.0));
+        screen.edit.orientation(true);
+        assert_eq!(screen.edit.geom_width, 300.0);
+        assert_eq!(screen.edit.geom_height, 400.0);
+
+        let out = dir.path().join("editor-geometry-out.pdf");
+        screen.edit.run_blocking(EditJobKind::SaveAs {
+            path: out.clone(),
+            overwrite: false,
+        })?;
+        let doc = mpdfu_engine::Document::open(&out, None)?;
+        assert_eq!(doc.page_count(), 2);
+        let pages = dir.path().join("editor-extracted.pdf");
+        screen.edit.run_blocking(EditJobKind::ExtractPages {
+            pages: vec![2],
+            path: pages.clone(),
+        })?;
+        assert_eq!(mpdfu_engine::Document::open(&pages, None)?.page_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn edit_save_overwrite_requires_confirmation() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-save.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-TARGET-22"]))?;
+        let before = std::fs::read(&input)?;
+        let mut screen = edit_screen_with(&input);
+        let id = edit_target_id(&screen, "EDIT-TARGET-22")?;
+        screen.edit.selected = vec![id];
+        screen.edit.edit_text = "OVERWRITTEN".to_owned();
+        screen.edit.apply_text();
+        assert_eq!(std::fs::read(&input)?, before);
+        let copy = dir.path().join("editor-save-copy.pdf");
+        screen.edit.run_blocking(EditJobKind::SaveAs {
+            path: copy.clone(),
+            overwrite: false,
+        })?;
+        assert!(contains_bytes(&std::fs::read(&input)?, "EDIT-TARGET-22"));
+        assert!(contains_bytes(&std::fs::read(&copy)?, "OVERWRITTEN"));
+        assert!(
+            screen
+                .edit
+                .run_blocking(EditJobKind::Overwrite { confirmed: false })
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&input)?, before);
+        screen
+            .edit
+            .run_blocking(EditJobKind::Overwrite { confirmed: true })?;
+        assert!(contains_bytes(&std::fs::read(&input)?, "OVERWRITTEN"));
+        Ok(())
+    }
+
+    #[test]
+    fn edit_copy_paste_reaches_another_document_tab() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("editor-copy-a.pdf");
+        let second = dir.path().join("editor-copy-b.pdf");
+        std::fs::write(&first, text_pdf(&["COPY-SOURCE-66"]))?;
+        std::fs::write(&second, text_pdf(&["PASTE-TARGET-77"]))?;
+        let mut screen = edit_screen_with(&first);
+        screen.edit.input = second.display().to_string();
+        screen.edit.open();
+        screen.edit.activate(&first.display().to_string());
+        let id = edit_target_id(&screen, "COPY-SOURCE-66")?;
+        screen.edit.selected = vec![id];
+        screen.edit.copy();
+        let first_before = snapshot(&mut screen)?;
+
+        screen.edit.activate(&second.display().to_string());
+        screen.edit.x = 20.0;
+        screen.edit.y = 100.0;
+        screen.edit.paste();
+        let second_bytes = snapshot(&mut screen)?;
+        assert!(contains_bytes(&second_bytes, "COPY-SOURCE-66"));
+        assert!(contains_bytes(&second_bytes, "PASTE-TARGET-77"));
+
+        screen.edit.activate(&first.display().to_string());
+        assert_eq!(
+            snapshot(&mut screen)?,
+            first_before,
+            "copy must not edit the source"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edit_workspace_matches_direct_domain_commands() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("editor-equivalence.pdf");
+        std::fs::write(&input, text_pdf(&["EDIT-KEEP-11;EDIT-TARGET-22"]))?;
+        let mut screen = edit_screen_with(&input);
+        let id = edit_target_id(&screen, "EDIT-TARGET-22")?;
+        screen.edit.selected = vec![id.clone()];
+        screen.edit.edit_text = "EQUIVALENT-55".to_owned();
+        screen.edit.apply_text();
+        screen.edit.dx = 12.0;
+        screen.edit.move_selected();
+        let gui_bytes = snapshot(&mut screen)?;
+
+        let mut session = mpdfu_editing::EditSession::open(&input, None)?;
+        session.apply(&mpdfu_editing::EditCommand::EditText {
+            page: 1,
+            id: id.clone(),
+            text: "EQUIVALENT-55".to_owned(),
+            style: mpdfu_editing::TextStyle::new()
+                .font(mpdfu_engine::FontRequest::new("Helvetica"))
+                .size(12.0)
+                .color([0.0, 0.0, 0.0]),
+        })?;
+        session.apply(&mpdfu_editing::EditCommand::Move {
+            page: 1,
+            ids: vec![id],
+            dx: 12.0,
+            dy: 0.0,
+        })?;
+        let domain_bytes = session.snapshot()?;
+        assert_eq!(
+            gui_bytes, domain_bytes,
+            "GUI and domain commands must be equivalent"
+        );
         Ok(())
     }
 }
