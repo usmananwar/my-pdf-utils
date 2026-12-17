@@ -261,9 +261,20 @@ impl AnnotationDraft {
 
     /// Build the engine spec. The engine performs the final validation and
     /// resolves markup anchors against real page text.
+    ///
+    /// Degenerate freehand bounds (a perfectly horizontal or vertical drag,
+    /// so a zero width or height) are inflated to the engine's documented
+    /// minimum extent so the resulting rectangle always has positive
+    /// dimensions; the sampled stroke points themselves are never changed.
     #[must_use]
     pub fn spec(&self) -> AnnotationSpec {
-        let mut spec = AnnotationSpec::new(self.tool.kind(), self.page, self.rect)
+        let rect = if self.tool == AnnotationTool::Pencil {
+            mpdfu_engine::inflate_to_minimum(self.rect, mpdfu_engine::MIN_ANNOTATION_EXTENT)
+                .unwrap_or(self.rect)
+        } else {
+            self.rect
+        };
+        let mut spec = AnnotationSpec::new(self.tool.kind(), self.page, rect)
             .with_opacity(self.opacity)
             .with_width(self.width);
         if !self.author.is_empty() {

@@ -41,8 +41,12 @@ XObject in the appearance stream.
 3. Place it either by dragging/clicking on the rendered page preview, or by
    entering the page number and X/Y/width/height in the numeric fields. The
    numeric fields are the keyboard alternative: every tool is fully usable
-   without a mouse. The preview exposes an AccessKit name, and all buttons and
-   fields are reachable by Tab.
+   without a mouse. The preview, the inventory list, the X/Y/width/height
+   geometry fields, the tool buttons, the filter fields, and the action
+   buttons expose AccessKit names, and all of them are reachable by Tab. The
+   GUI tests assert those names and roles against the headlessly generated
+   AccessKit tree; a screen-reader pass with the OS accessibility API remains
+   a manual check.
 4. Press **Add annotation**. The new annotation appears in the inventory and
    as an outline marker on the preview while it is unapplied.
 
@@ -52,6 +56,14 @@ mouse placement, the numeric fields are refreshed so they can be fine-tuned
 before committing. Freehand drags keep every sampled point, so the resulting
 `/InkList` follows the drawn path rather than a synthetic straight line.
 Lines and arrows store their actual drag endpoints in the standard `/L` array.
+
+A drag that is perfectly straight along one axis yields bounds with zero
+width or height. Those bounds are inflated symmetrically to a minimum extent
+of 1 point (`MIN_ANNOTATION_EXTENT`), while the sampled stroke points are
+kept exactly as drawn, so an ink annotation's `/Rect` always has positive
+dimensions and move/resize has a safe denominator. The same minimum applies
+to the engine's own freehand bounds and to the draft built from the numeric
+fields.
 
 Placement and the preview markers use a transform that honours the page's
 `/CropBox` origin and `/Rotate` value (0, 90, 180, or 270 degrees). Mouse
@@ -137,7 +149,12 @@ The inventory's move/resize controls change the annotation rectangle and scale
 all dependent geometry with it: line endpoints (`/L`), text-markup quads, ink
 strokes, polygon vertices, and the appearance stream. A rejected edit (for
 example a non-finite coordinate or an out-of-range colour) leaves the
-annotation unchanged and reports a clear error.
+annotation unchanged and reports a clear error. Editing never divides by zero:
+if an existing annotation was stored with a degenerate rectangle (zero width
+or height, or non-finite coordinates, as some producers write), the affected
+axis maps by translation instead of scaling, and every number written back to
+`/Rect`, `/InkList`, `/QuadPoints`, `/Vertices`, `/L`, and the appearance
+stream is checked to stay finite, so NaN or infinity cannot reach the file.
 
 ## Limitations
 
