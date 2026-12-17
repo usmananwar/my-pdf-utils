@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/scan-result.json",
+  "title": "mpdfu scan result",
+  "description": "The `result` object of the JSON envelope for `scan`. The `scan` member is the shared controller outcome: devices, capture settings actually used, per-page geometry and warnings. Dry-run results plan an output without contacting a scanner.",
+  "type": "object",
+  "required": ["output", "scan"],
+  "additionalProperties": true,
+  "properties": {
+    "output": { "type": "string" },
+    "dry_run": { "type": "boolean" },
+    "backend": { "type": "string" },
+    "device": { "type": "string" },
+    "scan": {
+      "type": "object",
+      "required": ["devices", "backend", "device", "captured_pages", "placements", "pages", "ocr", "warnings"],
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "backend"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "backend": { "type": "string" }
+            }
+          }
+        },
+        "backend": { "type": "string" },
+        "device": { "type": "string" },
+        "captured_pages": { "type": "array", "items": { "type": "string" } },
+        "placements": { "type": "array" },
+        "pages": { "type": "integer", "minimum": 0 },
+        "ocr": { "type": "boolean" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

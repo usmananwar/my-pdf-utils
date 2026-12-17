@@ -11,8 +11,10 @@ clear "not implemented yet" message. The pages verbs (`inspect`,
 (`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`), the
 editing size/quality verbs (`compress`, `redact`), the forms verb (`form`),
 and the security verbs (`encrypt`, `decrypt`, `permissions`, `sign`,
-`verify`, `clear`), and the OCR verbs (`ocr`, `langpack`) are implemented in
-this build; the remaining verbs are registered stubs.
+`verify`, `clear`), the OCR verbs (`ocr`, `langpack`), and the Create verbs
+(`image2pdf`, `scan`) are implemented in this build; the remaining verbs are
+registered stubs. See [../../docs/create.md](../../docs/create.md) for image
+layout, scanner backends, OCR-assisted creation and examples.
 
 ## Usage
 
@@ -42,7 +44,8 @@ envelope to stdout.
 | Command | Domain | Status |
 | --- | --- | --- |
 | `inspect`, `merge`, `split`, `extract`, `rotate`, `mix` | pages | implemented |
-| `image2pdf`, `scan`, `convert` | conversion | not yet |
+| `image2pdf`, `scan` | conversion | implemented |
+| `convert` | conversion | not yet |
 | `ocr`, `langpack` | ocr | implemented |
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
 | `compress`, `redact` | editing | implemented |
@@ -636,7 +639,10 @@ Fields:
   for `redact` by [`schemas/redact-result.json`](schemas/redact-result.json),
   and for `ocr`/`langpack` by
   [`schemas/ocr-result.json`](schemas/ocr-result.json) /
-  [`schemas/langpack-result.json`](schemas/langpack-result.json).
+  [`schemas/langpack-result.json`](schemas/langpack-result.json), for
+  `image2pdf` by
+  [`schemas/image2pdf-result.json`](schemas/image2pdf-result.json), and for
+  `scan` by [`schemas/scan-result.json`](schemas/scan-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`. A handler that finishes its work but reports

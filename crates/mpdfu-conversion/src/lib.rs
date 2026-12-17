@@ -8,15 +8,37 @@
 
 /// Domain-owned CLI handlers for the conversion verbs.
 pub mod cli;
+/// Image-to-PDF creation: decoding, layout, PDF build and OCR integration.
+pub mod image2pdf;
+/// Local OCR step supplied by a frontend (subprocess to the `ocr` verb).
+pub mod ocr_hook;
 /// Headless virtual-printer job handling (`mpdfu-printer` helper).
 pub mod printer;
+/// Scanner capture controller shared by the CLI and GUI.
+pub mod scan;
+/// Scanner backend trait, platform adapters and deterministic mock.
+pub mod scanner;
 
-pub use cli::HANDLERS;
+pub use cli::{HANDLERS, parse_image_args, plan_scan_output};
+pub use image2pdf::{
+    BuiltImagePdf, FitMode, Image2PdfForm, Image2PdfOutcome, Image2PdfTask, ImageLayout, NoOcr,
+    OcrAssistant, OcrRequest, OcrRun, OrderMode, PageOrientation, PagePlacement, PageSizeOption,
+    build_document,
+};
+pub use ocr_hook::CliOcrAssistant;
 pub use printer::{
     ColorMode, JobFormat, Orientation, PrintJobOptions, PrintScaling, PrinterPaper,
     WatchPassOutcome, collision_safe_path, default_output_dir, options_from_cups_argv,
     parse_cups_options, parse_print_options, process_job_bytes, process_job_file,
     process_job_reader, process_watch_dir_once, process_watch_file, sanitize_stem,
+};
+pub use scan::{BuiltScan, ScanForm, ScanOutcome, ScanTask, run_scan, run_scan_with_default_ocr};
+pub use scanner::{
+    CaptureObserver, CapturePreferences, CaptureSettings, DuplexMode, ImageCaptureBackend,
+    MockBackend, NoopCaptureObserver, SaneBackend, ScanColorMode, ScannerBackend,
+    ScannerCapabilities, ScannerDevice, WiaBackend, absent_backend_message, backend_by_id,
+    default_backend_id, load_preferences, load_preferences_from_env, platform_backends,
+    save_preferences, save_preferences_to_env,
 };
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
