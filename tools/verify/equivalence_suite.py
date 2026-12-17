@@ -127,6 +127,13 @@ TEST_SPECS: list[dict[str, Any]] = [
         "family": "global-options",
         "note": "GUI screen context agrees with CLI global option mapping",
     },
+    {
+        "name": "edit_workspace_matches_direct_domain_commands",
+        "package": "mpdfu-gui",
+        "representative": "edit",
+        "family": "edit",
+        "note": "GUI Edit workspace commands and direct EditSession commands produce byte-identical saved PDFs",
+    },
 ]
 
 FAMILY_VERBS: dict[str, set[str]] = {
@@ -139,6 +146,8 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "conversion": {"image2pdf"},
     "ocr": {"ocr", "langpack"},
     "global-options": set(),
+    # Editing is interactive/GUI-only: no CLI verb claims this family.
+    "edit": set(),
 }
 
 

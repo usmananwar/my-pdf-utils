@@ -78,6 +78,9 @@ mod annotations;
 mod compress;
 mod content_ops;
 pub mod document;
+/// Additive in-place page-layout editing APIs: object inspection, surgical
+/// content-stream edits, page geometry, font embedding, and image extraction.
+pub mod editing;
 pub mod model;
 mod redact;
 pub mod render;
@@ -108,6 +111,12 @@ pub use content_ops::{
     StandardFont, TextOverlay, TextPlacement, TextPreset, estimated_text_width,
 };
 pub use document::{Document, MAX_INPUT_BYTES};
+pub use editing::{
+    DEFAULT_FONT_FAMILY, EditTransaction, EditableKind, EditableObject, EmbeddedImage, FontCatalog,
+    FontRequest, FontResolution, FontStyle, GeometryChange, GeometryKey, GeometryValue,
+    ImageFormat, MAX_EDITABLE_PAGE_OPS, NonEditableReason, PageEditInfo, PageGeometry,
+    PageSnapshot, SystemFont,
+};
 pub use image_import::MAX_IMAGE_PIXELS;
 pub use model::{
     AcroFieldEdit, AcroFieldInfo, AcroFieldKind, AcroFormReport, AnnotationInfo,
