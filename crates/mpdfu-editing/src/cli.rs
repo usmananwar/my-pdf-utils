@@ -10,8 +10,9 @@
 //! (never printing).
 //!
 //! Implemented verbs: `watermark`, `header-footer`, `page-numbers`,
-//! `insert`, and `flatten`. `compress` and `redact` remain registered stubs
-//! that return the uniform not-implemented usage error (exit `2`).
+//! `insert`, `flatten`, `compress`, and `redact`. The two editing jobs share
+//! their executors with the GUI; this module only parses arguments and
+//! renders the resulting [`CommandOutcome`].
 
 use std::path::PathBuf;
 
@@ -63,7 +64,7 @@ pub const HANDLERS: &[VerbHandler] = &[
     VerbHandler {
         verb: "redact",
         usage: "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... \
-                [--dpi <24..600>] [--out <PATH>]",
+                [--dpi <24..600>] [--yes] [--out <PATH>]",
         handler: dispatch,
     },
     VerbHandler {

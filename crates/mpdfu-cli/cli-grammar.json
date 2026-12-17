@@ -256,7 +256,7 @@
       "about": "Permanently remove sensitive content",
       "domain": "editing",
       "implemented": true,
-      "usage_args": "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... [--dpi <24..600>] [--out <PATH>]",
+      "usage_args": "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... [--dpi <24..600>] [--yes] [--out <PATH>]",
       "verb": "redact"
     },
     {

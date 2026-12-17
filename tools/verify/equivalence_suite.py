@@ -86,6 +86,20 @@ TEST_SPECS: list[dict[str, Any]] = [
         "note": "GUI RedactForm confirmation/job vs engine removal and opaque render",
     },
     {
+        "name": "deep_scan_finds_zero_targeted_sentinels_in_every_structure",
+        "package": "mpdfu-editing",
+        "representative": "redact",
+        "family": "redact",
+        "note": "Parser deep scan: targeted sentinel absent, outside-rect text searchable",
+    },
+    {
+        "name": "absolute_rect_and_all_rotations_land_the_box_without_displacement",
+        "package": "mpdfu-editing",
+        "representative": "redact",
+        "family": "redact",
+        "note": "Absolute user-space rectangles with CropBox origin and all four rotations",
+    },
+    {
         "name": "batch_form_and_cli_are_equivalent",
         "package": "mpdfu-gui",
         "representative": "batch",

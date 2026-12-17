@@ -24,6 +24,7 @@ python tools/verify/redaction/redaction_scan.py --out <TMP_DIR> [--cli PATH] \
 | Structure | Location |
 | --- | --- |
 | Body text | Page 1, inside the target rectangle |
+| Visible text | Page 1, outside the target rectangle (expected to remain searchable) |
 | Hidden text / OCG layer | Page 1 optional-content group and `BDC`/`EMC` operators |
 | Image stream | Page 1 image `XObject`, uncompressed bytes |
 | Annotation contents | Page 1 text annotation |
@@ -35,9 +36,11 @@ python tools/verify/redaction/redaction_scan.py --out <TMP_DIR> [--cli PATH] \
 
 - The fixture itself contains the sentinel in every view (so the scan is
   not vacuous).
-- The output contains **zero** occurrences in raw bytes, object/stream
-  bodies (including Flate-decompressed streams), and extracted literal
-  text.
+- The output contains **zero** occurrences of the targeted sentinel in raw
+  bytes, object/stream bodies (including Flate-decompressed streams), and
+  extracted literal text.
+- A distinct sentinel on the same page *outside* the rectangle remains in
+  the reconstructed literal text layer (searchable).
 - The untouched page keeps its own text.
 - The output reopens as a two-page document.
 

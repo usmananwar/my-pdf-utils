@@ -2918,6 +2918,7 @@ mod tests {
         PageCountComparison, PageDimensions, PageSide, PageSizeEntry, PageStatus, PixelRect,
     };
     use mpdfu_engine::CompressionProfile;
+    use std::fmt::Write as _;
     use std::path::Path;
 
     /// Test result alias: helpers surface failures through `?` instead of
@@ -3520,10 +3521,11 @@ mod tests {
             ),
         ));
         for (index, page_id) in page_ids.iter().enumerate() {
-            let content = format!(
-                "0 0 1 rg 10 20 60 40 re f\n0 g\nBT /F1 14 Tf 20 150 Td ({}) Tj ET",
-                pages[index]
-            );
+            let mut content = String::from("0 0 1 rg 10 20 60 40 re f\n0 g\n");
+            for (line_index, line) in pages[index].split(';').enumerate() {
+                let y = 150.0 + f64::from(u32::try_from(line_index).unwrap_or(0)) * 30.0;
+                let _ = writeln!(content, "BT /F1 14 Tf 20 {y} Td ({line}) Tj ET");
+            }
             let content_id = page_id + 1;
             objects.push((
                 *page_id,
@@ -3663,9 +3665,13 @@ mod tests {
     fn redact_confirmation_removes_sentinel_and_paints_black() -> TestResult<()> {
         let dir = tempfile::tempdir()?;
         let inside = "GUI-SENTINEL-INSIDE-42";
-        let outside = "GUI-SENTINEL-KEEP-11";
+        let outside_same = "GUI-SAME-PAGE-KEEP-77";
+        let outside_other = "GUI-OTHER-PAGE-KEEP-11";
         let input = dir.path().join("gui-contract.pdf");
-        std::fs::write(&input, text_pdf(&[inside, outside]))?;
+        std::fs::write(
+            &input,
+            text_pdf(&[&format!("{inside};{outside_same}"), outside_other]),
+        )?;
         let before = std::fs::read(&input)?;
         let mut screen = screen();
         screen.mode = EditingMode::Redact;
@@ -3698,8 +3704,15 @@ mod tests {
         );
         assert!(
             output
-                .windows(outside.len())
-                .any(|w| w == outside.as_bytes())
+                .windows(outside_same.len())
+                .any(|w| w == outside_same.as_bytes()),
+            "outside-rect text on the redacted page must stay searchable"
+        );
+        assert!(
+            output
+                .windows(outside_other.len())
+                .any(|w| w == outside_other.as_bytes()),
+            "the untouched page must keep its text"
         );
         assert_eq!(std::fs::read(&input)?, before, "input must be untouched");
         let document = mpdfu_engine::Document::open(&outcome.output, None)?;

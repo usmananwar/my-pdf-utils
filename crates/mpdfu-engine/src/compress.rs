@@ -496,7 +496,40 @@ fn walk_xobjects(
     }
 }
 
-fn decoded_rgb(stream: &Stream) -> Option<(RgbImage, bool)> {
+/// Number of colour components for a supported colour space.
+///
+/// Only 8-bit `DeviceGray`, `DeviceRGB`, and `ICCBased` spaces with `N` 1 or
+/// 3 are safe to reinterpret as RGB. CMYK, indexed, separation, device-N and
+/// calibration spaces are deliberately unsupported: silently mapping them to
+/// RGB would corrupt colours.
+fn color_components(doc: &lopdf::Document, color: &Object) -> Option<u32> {
+    match color {
+        Object::Name(name) if name == b"DeviceGray" => Some(1),
+        Object::Name(name) if name == b"DeviceRGB" => Some(3),
+        Object::Name(name) if name == b"DeviceCMYK" => None,
+        Object::Array(items) => {
+            let family = items.first()?.as_name().ok()?;
+            if family != b"ICCBased" {
+                return None;
+            }
+            let profile = items.get(1)?;
+            let Object::Reference(profile_id) = profile else {
+                return None;
+            };
+            let profile_id = *profile_id;
+            let profile_stream = doc.objects.get(&profile_id)?.as_stream().ok()?;
+            let components = profile_stream.dict.get(b"N").ok()?.as_i64().ok()?;
+            if components == 1 || components == 3 {
+                u32::try_from(components).ok()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn decoded_rgb(doc: &lopdf::Document, stream: &Stream) -> Option<(RgbImage, bool)> {
     let width = stream.dict.get(b"Width").ok()?.as_i64().ok()?;
     let height = stream.dict.get(b"Height").ok()?.as_i64().ok()?;
     if width <= 0 || height <= 0 || width > 12_000 || height > 12_000 {
@@ -518,7 +551,12 @@ fn decoded_rgb(stream: &Stream) -> Option<(RgbImage, bool)> {
     if bits != 8 {
         return None;
     }
-    let filters = stream.filters().ok()?;
+    // A stream with no /Filter is legal raw image data; filters() errors on
+    // a missing key, so treat that case as an empty filter chain.
+    let filters: Vec<&[u8]> = match stream.dict.get(b"Filter") {
+        Ok(_) => stream.filters().ok()?,
+        Err(_) => Vec::new(),
+    };
     let jpeg = filters.iter().any(|name| *name == b"DCTDecode");
     let unsupported = filters
         .iter()
@@ -531,18 +569,28 @@ fn decoded_rgb(stream: &Stream) -> Option<(RgbImage, bool)> {
     } else {
         stream.get_plain_content().ok()?
     };
+    let color_value = stream.dict.get(b"ColorSpace").ok();
     let image = if jpeg {
+        // Reject CMYK/four-component JPEGs before decoding: reinterpreting
+        // those pixels as RGB would silently change the colours.
+        if let Some(color) = color_value {
+            let components = color_components(doc, color)?;
+            if components != 1 && components != 3 {
+                return None;
+            }
+        }
         let loaded = image::load_from_memory(&raw).ok()?;
-        loaded.to_rgb8()
-    } else {
-        let color = stream.dict.get(b"ColorSpace").ok()?;
-        let components = match color {
-            Object::Name(name) if name == b"DeviceRGB" => 3,
-            Object::Name(name) if name == b"DeviceGray" => 1,
-            Object::Array(_) => 3, // ICCBased with three components is the common case.
+        match loaded.color() {
+            image::ColorType::L8
+            | image::ColorType::Rgb8
+            | image::ColorType::La8
+            | image::ColorType::Rgba8 => loaded.to_rgb8(),
             _ => return None,
-        };
-        let expected = u64::from(width) * u64::from(height) * components;
+        }
+    } else {
+        let color = color_value?;
+        let components = color_components(doc, color)?;
+        let expected = u64::from(width) * u64::from(height) * u64::from(components);
         let expected = usize::try_from(expected).ok()?;
         if raw.len() < expected {
             return None;
@@ -580,11 +628,16 @@ fn reencode_image(
     else {
         return Ok(ImageAction::None);
     };
-    let Some((image, has_smask)) = decoded_rgb(&stream) else {
+    let Some((image, has_smask)) = decoded_rgb(doc, &stream) else {
         return Ok(ImageAction::Skipped(
             "an image used an unsupported codec or colour space and was left unchanged".to_owned(),
         ));
     };
+    if has_smask {
+        return Ok(ImageAction::Skipped(
+            "an image has a soft mask and was left unchanged to preserve transparency".to_owned(),
+        ));
+    }
     let (source_width, source_height) = image.dimensions();
     let (mut target_width, mut target_height) = (source_width, source_height);
     if let Some((page_width, page_height)) = page_cap {
@@ -648,7 +701,6 @@ fn reencode_image(
     if downsampled {
         action = ImageAction::Both;
     }
-    let _ = has_smask;
     Ok(action)
 }
 
