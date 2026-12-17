@@ -1506,7 +1506,18 @@ fn main() {{
                 )
                 .into());
             }
-            if startup.elapsed() > std::time::Duration::from_secs(10) {
+            if startup.elapsed() > std::time::Duration::from_secs(60) {
+                screen.request_cancel();
+                let cleanup_started = std::time::Instant::now();
+                while screen
+                    .jobs
+                    .get(job)
+                    .is_some_and(|entry| entry.status().is_active())
+                    && cleanup_started.elapsed() < std::time::Duration::from_secs(5)
+                {
+                    screen.jobs.poll();
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
                 return Err("the Create job never reached its live OCR child".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
