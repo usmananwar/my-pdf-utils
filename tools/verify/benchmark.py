@@ -66,7 +66,7 @@ PENDING_OPERATIONS = [
     ("cancel-acknowledgement", "no cancellable long-running GUI job exists yet"),
     ("ui-thread-stall", "requires an interactive GUI instrumentation harness"),
     ("ocr", "OCR verb is a stub in this build"),
-    ("conversion", "conversion verbs are stubs in this build"),
+    ("conversion", "image2pdf and scan are implemented; 'convert' remains a stub, and scanner throughput needs real hardware (manual release gate)"),
     ("batch-cadence", "batch is implemented and its per-item/second cadence is asserted by the Rust engine and batch CLI tests; this benchmark does not instrument process stderr flush timing"),
     ("session-restore", "session persistence/restore is not implemented"),
 ]
