@@ -602,7 +602,10 @@ impl ScannerBackend for SaneBackend {
         let spec = self.spec();
         let mut command = command_from_spec(&spec);
         command.arg("--version");
-        match run_bounded(&mut command, 5, None) {
+        // Process startup can be slow on hosts that launch local helper
+        // scripts through a compatibility shim; keep detection bounded but
+        // leave enough headroom before reporting a missing installation.
+        match run_bounded(&mut command, 15, None) {
             Ok(output) if output.success => Ok(()),
             Ok(output) => Err(helper_error("scanimage", &output)),
             Err(err) => Err(MpdfuError::unsupported(format!(
