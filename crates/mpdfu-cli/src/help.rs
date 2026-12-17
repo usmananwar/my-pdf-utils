@@ -98,6 +98,10 @@ pub fn root_help_text() -> String {
 
 /// Help text for one verb, or `None` when the verb is not registered.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "per-verb argument and example tables live in one visible place"
+)]
 pub fn verb_help_text(verb: &str) -> Option<String> {
     let (domain, about) = lookup_command(verb)?;
     let usage_args = all_handlers()
@@ -137,6 +141,40 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
             "  --tessdata <DIR>         Explicit local language-data directory\n",
             "  --config-dir <DIR>       Override the per-user config directory\n",
             "  --out <PATH>             Explicit output path (default: <stem>-ocr.pdf)\n",
+        ));
+    } else if verb == "image2pdf" {
+        out.push_str(concat!(
+            "  <INPUT>...                    PNG, JPEG, TIFF (multi-page), BMP or WebP images\n",
+            "  --page-size a4|letter|SIZE    Sheet size or explicit 210x297mm (default: A4)\n",
+            "  --orientation portrait|landscape  Page orientation (default: portrait)\n",
+            "  --margin <POINTS>             Uniform margin (default: 36)\n",
+            "  --fit fit|actual|crop         fit-to-page, actual-size, crop-to-content (default: fit)\n",
+            "  --actual-dpi <N>              DPI for actual-size placement (default: 300)\n",
+            "  --order name|input            Sort by filename or keep supplied order (default: name)\n",
+            "  --out <PATH>                  Explicit output path (default: <stem>-image2pdf.pdf)\n",
+            "  --base-stem <NAME>            Base name when several images are supplied\n",
+            "  --ocr                         Add a local OCR searchable text layer\n",
+            "  --ocr-lang <CODE>             OCR language codes (default: eng)\n",
+            "  --ocr-helper <PATH>           Explicit local OCR helper executable\n",
+            "  --ocr-tessdata <DIR>          Explicit local language-data directory\n",
+            "  --ocr-dpi <N>                 OCR DPI, 72..600 (default: 300)\n",
+        ));
+    } else if verb == "scan" {
+        out.push_str(concat!(
+            "  --backend sane|wia|imagecapture  Local scanner adapter (default: platform)\n",
+            "  --device <ID>                 Device id (default: first available)\n",
+            "  --dpi <N>                     Resolution (default: 300)\n",
+            "  --color color|grayscale|monochrome  Colour mode (default: color)\n",
+            "  --duplex single|long-edge|short-edge  Duplex mode (default: single)\n",
+            "  --page-size SIZE              Page size (default: a4)\n",
+            "  --multi-page / --single-page  Collect multiple pages into one PDF (default: multi)\n",
+            "  --timeout <SECONDS>           Hard helper timeout (default: 30)\n",
+            "  --max-pages <N>               Maximum pages collected (default: 20)\n",
+            "  --base-stem <NAME>            Output base name (default: scan)\n",
+            "  --list-devices                List devices for the chosen backend\n",
+            "  --list-backends               List backends and availability\n",
+            "  --save-settings               Persist these capture settings\n",
+            "  --ocr [--ocr-lang CODE ...]   Add a local OCR searchable text layer\n",
         ));
     } else if verb == "langpack" {
         out.push_str(concat!(
@@ -184,6 +222,20 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
              mpdfu ocr scan.pdf\n  \
              mpdfu ocr scan.pdf --pages 1-3 --lang eng --orientation auto --json\n  \
              mpdfu ocr photo.png --helper /local/bin/tesseract --tessdata /local/tessdata\n",
+        );
+    } else if verb == "image2pdf" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu image2pdf front.png back.jpg --page-size a4 --fit fit\n  \
+             mpdfu image2pdf scan.tiff --orientation landscape --order input --json\n  \
+             mpdfu image2pdf page.png --ocr --ocr-lang eng --helper /local/bin/helper\n",
+        );
+    } else if verb == "scan" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu scan --backend sane --list-devices\n  \
+             mpdfu scan --device scanner-1 --dpi 300 --duplex long-edge --json\n  \
+             mpdfu scan --backend wia --save-settings --ocr --ocr-lang eng\n",
         );
     } else if verb == "langpack" {
         out.push_str(
@@ -324,7 +376,12 @@ mod tests {
         assert!(
             verb_help_text("image2pdf")
                 .unwrap_or_default()
-                .contains("not implemented yet")
+                .contains("implemented in this build")
+        );
+        assert!(
+            verb_help_text("scan")
+                .unwrap_or_default()
+                .contains("implemented in this build")
         );
         assert!(verb_help_text("no-such-verb").is_none());
     }

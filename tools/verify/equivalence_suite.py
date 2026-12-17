@@ -107,6 +107,13 @@ TEST_SPECS: list[dict[str, Any]] = [
         "note": "Absolute user-space rectangles with CropBox origin and all four rotations",
     },
     {
+        "name": "gui_image_form_and_cli_args_build_equivalent_tasks",
+        "package": "mpdfu-gui",
+        "representative": "image2pdf",
+        "family": "conversion",
+        "note": "GUI Image2PdfForm and CLI flags build identical tasks and byte-equal deterministic PDFs",
+    },
+    {
         "name": "batch_form_and_cli_are_equivalent",
         "package": "mpdfu-gui",
         "representative": "batch",
@@ -129,6 +136,7 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "compress": {"compress"},
     "redact": {"redact"},
     "batch": {"batch"},
+    "conversion": {"image2pdf"},
     "ocr": {"ocr", "langpack"},
     "global-options": set(),
 }
