@@ -65,6 +65,16 @@ Screens never mutate shell state directly. They receive a `ScreenContext`
 (locale, active-document snapshot, action queue) and push `Action` values that
 the shell dispatches after the frame.
 
+## Create workspace
+
+The conversion screen (`screens/conversion.rs`) hosts Create: an image-to-PDF
+panel (ordering, page geometry, layout modes, optional local OCR, output
+safety, summary preview) and a scanner panel (backend/device, settings,
+multi-page collection, device refresh). Both run on the shared `JobManager`
+with progress and cancellation, and all visible strings come from the English
+bundle. See [docs/create.md](../../docs/create.md) for the workflow and
+limitations.
+
 ## Compare workspace
 
 The editing screen (`screens/editing.rs`) hosts the visual PDF comparison
