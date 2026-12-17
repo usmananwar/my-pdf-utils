@@ -222,6 +222,12 @@ impl CreateTempDir {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
+            // i18n-exempt: internal diagnostic, not user-visible UI copy
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|err| {
+                    MpdfuError::internal(format!("cannot create Create workspace: {err}"))
+                })?;
+            }
             std::fs::DirBuilder::new()
                 .mode(0o700)
                 .create(&path)
