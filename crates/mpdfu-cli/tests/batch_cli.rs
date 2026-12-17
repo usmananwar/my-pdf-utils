@@ -372,7 +372,7 @@ fn unsupported_stub_verb_is_a_per_item_outcome_not_a_fatal_error() -> BoxResult<
     let args = [
         "batch",
         "--operation",
-        "ocr",
+        "convert",
         "--input",
         input_text.as_ref(),
         "--arg",

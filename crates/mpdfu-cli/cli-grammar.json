@@ -204,10 +204,10 @@
       "verb": "convert"
     },
     {
-      "about": "Add a searchable text layer with OCR",
+      "about": "Add a searchable text layer with offline OCR",
       "domain": "ocr",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "<INPUT> [--pages <RANGE>] [--lang <CODE>] [--dpi <N>] [--orientation auto|on|off] [--helper <PATH>] [--tessdata <DIR>] [--out <PATH>]",
       "verb": "ocr"
     },
     {
@@ -318,8 +318,8 @@
     {
       "about": "Manage local OCR language packs",
       "domain": "ocr",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "<install|list|remove|help> [--dir <DIR>] [--lang <CODE>] [--config-dir <DIR>]",
       "verb": "langpack"
     }
   ],

@@ -11,8 +11,8 @@ clear "not implemented yet" message. The pages verbs (`inspect`,
 (`watermark`, `header-footer`, `page-numbers`, `insert`, `flatten`), the
 editing size/quality verbs (`compress`, `redact`), the forms verb (`form`),
 and the security verbs (`encrypt`, `decrypt`, `permissions`, `sign`,
-`verify`, `clear`) are implemented in this build;
-the remaining verbs are registered stubs.
+`verify`, `clear`), and the OCR verbs (`ocr`, `langpack`) are implemented in
+this build; the remaining verbs are registered stubs.
 
 ## Usage
 
@@ -43,7 +43,7 @@ envelope to stdout.
 | --- | --- | --- |
 | `inspect`, `merge`, `split`, `extract`, `rotate`, `mix` | pages | implemented |
 | `image2pdf`, `scan`, `convert` | conversion | not yet |
-| `ocr`, `langpack` | ocr | not yet |
+| `ocr`, `langpack` | ocr | implemented |
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
 | `compress`, `redact` | editing | implemented |
 | `form` | forms | implemented |
@@ -67,7 +67,7 @@ encryption status, signature presence, annotation and form-field
 inventory, outlines, embedded files, and metadata. Text mode prints
 the human report; `--json` puts the full document-info object in the
 envelope `result`. `--dry-run` is accepted and has no effect beyond a
-warning — inspection never writes files. `--out-dir`/`--overwrite`
+warning â€” inspection never writes files. `--out-dir`/`--overwrite`
 are accepted as global flags and ignored (there are no outputs).
 
 ### Page ranges
@@ -118,7 +118,7 @@ forms its own part (smallest-page slack), and the JSON result reports the
 actual byte size of every part. `--bookmark-level` starts a part at every
 bookmark of that exact level, optionally only titles matching
 `--bookmark-regex` (an invalid regex exits `2`). Parts are named
-`<stem>-split-001.pdf`, `-002`, … and every planned name is collision-checked
+`<stem>-split-001.pdf`, `-002`, â€¦ and every planned name is collision-checked
 before the first write.
 
 ### `extract`
@@ -128,8 +128,8 @@ mpdfu extract <INPUT> --pages <RANGE> [--separate] [--out <STEM>]
 ```
 
 One combined output in the given order, or with `--separate` one output per
-continuous ascending series (`1-3,7,9-11` → three files), named
-`<stem>-extract-001.pdf`, … Outlines and form fields of the selected pages
+continuous ascending series (`1-3,7,9-11` â†’ three files), named
+`<stem>-extract-001.pdf`, â€¦ Outlines and form fields of the selected pages
 are preserved and retargeted.
 
 ### `rotate`
@@ -150,7 +150,7 @@ mpdfu mix <INPUT> <INPUT>... [--pages <RANGE>]... [--reverse] [--out <STEM>]
 ```
 
 Interleaves two or more documents round-robin (page 1 of each input, then
-page 2 of each, …); shorter inputs simply stop contributing and the
+page 2 of each, â€¦); shorter inputs simply stop contributing and the
 remainder is appended in order. `--reverse` reverses each input's pages
 first. Output: `<first-input-stem>-mix.pdf` (or `<STEM>-mix.pdf`).
 
@@ -202,6 +202,43 @@ Default outputs are deterministic: `<stem>-form.pdf` for edits,
 exports. Inputs are never modified; an explicit `--out` naming the input
 is refused even with `--overwrite --yes`. The JSON `result` shape is
 described by [`schemas/form-result.json`](schemas/form-result.json).
+
+### Offline OCR: `ocr`, `langpack`
+
+OCR runs entirely locally: a separate open-source helper executable is
+invoked with an explicit argv (never a shell), and language data is read from
+a local directory. There is no download, telemetry, or network call. The
+full guide is [docs/ocr.md](../../docs/ocr.md).
+
+```
+mpdfu ocr <INPUT> [--pages <RANGE>] [--lang <CODE>]... [--dpi <N>]
+       [--orientation auto|on|off] [--deskew auto|on|off]
+       [--helper <PATH>] [--helper-sha256 <HEX>] [--tessdata <DIR>]
+       [--config-dir <DIR>] [--out <PATH>]
+mpdfu langpack install --dir <LOCAL-DIR> [--lang <CODE>]... [--config-dir <DIR>]
+mpdfu langpack list [--config-dir <DIR>]
+mpdfu langpack remove <CODE>... [--config-dir <DIR>]
+mpdfu langpack help
+```
+
+- `--pages` uses the shared 1-based range syntax. Only selected pages receive
+  a text layer; other pages' content streams are left as they were.
+- English (`eng`) works offline. Additional languages must already exist as
+  local `.traineddata` files installed with `langpack install --dir`; packs
+  are validated and copied atomically into `<config-dir>/tessdata`.
+- `--helper` / `--tessdata` (or `MPDFU_TESSERACT` / `TESSDATA_PREFIX`) select
+  a local helper and data directory for portable installs and tests. A
+  missing, unstartable or checksum-mismatched helper is a clear usage error,
+  never a silent fallback.
+- `--orientation`/`--deskew` accept `auto` (correct only significant skew),
+  `on` (always run the correction pass), and `off` (leave geometry untouched).
+- Outputs follow the naming policy (`<stem>-ocr.pdf`), are atomic, and never
+  modify the input. `--dry-run` plans the output without starting the helper.
+  Encrypted inputs use the global password sources; outputs are unencrypted
+  and warn about it.
+- The JSON `result` shape is described by
+  [`schemas/ocr-result.json`](schemas/ocr-result.json) and
+  [`schemas/langpack-result.json`](schemas/langpack-result.json).
 
 ### `batch`
 
@@ -551,8 +588,8 @@ modified.
 
 ## JSON output
 
-With `--json`, stdout contains **exactly one** JSON object — the
-envelope — and nothing else, on success and on failure. Logs,
+With `--json`, stdout contains **exactly one** JSON object â€” the
+envelope â€” and nothing else, on success and on failure. Logs,
 progress, warnings (also present in the envelope), and password
 prompts go to stderr. The envelope schema is committed as
 [`schemas/envelope.json`](schemas/envelope.json):
@@ -573,19 +610,19 @@ prompts go to stderr. The envelope schema is committed as
 
 Fields:
 
-- `schema_version` — envelope schema version (currently `1`).
-- `ok` — `true` exactly when the exit code is `0`.
-- `command` — the verb that ran, or `null` when parsing failed first.
-- `exit_code` — the process exit code (`0`–`9`, see below).
-- `inputs` / `outputs` — paths the handler used (outputs are the
+- `schema_version` â€” envelope schema version (currently `1`).
+- `ok` â€” `true` exactly when the exit code is `0`.
+- `command` â€” the verb that ran, or `null` when parsing failed first.
+- `exit_code` â€” the process exit code (`0`â€“`9`, see below).
+- `inputs` / `outputs` â€” paths the handler used (outputs are the
   planned paths in `--dry-run` mode).
-- `warnings` — non-fatal warning strings.
-- `errors` — structured error objects (empty on success):
+- `warnings` â€” non-fatal warning strings.
+- `errors` â€” structured error objects (empty on success):
   `category` (stable machine name), `exit_code`, `message` (the same
   plain-language text human mode prints), `file` (related path or
   `null`), `cause` (underlying cause or `null`), and `next_step`
   (suggested action or `null`).
-- `result` — the verb's structured result object, or `null` on
+- `result` â€” the verb's structured result object, or `null` on
   failure. For `inspect` it is the document-info object described by
   [`schemas/inspect-result.json`](schemas/inspect-result.json). For the
   Insert verbs (`watermark`, `header-footer`, `page-numbers`, `insert`,
@@ -596,7 +633,10 @@ Fields:
   the signing verbs (`sign`, `clear`) by
   [`schemas/signing-result.json`](schemas/signing-result.json), for
   `compress` by [`schemas/compress-result.json`](schemas/compress-result.json),
-  and for `redact` by [`schemas/redact-result.json`](schemas/redact-result.json).
+  for `redact` by [`schemas/redact-result.json`](schemas/redact-result.json),
+  and for `ocr`/`langpack` by
+  [`schemas/ocr-result.json`](schemas/ocr-result.json) /
+  [`schemas/langpack-result.json`](schemas/langpack-result.json).
 
 Human-readable output is the default. The process exit code always
 matches the envelope `exit_code`. A handler that finishes its work but reports
@@ -624,7 +664,7 @@ For `batch`, `result` is described by
 | `9` | internal error |
 
 Every code is produced through one central mapping from the runtime
-error taxonomy (`MpdfuError` category → exit code) and is covered by
+error taxonomy (`MpdfuError` category â†’ exit code) and is covered by
 table-driven tests. Code `1` is produced by `verify` when the check ran
 to completion and reported a negative result: at least one signature is
 invalid, untrusted, expired, revoked locally, or was modified after
@@ -632,8 +672,8 @@ signing. `verify` exits `0` only when every signature is valid and
 trusted; input, password, and corrupt-file failures keep codes
 `3`/`4`/`5`.
 
-Not-implemented verbs exit `2` (usage) in both text and JSON modes —
-a registered stub is a usage-level answer, not an internal error —
+Not-implemented verbs exit `2` (usage) in both text and JSON modes â€”
+a registered stub is a usage-level answer, not an internal error â€”
 with the message `command '<verb>' is not implemented yet in this build`.
 
 ## Passwords
@@ -646,7 +686,7 @@ wrong `--password` does not fall back to the environment):
    when the password itself starts with `-`).
 2. `MPDFU_PASSWORD` environment variable (an empty value is ignored).
 3. `--password-stdin`: the first line of stdin.
-4. Interactive prompt — only when stdin is a terminal, only after a
+4. Interactive prompt â€” only when stdin is a terminal, only after a
    handler reports that a password is required, and only once.
 
 Prompts are never shown when stdin is not a terminal, so piped or
@@ -712,6 +752,11 @@ mpdfu batch --operation rotate --input a.pdf --input b.pdf \
        --arg --angle --arg 90 --arg '{input}' --out-dir rotated --report batch.json
 mpdfu batch --operation encrypt --input-list files.txt \
        --arg --user-password open --arg '{input}' --json
+mpdfu ocr scan.pdf --pages 1-3 --lang eng --orientation auto
+mpdfu --json ocr scan.pdf --helper /local/bin/tesseract --tessdata /local/tessdata
+mpdfu langpack list
+mpdfu langpack install --dir ./language-packs --lang fra
+mpdfu langpack remove fra
 mpdfu --json merge a.pdf b.pdf
 ```
 
@@ -747,16 +792,16 @@ verbs entirely inside its own crate:
 5. Return a `CommandOutcome` on success: `inputs`, `outputs`,
    `warnings`, a one-line `summary`, the human `detail` report, and
    structured `data` (a JSON object) for `--json`. Never print to
-   stdout yourself — the frontend renders text detail or the JSON
+   stdout yourself â€” the frontend renders text detail or the JSON
    envelope from the outcome, keeping stdout clean.
 6. Return `MpdfuError` values for failures so the exit code follows
-   the table above (`usage` → 2, `input_unavailable` → 3,
-   `password_*` → 4, `unsupported` → 5, `output_collision` → 6,
-   `batch_partial_failure` → 7, `cancelled` → 8, `internal` → 9,
-   `verification_negative` → 1). Until a verb is implemented, return
+   the table above (`usage` â†’ 2, `input_unavailable` â†’ 3,
+   `password_*` â†’ 4, `unsupported` â†’ 5, `output_collision` â†’ 6,
+   `batch_partial_failure` â†’ 7, `cancelled` â†’ 8, `internal` â†’ 9,
+   `verification_negative` â†’ 1). Until a verb is implemented, return
    `mpdfu_runtime::command::not_implemented_usage(verb)` (exit `2`).
 7. Add tests in your domain crate for parsing, behaviour, and errors.
-8. Update the shared contract files in this crate — the only
+8. Update the shared contract files in this crate â€” the only
    cross-crate edits a new verb needs: set `implemented` for the verb
    in `cli-grammar.json`, add specific usage/arguments text if the
    placeholder changes, add the verb to `IMPLEMENTED_VERBS` in
