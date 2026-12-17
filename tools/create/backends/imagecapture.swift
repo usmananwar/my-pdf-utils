@@ -72,6 +72,19 @@ final class CreateScanDelegate: NSObject, ICDeviceBrowserDelegate, ICScannerDevi
         selectUnit(scanner)
     }
 
+    func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) {
+        if let error, failure == nil {
+            failure = "session close error: \(error.localizedDescription)"
+        }
+    }
+
+    func didRemove(_ device: ICDevice) {
+        if !done {
+            failure = "scanner disconnected during capture"
+            done = true
+        }
+    }
+
     /// Ask ImageCaptureCore to select the target functional unit. The
     /// `didSelect` delegate callback is the *result* of this request; without
     /// calling it configuration and `requestScan()` are unreachable.
@@ -202,7 +215,7 @@ let mode = arguments[1]
 let delegate = CreateScanDelegate()
 let browser = ICDeviceBrowser()
 browser.delegate = delegate
-browser.browsedDeviceTypeMask = [.scanner]
+browser.browsedDeviceTypeMask = ICDeviceTypeMask.scanner
 browser.start()
 RunLoop.current.run(until: Date().addingTimeInterval(2.0))
 
