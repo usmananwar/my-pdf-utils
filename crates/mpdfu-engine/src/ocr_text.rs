@@ -24,8 +24,14 @@ use crate::form_flatten::append_page_content;
 /// One recognised word placed in PDF user space.
 ///
 /// Coordinates are in points with the origin at the bottom-left of the page,
-/// matching the PDF coordinate system. `baseline_y` is the text baseline, not
-/// the top or centre of the word box.
+/// matching the PDF coordinate system. `baseline_x`/`baseline_y` is the
+/// *anchor*: the start of the baseline, i.e. its left end in the page as it
+/// is **displayed** (after the page dictionary's `/Rotate` is applied). The
+/// caller maps the word box into user space through the crop box and
+/// `/Rotate`; [`Document::add_searchable_text_layer`] then rotates the text
+/// matrix so the glyphs read horizontally in the displayed page. See
+/// [`effective_display_rotation`] and [`layer_text_basis`].
+/// `baseline_y` is the text baseline, not the top or centre of the word box.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchableWord {
     /// Recognised word (spaces and control characters are rejected).
@@ -84,6 +90,52 @@ pub struct OcrLayerSummary {
     pub glyphs_replaced: usize,
 }
 
+/// The display rotation a page's `/Rotate` value means for the invisible
+/// text layer.
+///
+/// PDF `/Rotate` is the number of degrees by which the page is rotated
+/// *clockwise* when displayed. Values are normalised into `0..360` and only
+/// the quadrant rotations `0`, `90`, `180` and `270` are honoured; any other
+/// angle is treated as "no rotation", which is exactly how the renderer
+/// rasterises such a page, so the text layer always matches the image the
+/// reader actually sees.
+#[must_use]
+pub fn effective_display_rotation(degrees: i32) -> i32 {
+    let normalized = degrees.rem_euclid(360);
+    match normalized {
+        90 | 180 | 270 => normalized,
+        _ => 0,
+    }
+}
+
+/// Text-matrix basis (`[a b c d]`) that keeps the invisible layer readable
+/// in the *displayed* orientation of a page rotated by `degrees` (see
+/// [`effective_display_rotation`]).
+///
+/// The basis maps text space onto user space: the text x-axis (the reading
+/// direction) becomes the direction that runs left-to-right in the displayed
+/// page and the text y-axis (toward the glyph tops) becomes the direction
+/// that runs toward the top of the displayed page. The translation part of
+/// the matrix is supplied by the caller's word anchor, so for a rotated page
+/// the matrix both counter-rotates the glyphs and starts them at the right
+/// user-space point:
+///
+/// | `/Rotate` | basis | text runs in user space |
+/// |-----------|-------|-------------------------|
+/// | `0`   | `1 0 0 1`    | `+x` |
+/// | `90`  | `0 1 -1 0`   | `+y` |
+/// | `180` | `-1 0 0 -1`  | `-x` |
+/// | `270` | `0 -1 1 0`   | `-y` |
+#[must_use]
+pub fn layer_text_basis(degrees: i32) -> [f64; 4] {
+    match effective_display_rotation(degrees) {
+        90 => [0.0, 1.0, -1.0, 0.0],
+        180 => [-1.0, 0.0, 0.0, -1.0],
+        270 => [0.0, -1.0, 1.0, 0.0],
+        _ => [1.0, 0.0, 0.0, 1.0],
+    }
+}
+
 fn escape_literal(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
@@ -114,6 +166,14 @@ impl Document {
     /// baseline with rendering mode `3` and is therefore searchable/copyable
     /// but invisible.
     ///
+    /// `page_rotation_degrees` is the page dictionary's `/Rotate` value (as
+    /// reported by [`crate::PageInfo::rotation_degrees`]). The word anchors
+    /// are plain user-space coordinates; the emitted text matrix is rotated
+    /// with the page (see [`layer_text_basis`]) so the invisible glyphs read
+    /// horizontally and land on the ink of the page *as it is displayed*,
+    /// including for `90`/`180`/`270` degree pages and pages whose visible
+    /// box is a non-zero-origin `CropBox`.
+    ///
     /// # Errors
     /// Usage error for an out-of-range page or invalid word data; unsupported
     /// input when the page resources or content cannot be extended.
@@ -121,6 +181,7 @@ impl Document {
         &mut self,
         page_number: u32,
         words: &[SearchableWord],
+        page_rotation_degrees: i32,
     ) -> Result<OcrLayerSummary> {
         self.require_in_range(&[page_number], "searchable text layer")?;
         for word in words {
@@ -141,6 +202,7 @@ impl Document {
         }
         let page_id = self.page_object_for_ocr(page_number)?;
         let font_name = add_ocr_font(&mut self.inner, page_id)?;
+        let [basis_a, basis_b, basis_c, basis_d] = layer_text_basis(page_rotation_degrees);
         let mut snippet = String::from("q\nBT\n");
         let _ = std::fmt::Write::write_fmt(&mut snippet, format_args!("/{font_name} 1 Tf\n3 Tr\n"));
         let mut glyphs_replaced = 0usize;
@@ -161,8 +223,12 @@ impl Document {
             let _ = std::fmt::Write::write_fmt(
                 &mut snippet,
                 format_args!(
-                    "{} Tz\n1 0 0 1 {} {} Tm\n({}) Tj\n",
+                    "{} Tz\n{} {} {} {} {} {} Tm\n({}) Tj\n",
                     number_text(scale),
+                    number_text(basis_a),
+                    number_text(basis_b),
+                    number_text(basis_c),
+                    number_text(basis_d),
                     number_text(word.baseline_x),
                     number_text(word.baseline_y),
                     escape_literal(encoded.bytes.as_slice()),
@@ -342,7 +408,7 @@ fn encode_win_ansi(text: &str) -> EncodedText {
 
 #[cfg(test)]
 mod tests {
-    use super::{OcrLayerSummary, SearchableWord};
+    use super::{OcrLayerSummary, SearchableWord, effective_display_rotation, layer_text_basis};
 
     #[test]
     fn word_validation_rejects_bad_geometry_and_text() {
@@ -358,5 +424,69 @@ mod tests {
             glyphs_replaced: 0,
         };
         assert_eq!(summary.words, 1);
+    }
+
+    /// The layer's rotation handling follows `/Rotate` (clockwise degrees)
+    /// exactly: quadrant values are honoured and every other angle behaves
+    /// like no rotation, the same way the renderer rasterises the page.
+    #[test]
+    fn display_rotation_and_basis_follow_page_rotate() {
+        for (degrees, expected_rotation, basis) in [
+            (0, 0, [1.0, 0.0, 0.0, 1.0]),
+            (90, 90, [0.0, 1.0, -1.0, 0.0]),
+            (180, 180, [-1.0, 0.0, 0.0, -1.0]),
+            (270, 270, [0.0, -1.0, 1.0, 0.0]),
+            (360, 0, [1.0, 0.0, 0.0, 1.0]),
+            (450, 90, [0.0, 1.0, -1.0, 0.0]),
+            (45, 0, [1.0, 0.0, 0.0, 1.0]),
+            (-90, 270, [0.0, -1.0, 1.0, 0.0]),
+        ] {
+            assert_eq!(
+                effective_display_rotation(degrees),
+                expected_rotation,
+                "rotation {degrees}"
+            );
+            for (index, (got, want)) in layer_text_basis(degrees)
+                .iter()
+                .zip(basis.iter())
+                .enumerate()
+            {
+                assert!(
+                    (got - want).abs() < 1e-12,
+                    "basis[{index}] for {degrees}: got {got}, expected {want}"
+                );
+            }
+        }
+    }
+
+    /// The emitted text matrices carry the rotation basis and the caller's
+    /// anchor, and the layer stays searchable for every quarter turn.
+    #[test]
+    fn text_layer_emits_rotation_aware_matrices() -> Result<(), Box<dyn std::error::Error>> {
+        let pdf = crate::test_support::text_pdf(1, "hello");
+        for (rotation, basis) in [
+            (0, "1 0 0 1"),
+            (90, "0 1 -1 0"),
+            (180, "-1 0 0 -1"),
+            (270, "0 -1 1 0"),
+        ] {
+            let mut doc = crate::Document::open_from_bytes(&pdf, None)?;
+            let word = SearchableWord::new("Hello", 12.0, 34.0, 10.0, 40.0)?;
+            let summary = doc.add_searchable_text_layer(1, &[word], rotation)?;
+            assert_eq!(summary.words, 1);
+            let page_id = *doc.inner.get_pages().get(&1).ok_or("missing page")?;
+            let content =
+                String::from_utf8_lossy(&doc.inner.get_page_content(page_id)?).into_owned();
+            let matrix = content
+                .lines()
+                .find(|line| line.ends_with(" Tm"))
+                .ok_or("no text matrix was written")?;
+            assert!(
+                matrix.contains(&format!("{basis} 12 34 Tm")),
+                "rotation {rotation}: unexpected matrix '{matrix}'"
+            );
+            assert!(doc.page_has_text(1)?, "rotation {rotation}: layer lost");
+        }
+        Ok(())
     }
 }

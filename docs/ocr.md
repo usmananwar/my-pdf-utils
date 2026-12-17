@@ -31,7 +31,9 @@ The tessdata directory comes from `--tessdata`, `TESSDATA_PREFIX`, the
 installed language-pack store (`<config-dir>/tessdata`), a `tessdata`
 directory next to the helper, or a standard system location. When the
 requested languages live in more than one of those places, the run stages a
-merged read-only view for the helper and removes it afterwards. At first use
+merged copy of the data in a private temporary directory for the helper and
+deletes that directory when the run ends; the staged copy is an ordinary
+writable temporary directory created fresh for the run. At first use
 the product checks that the helper is executable (and, when
 `--helper-sha256` is supplied, that its SHA-256 matches) and that
 `eng.traineddata` has a valid header. A missing, unstartable, or tampered
@@ -94,10 +96,10 @@ error and no partial install.
 
 Installed packs are read automatically: a later `ocr --lang <CODE>` sees the
 store (through `--config-dir` or the per-user default) and, when the data
-spans directories, runs the helper against a merged read-only view that is
-deleted when the run ends. The GUI uses the same per-user store
-(`MPDFU_CONFIG_DIR` overrides it) for its pack list, install button, and
-language field.
+spans directories, runs the helper against a merged copy staged in a private
+temporary directory, which is deleted when the run ends. The GUI uses the
+same per-user store (`MPDFU_CONFIG_DIR` overrides it) for its pack list,
+install button, and language field.
 
 ## Searchable text layer
 
@@ -109,6 +111,14 @@ encoding is used, so no font program is embedded. Sampled baselines are
 checked to be within **5 pt** of the expected position. Untouched pages keep
 their original image XObject and content bytes.
 
+Page geometry is honoured end to end: word boxes come from the raster the
+renderer produces — the visible `CropBox` (or `MediaBox`) already clipped and
+already rotated by the page dictionary's `/Rotate` — and are mapped back
+through the crop origin and the clockwise `/Rotate` into user space. The
+emitted text matrix is counter-rotated with the page, so on a `90`/`180`/
+`270` degree page the invisible text still reads horizontally and lands on
+the ink of the page as it is displayed.
+
 ## Orientation and deskew
 
 `off` performs no geometric preprocessing: the image bytes stay exactly as
@@ -118,13 +128,19 @@ that cannot be read upright.
 
 `auto` and `on` first correct the page orientation in quarter turns using
 the helper's orientation detection (`osd.traineddata`; `Rotate:`/`Orientation
-in degrees:` output, applied only when the reported orientation confidence
-clears a fixed threshold so sparse text is never rotated on a guess), then
-estimate the remaining skew from the page image's
-row-ink profile (the angle whose rotated projection has the sharpest text
-rows) and rotate the raster before the final recognition pass. The recognised
-word boxes are mapped back onto the untouched page image, so the invisible
-text layer still lines up with the original ink.
+in degrees:` output). A detection is applied only when its reported
+`Orientation confidence` clears the empirical cutoff of **1.5**: sparse text
+can be guessed upside-down with a confidence near 1 (observed 0.94 and 1.09
+on bogus input), while genuine detections on real pages score about 1.9 and
+higher. Detections below the cutoff — and output without a confidence line
+at all — are skipped, leaving the page uncorrected instead of rotating it on
+a guess; the cutoff is a measured heuristic, not a guarantee, so a
+low-confidence quarter turn stays uncorrected. The run then estimates the
+remaining skew from the page image's row-ink profile (the angle whose
+rotated projection has the sharpest text rows) and rotates the raster
+before the final recognition pass. The recognised word boxes are mapped back
+onto the untouched page image, so the invisible text layer still lines up
+with the original ink.
 
 Generated fixtures skewed by ±3° — built with an independent forward
 rotation and measured with an independent projection probe — show the
@@ -185,8 +201,10 @@ numeric threshold; other languages are best-effort.
 - Orientation correction needs the helper's orientation data
   (`osd.traineddata`) and handles quarter turns plus small skews (about
   ±3°); curved pages, larger rotations, and pages without detectable text
-  lines are outside its range. With `--orientation off`, a sideways page is
-  skipped rather than misread.
+  lines are outside its range. A detected quarter turn whose orientation
+  confidence is below the empirical 1.5 cutoff is skipped rather than
+  applied, so sparse text may stay uncorrected. With `--orientation off`, a
+  sideways page is skipped rather than misread.
 - `--pdf`-style output with a modified original stream is never produced:
   the image content is preserved and only a text layer is appended.
 - All processing is local; language packs install only from a local folder.
