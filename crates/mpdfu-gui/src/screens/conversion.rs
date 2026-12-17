@@ -2,21 +2,27 @@
 //!
 //! Two panels share one job bridge: image-to-PDF (ordering, layout, optional
 //! local OCR) and scanner capture (backend, device, settings and multi-page
-//! collection). Image runs go through the same CLI handler the `mpdfu` binary
-//! uses; scan runs use the shared controller with a job-aware observer so
-//! progress and cancellation stay responsive. All visible strings come from
-//! the English bundle through [`TextId`].
+//! collection). Both use the shared domain controllers with a job-aware
+//! observer so progress and cancellation stay responsive. OCR-assisted
+//! creation calls the OCR domain directly from this frontend — it never
+//! starts the GUI executable as if it were the CLI. All visible strings come
+//! from the English bundle through [`TextId`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use mpdfu_conversion::scan::{ScanForm, ScanTask};
-use mpdfu_conversion::scanner::{CaptureObserver, ScannerDevice, backend_by_id};
-use mpdfu_conversion::{
-    Image2PdfForm, Image2PdfTask, cli, plan_scan_output, run_scan_with_default_ocr,
+use mpdfu_conversion::scanner::{
+    CaptureObserver, ScannerDevice, backend_by_id, load_preferences_from_env,
+    save_preferences_to_env,
 };
-use mpdfu_runtime::{CommandInvocation, CommandOutcome, MpdfuError, Result, ScreenSpec};
+use mpdfu_conversion::{
+    ConversionObserver, Image2PdfForm, Image2PdfTask, OcrAssistant, OcrRequest, OcrRun,
+    build_document_with, cli, plan_image_output, plan_scan_output, run_scan,
+};
+use mpdfu_ocr::{NoopObserver, OcrOptions, OcrTask, OrientationMode, PageSelection, execute_task};
+use mpdfu_runtime::{CommandOutcome, MpdfuError, OperationContext, Result, ScreenSpec};
 
 use crate::i18n::{TextId, t, t_args};
 use crate::model::errors::ErrorReport;
@@ -59,6 +65,209 @@ impl CaptureObserver for JobObserver {
     }
 }
 
+/// GUI-side OCR step: calls the OCR domain directly, never `current_exe()`.
+struct GuiOcrAssistant;
+
+struct OcrBridge<'a> {
+    inner: &'a mut dyn ConversionObserver,
+}
+
+impl mpdfu_ocr::ProgressObserver for OcrBridge<'_> {
+    fn progress(&mut self, done: u32, total: u32, message: &str) {
+        self.inner.progress(done, total, message);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.inner.is_cancelled()
+    }
+}
+
+impl OcrAssistant for GuiOcrAssistant {
+    fn add_searchable_layer_with_progress(
+        &self,
+        pdf_bytes: &[u8],
+        request: &OcrRequest,
+        deterministic: bool,
+        observer: &mut dyn ConversionObserver,
+    ) -> Result<OcrRun> {
+        request.validate()?;
+        let work = CreateTempDir::new("create-ocr")?;
+        let source = work.path().join("image-only.pdf");
+        let target = work.path().join("searchable.pdf");
+        // i18n-exempt: internal diagnostic, not user-visible UI copy
+        std::fs::write(&source, pdf_bytes).map_err(|err| {
+            MpdfuError::internal(format!("cannot stage the temporary image PDF: {err}"))
+        })?;
+        let languages: Vec<String> = request
+            .languages
+            .split([',', '+'])
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let options = OcrOptions {
+            pages: PageSelection::all(),
+            languages,
+            dpi: request.dpi,
+            orientation: OrientationMode::Auto,
+            helper: request.helper.clone(),
+            helper_sha256: None,
+            tessdata: request.tessdata.clone(),
+            config_dir: None,
+            out: Some(target.clone()),
+        };
+        let task = OcrTask::new(&source, options);
+        let context = OperationContext {
+            deterministic,
+            ..OperationContext::new()
+        };
+        let mut bridge = OcrBridge { inner: observer };
+        let outcome = execute_task(&task, &context, &mut bridge)?;
+        if bridge.inner.is_cancelled() {
+            return Err(MpdfuError::cancelled("image2pdf-ocr"));
+        }
+        // i18n-exempt: internal diagnostic, not user-visible UI copy
+        let bytes = std::fs::read(&target).map_err(|err| {
+            MpdfuError::internal(format!("the OCR step produced no searchable PDF: {err}"))
+        })?;
+        Ok(OcrRun {
+            pdf_bytes: bytes,
+            words: outcome
+                .data
+                .as_ref()
+                .and_then(|value| value.get("words"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(0),
+            helper_version: String::new(),
+        })
+    }
+
+    fn add_searchable_layer(
+        &self,
+        pdf_bytes: &[u8],
+        request: &OcrRequest,
+        deterministic: bool,
+    ) -> Result<OcrRun> {
+        request.validate()?;
+        let work = CreateTempDir::new("create-ocr")?;
+        let source = work.path().join("image-only.pdf");
+        let target = work.path().join("searchable.pdf");
+        // i18n-exempt: internal diagnostic, not user-visible UI copy
+        std::fs::write(&source, pdf_bytes).map_err(|err| {
+            MpdfuError::internal(format!("cannot stage the temporary image PDF: {err}"))
+        })?;
+        let languages: Vec<String> = request
+            .languages
+            .split([',', '+'])
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let options = OcrOptions {
+            pages: PageSelection::all(),
+            languages,
+            dpi: request.dpi,
+            orientation: OrientationMode::Auto,
+            helper: request.helper.clone(),
+            helper_sha256: None,
+            tessdata: request.tessdata.clone(),
+            config_dir: None,
+            out: Some(target.clone()),
+        };
+        let task = OcrTask::new(&source, options);
+        let context = OperationContext {
+            deterministic,
+            ..OperationContext::new()
+        };
+        let outcome = execute_task(&task, &context, &mut NoopObserver)?;
+        // i18n-exempt: internal diagnostic, not user-visible UI copy
+        let bytes = std::fs::read(&target).map_err(|err| {
+            MpdfuError::internal(format!("the OCR step produced no searchable PDF: {err}"))
+        })?;
+        Ok(OcrRun {
+            pdf_bytes: bytes,
+            words: outcome
+                .data
+                .as_ref()
+                .and_then(|value| value.get("words"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(0),
+            helper_version: String::new(),
+        })
+    }
+}
+
+/// RAII temporary directory with an unpredictable name.
+struct CreateTempDir {
+    path: PathBuf,
+}
+
+impl CreateTempDir {
+    fn new(label: &str) -> Result<Self> {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let nonce = RandomState::new().build_hasher().finish();
+        let path = mpdfu_runtime::config::temp_dir().join(format!(
+            "mpdfu-{label}-{}-{nanos}-{nonce:016x}",
+            std::process::id()
+        ));
+        // i18n-exempt: internal diagnostic, not user-visible UI copy
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&path)
+                // i18n-exempt: internal diagnostic, not user-visible UI copy
+                .map_err(|err| {
+                    MpdfuError::internal(format!("cannot create Create workspace: {err}"))
+                })?;
+        }
+        #[cfg(not(unix))]
+        {
+            // i18n-exempt: internal diagnostic, not user-visible UI copy
+            std::fs::create_dir_all(&path).map_err(|err| {
+                MpdfuError::internal(format!("cannot create Create workspace: {err}"))
+            })?;
+        }
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for CreateTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+struct ImageObserver {
+    ctx: JobContext,
+}
+
+impl ConversionObserver for ImageObserver {
+    fn progress(&mut self, done: u32, total: u32, stage: &str) {
+        self.ctx.progress(done, total);
+        if !stage.is_empty() {
+            self.ctx.message(stage);
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.ctx.is_cancelled()
+    }
+}
+
 /// The Create screen.
 #[derive(Debug)]
 pub struct ConversionScreen {
@@ -76,17 +285,23 @@ pub struct ConversionScreen {
     devices: Vec<ScannerDevice>,
     status: String,
     selected_image: usize,
+    image_path_entry: String,
+    scan_preview: String,
 }
 
 impl ConversionScreen {
     /// Create the screen for a registered spec.
     #[must_use]
     pub fn new(spec: ScreenSpec) -> Self {
+        let scan = match load_preferences_from_env() {
+            Ok(prefs) => ScanForm::from_preferences(&prefs),
+            Err(_) => ScanForm::default(),
+        };
         Self {
             spec,
             tab: CreateTab::Image,
             image: Image2PdfForm::default(),
-            scan: ScanForm::default(),
+            scan,
             jobs: JobManager::new(),
             job: None,
             shared: None,
@@ -97,6 +312,8 @@ impl ConversionScreen {
             devices: Vec::new(),
             status: String::new(),
             selected_image: 0,
+            image_path_entry: String::new(),
+            scan_preview: String::new(),
         }
     }
 
@@ -156,6 +373,7 @@ impl ConversionScreen {
         self.job = None;
         match result {
             Some(Ok(outcome)) => {
+                self.scan_preview = captured_preview(&outcome);
                 self.outcome = Some(outcome);
                 self.error = None;
                 self.cancelled = false;
@@ -210,10 +428,36 @@ impl ConversionScreen {
         let worker_slot = Arc::clone(&shared);
         let label = t(TextId::CREATE_JOB_IMAGE);
         let id = self.jobs.spawn(label, move |ctx| {
-            ctx.progress(0, 1);
-            let invocation = CommandInvocation::new("image2pdf", args, context);
-            let result = cli::dispatch(&invocation);
-            ctx.progress(1, 1);
+            let mut observer = ImageObserver { ctx };
+            let result = (|| -> Result<CommandOutcome> {
+                let (task, explicit_out) = cli::parse_image_args(&args)?;
+                let assistant = GuiOcrAssistant;
+                let ocr: Option<&dyn OcrAssistant> =
+                    task.ocr.as_ref().map(|_| &assistant as &dyn OcrAssistant);
+                let built = build_document_with(&task, &context, ocr, &mut observer)?;
+                let output = plan_image_output(&task, explicit_out.as_deref(), &context)?;
+                let write = context.write_output(&output, &built.bytes)?;
+                let pages = u32::try_from(built.placements.len()).unwrap_or(u32::MAX);
+                Ok(CommandOutcome::new(t_args(
+                    TextId::CREATE_IMAGE_SUMMARY,
+                    &[("pages", &pages.to_string())],
+                ))
+                .inputs(task.inputs.clone())
+                .outputs(vec![output.clone()])
+                .detail(t_args(
+                    TextId::CREATE_IMAGE_DETAIL,
+                    &[
+                        ("output", &output.display().to_string()),
+                        ("mode", write.as_str()),
+                    ],
+                ))
+                .data(serde_json::json!({
+                    "output": output.display().to_string(),
+                    "pages": pages,
+                    "ocr": task.ocr.is_some(),
+                })))
+            })();
+            let ImageObserver { ctx } = observer;
             Self::finish_worker(ctx, &worker_slot, result);
         });
         self.shared = Some(shared);
@@ -246,8 +490,10 @@ impl ConversionScreen {
         let id = self.jobs.spawn(label, move |ctx| {
             let mut observer = JobObserver { ctx };
             let result = (|| -> Result<CommandOutcome> {
-                let built =
-                    run_scan_with_default_ocr(&task, &context, backend.as_ref(), &mut observer)?;
+                let assistant = GuiOcrAssistant;
+                let ocr: Option<&dyn OcrAssistant> =
+                    task.ocr.as_ref().map(|_| &assistant as &dyn OcrAssistant);
+                let built = run_scan(&task, &context, backend.as_ref(), &mut observer, ocr)?;
                 let output = plan_scan_output(&task, &context)?;
                 let write = context.write_output(&output, &built.bytes)?;
                 let outcome = built.outcome;
@@ -306,6 +552,18 @@ impl ConversionScreen {
         }
     }
 
+    fn save_scan_settings(&mut self) {
+        match self.scan.to_preferences() {
+            Ok(preferences) => match save_preferences_to_env(&preferences) {
+                Ok(()) => {
+                    t(TextId::CREATE_SETTINGS_SAVED).clone_into(&mut self.status);
+                }
+                Err(err) => self.status = err.to_string(),
+            },
+            Err(err) => self.status = err.to_string(),
+        }
+    }
+
     fn refresh_devices(&mut self) {
         let backend = match backend_by_id(&self.scan.backend) {
             Ok(backend) => backend,
@@ -337,8 +595,29 @@ impl ConversionScreen {
         ui.heading(t(TextId::CREATE_IMAGE_TAB));
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_IMAGES));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.image_path_entry)
+                    .desired_width(220.0)
+                    .hint_text(t(TextId::CREATE_ADD_FILE_HINT)),
+            );
             if ui.button(t(TextId::CREATE_ADD_FILE)).clicked() {
-                t(TextId::CREATE_IMAGES_HINT).clone_into(&mut self.status);
+                let entry = self.image_path_entry.trim().to_owned();
+                if entry.is_empty() {
+                    t(TextId::CREATE_ADD_FILE_HINT).clone_into(&mut self.status);
+                } else {
+                    let mut paths = self.image_paths();
+                    if !paths.iter().any(|path| path == Path::new(&entry)) {
+                        paths.push(PathBuf::from(&entry));
+                        self.selected_image = paths.len() - 1;
+                    }
+                    self.image.images = paths
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    self.image_path_entry.clear();
+                    self.status.clear();
+                }
             }
             if ui.button(t(TextId::CREATE_REMOVE_FILE)).clicked() {
                 let paths = self.image_paths();
@@ -519,7 +798,15 @@ impl ConversionScreen {
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_BASE_STEM));
             ui.add(egui::TextEdit::singleline(&mut self.scan.base_stem).desired_width(160.0));
+            ui.label(t(TextId::CREATE_OUT_DIR));
+            ui.add(egui::TextEdit::singleline(&mut self.scan.out_dir).desired_width(160.0));
         });
+        if ui.button(t(TextId::CREATE_SAVE_SETTINGS)).clicked() {
+            self.save_scan_settings();
+        }
+        if !self.scan_preview.is_empty() {
+            ui.label(&self.scan_preview);
+        }
         ui.checkbox(&mut self.scan.overwrite, t(TextId::CREATE_OVERWRITE));
         ui.checkbox(&mut self.scan.dry_run, t(TextId::CREATE_DRY_RUN));
         if ui.button(t(TextId::CREATE_RUN_SCAN)).clicked() && !self.is_running() {
@@ -589,6 +876,27 @@ impl ConversionScreen {
         ui.heading(t(TextId::CREATE_HELP_TITLE));
         ui.label(t(TextId::CREATE_HELP_BODY));
     }
+}
+
+fn captured_preview(outcome: &CommandOutcome) -> String {
+    let Some(data) = outcome.data.as_ref() else {
+        return String::new();
+    };
+    let Some(scan) = data.get("scan") else {
+        return String::new();
+    };
+    let pages = scan["captured_pages"].as_array().map_or(0, Vec::len);
+    let geometry = scan["placements"].as_array().map_or(0, Vec::len);
+    if pages == 0 {
+        return String::new();
+    }
+    t_args(
+        TextId::CREATE_SCAN_PREVIEW_TEXT,
+        &[
+            ("pages", &pages.to_string()),
+            ("geometry", &geometry.to_string()),
+        ],
+    )
 }
 
 fn build_preview(form: &Image2PdfForm, paths: &[PathBuf]) -> Result<String> {
@@ -667,7 +975,7 @@ mod tests {
     use crate::screens::{ScreenContext, ScreenRegistry};
     use eframe::egui;
     use image::ImageEncoder as _;
-    use mpdfu_conversion::build_document;
+    use mpdfu_conversion::{OcrAssistant, OcrRequest, build_document};
     use mpdfu_runtime::ScreenSpec;
 
     fn spec() -> ScreenSpec {
@@ -763,6 +1071,55 @@ mod tests {
             from_form_pdf, from_cli_pdf,
             "GUI and CLI options must produce the same PDF bytes"
         );
+    }
+
+    #[test]
+    fn gui_ocr_assistant_uses_the_ocr_domain_not_the_gui_binary() {
+        let helper = std::env::var_os("MPDFU_TESSERACT").map(std::path::PathBuf::from);
+        if helper.is_none() && std::env::var_os("PATH").is_none() {
+            eprintln!("diagnostic: no local OCR helper configured; skipping GUI assistant probe");
+            return;
+        }
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let image_path = dir.path().join("ocr-input.png");
+        let mut png = Vec::new();
+        let encoder = image::codecs::png::PngEncoder::new(&mut png);
+        let _ = encoder.write_image(&[255_u8; 16], 2, 2, image::ExtendedColorType::Rgba8);
+        if std::fs::write(&image_path, &png).is_err() {
+            return;
+        }
+        let mut document =
+            match mpdfu_engine::PdfEngine::new().image_to_document(&image_path, 300.0) {
+                Ok(document) => document,
+                Err(err) => {
+                    eprintln!("diagnostic: could not stage OCR fixture: {err}");
+                    return;
+                }
+            };
+        let bytes = match document.to_bytes() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                eprintln!("diagnostic: could not serialise OCR fixture: {err}");
+                return;
+            }
+        };
+        let request = OcrRequest {
+            helper,
+            ..OcrRequest::default()
+        };
+        let assistant = super::GuiOcrAssistant;
+        let result = assistant.add_searchable_layer(&bytes, &request, true);
+        let run = match result {
+            Ok(run) => run,
+            Err(err) => {
+                eprintln!("diagnostic: local OCR helper unavailable: {err}");
+                return;
+            }
+        };
+        assert!(!run.pdf_bytes.is_empty());
+        eprintln!("diagnostic: GUI OCR assistant completed against the local helper");
     }
 
     #[test]

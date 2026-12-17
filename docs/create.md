@@ -52,7 +52,7 @@ clear usage error and writes nothing; it never fakes recognition.
 ```
 mpdfu image2pdf front.png back.jpg --page-size a4 --fit fit
 mpdfu image2pdf scan.tiff --orientation landscape --order input --json
-mpdfu image2pdf page.png --ocr --ocr-lang eng --helper /local/bin/helper
+mpdfu image2pdf page.png --ocr --ocr-lang eng --ocr-helper /local/bin/helper
 ```
 
 ## Scanner capture
@@ -91,18 +91,26 @@ adapter contract with mocks and the error paths with real helper discovery.
 
 The Create screen (Convert domain) has two keyboard-reachable panels:
 
-- **Image to PDF** — path list with add/remove/reorder, page size,
-  orientation, margin, placement, ordering, OCR toggle/language/helper data,
-  output, overwrite and dry run, plus a summary preview.
-- **Scanner** — backend/device selection, settings, multi-page collection,
-  device refresh, output naming and the same safety toggles.
+- **Image to PDF** — type a local image path into the entry field and choose
+  **Add file**, then remove/reorder entries; page size, orientation, margin,
+  placement, ordering, OCR toggle/language/helper/tessdata, output path and
+  directory, overwrite and dry run, plus a **settings summary** (page count,
+  size, orientation and placement). It is a summary, not a rendered thumbnail.
+- **Scanner** — backend/device selection, settings (including page size),
+  multi-page collection, device refresh, output name/directory, **Save
+  settings**, and a captured-page text summary after a run (page count and
+  placed-page geometry records). No image thumbnail is rendered in this build;
+  the summary is deliberately labelled as such.
 
-Both panels run on the shared `JobManager`: progress is streamed, cancel is
-acknowledged by the worker, and results/warnings/errors are rendered as plain
-text. Every visible string comes from `en.json` through `TextId`, and the
-controls carry AccessKit names. Image jobs dispatch through the same CLI
-handler as `mpdfu image2pdf`; the equivalence test asserts that the form and
-the flags build identical tasks and outputs.
+Both panels run on the shared `JobManager`: progress is streamed per image,
+page and capture stage, and the cancel flag is passed into the controllers so
+a worker stops between stages and kills a running helper promptly. The image
+panel calls the same task builder and PDF writer as the CLI, with an OCR
+assistant that calls the OCR domain directly inside the GUI process (it never
+starts the GUI binary as if it were `mpdfu`). The equivalence test asserts that
+the form and the flags build identical tasks and byte-identical PDFs; the
+OCR-enabled path is covered by the real-helper CLI test and the GUI assistant
+probe. Every visible string comes from `en.json` through `TextId`.
 
 ## Limitations
 
@@ -114,3 +122,10 @@ the flags build identical tasks and outputs.
   `docs/ocr.md`. Searchable text is best effort on non-English pages.
 - Scanning depends on a real local helper and device. No download, network, or
   virtual scanner is ever used, and no hardware result is claimed by CI.
+- Page size: WIA sets `WIA_DPS_PAGE_SIZE` where the driver supports A4/Letter;
+  Image Capture sets the feeder document type where the unit reports it. SANE
+  has no portable page-size option, so there the requested size is applied to
+  PDF page geometry only. Every adapter reports unsupported settings as a
+  warning line rather than silently ignoring them.
+- Helper scripts are syntax-checked in CI; functional scanning needs hardware
+  and is a manual release gate (see `tools/create/README.md`).

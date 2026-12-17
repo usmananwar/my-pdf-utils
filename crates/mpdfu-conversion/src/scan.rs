@@ -102,7 +102,12 @@ pub fn run_scan(
     ocr: Option<&dyn OcrAssistant>,
 ) -> Result<BuiltScan> {
     task.validate()?;
+    if observer.is_cancelled() {
+        return Err(MpdfuError::cancelled("scan"));
+    }
+    observer.progress(0, 4, "checking scanner helper");
     backend.availability()?;
+    observer.progress(1, 4, "listing devices");
     let devices = backend.list_devices()?;
     if devices.is_empty() {
         return Err(MpdfuError::unsupported(format!(
@@ -118,6 +123,7 @@ pub fn run_scan(
             .clone(),
         None => devices[0].clone(),
     };
+    observer.progress(2, 4, "checking capabilities");
     let capabilities = backend.capabilities(&device.id)?;
     if task.settings.dpi < capabilities.min_dpi || task.settings.dpi > capabilities.max_dpi {
         return Err(MpdfuError::usage(format!(
@@ -138,13 +144,13 @@ pub fn run_scan(
     }
 
     let work = crate::scanner::unique_dir("scan-pages")?;
-    let pages = backend.acquire(&device.id, &task.settings, &work, observer)?;
+    let pages = backend.acquire(&device.id, &task.settings, work.path(), observer)?;
     if pages.is_empty() {
-        let _ = std::fs::remove_dir_all(&work);
         return Err(MpdfuError::unsupported(
             "the scanner produced no page images",
         ));
     }
+    observer.progress(3, 4, "building PDF");
 
     let page_size = PageSizeOption::parse(&task.settings.page_size)?;
     let layout = ImageLayout {
@@ -160,14 +166,8 @@ pub fn run_scan(
     image_task.layout = layout;
     image_task.ocr = task.ocr.clone();
 
-    let built: BuiltImagePdf = match build_document(&image_task, context, ocr) {
-        Ok(built) => built,
-        Err(err) => {
-            let _ = std::fs::remove_dir_all(&work);
-            return Err(err);
-        }
-    };
-    let _ = std::fs::remove_dir_all(&work);
+    let built: BuiltImagePdf = build_document(&image_task, context, ocr)?;
+    observer.progress(4, 4, "done");
 
     let mut warnings = built.warnings;
     warnings.push(format!(
@@ -285,6 +285,36 @@ impl Default for ScanForm {
 }
 
 impl ScanForm {
+    /// Build a form from persisted capture preferences.
+    #[must_use]
+    pub fn from_preferences(prefs: &crate::scanner::CapturePreferences) -> Self {
+        let settings = &prefs.settings;
+        Self {
+            backend: settings.backend.clone(),
+            device: settings.device.clone().unwrap_or_default(),
+            dpi: settings.dpi.to_string(),
+            color: settings.color.as_str().to_owned(),
+            duplex: settings.duplex.as_str().to_owned(),
+            page_size: settings.page_size.clone(),
+            multi_page: settings.multi_page,
+            timeout_secs: settings.timeout_secs.to_string(),
+            max_pages: settings.max_pages.to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// Convert the current form values into persistable preferences.
+    ///
+    /// # Errors
+    /// Usage error for malformed numeric or enum fields.
+    pub fn to_preferences(&self) -> Result<crate::scanner::CapturePreferences> {
+        let task = self.build_task()?;
+        Ok(crate::scanner::CapturePreferences {
+            settings: task.settings,
+            backend: self.backend.clone(),
+        })
+    }
+
     /// Build the shared task from the form values.
     ///
     /// # Errors

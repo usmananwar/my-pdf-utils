@@ -177,7 +177,11 @@ pub fn parse_image_args(args: &[String]) -> Result<(Image2PdfTask, Option<PathBu
     Ok((task, out))
 }
 
-fn plan_image_output(
+/// Plan the image-to-PDF output path with the runtime naming/collision policy.
+///
+/// # Errors
+/// Usage or collision errors from the runtime naming helpers.
+pub fn plan_image_output(
     task: &Image2PdfTask,
     explicit: Option<&Path>,
     context: &mpdfu_runtime::OperationContext,
@@ -282,7 +286,7 @@ pub fn handle_image2pdf(invocation: &CommandInvocation) -> Result<CommandOutcome
 }
 
 /// Parse `scan` flags on top of persisted preferences.
-fn parse_scan_args(args: &[String]) -> Result<(ScanForm, bool, bool)> {
+fn parse_scan_args(args: &[String]) -> Result<(ScanForm, bool, bool, bool)> {
     let mut prefs: CapturePreferences = load_preferences_from_env().unwrap_or_default();
     let mut form = ScanForm {
         backend: prefs.settings.backend.clone(),
@@ -346,7 +350,7 @@ fn parse_scan_args(args: &[String]) -> Result<(ScanForm, bool, bool)> {
     // Only recognized platform backends are accepted from the CLI.
     let _ = backend_by_id(&form.backend)?;
     prefs.settings = form.build_task()?.settings;
-    Ok((form, list_devices, save_settings || list_backends))
+    Ok((form, list_devices, list_backends, save_settings))
 }
 
 /// Plan the deterministic scan output path with the runtime collision policy.
@@ -377,9 +381,19 @@ pub fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
             "scan needs a choice: --list-devices, --list-backends, or capture settings such as --backend and --dpi; run 'mpdfu scan --help'",
         ));
     }
-    let (form, list_devices, list_backends) = parse_scan_args(&invocation.args)?;
+    let (form, list_devices, list_backends, save_settings) = parse_scan_args(&invocation.args)?;
     let task = form.build_task()?;
+    // Validate every option, including the page size and output collision,
+    // before contacting any helper or device.
     task.validate()?;
+    let _ = PageSizeOption::parse(&form.page_size)?;
+    let output = plan_scan_output(&task, &invocation.context)?;
+    if save_settings {
+        save_preferences_to_env(&CapturePreferences {
+            settings: task.settings.clone(),
+            backend: form.backend.clone(),
+        })?;
+    }
 
     if list_backends {
         let backends = crate::scanner::platform_backends()
@@ -394,6 +408,18 @@ pub fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
             .collect::<Vec<_>>();
         return Ok(CommandOutcome::new("listed local scanner backends")
             .data(json!({ "backends": backends, "default": form.backend })));
+    }
+
+    if invocation.context.dry_run {
+        return Ok(CommandOutcome::new("planned scan output (dry run)")
+            .outputs(vec![output.clone()])
+            .data(json!({
+                "backend": form.backend,
+                "device": form.device,
+                "output": output.display().to_string(),
+                "dry_run": true,
+                "helper_status": "not_checked",
+            })));
     }
 
     let backend = form.backend()?;
@@ -412,18 +438,6 @@ pub fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
         );
     }
 
-    let output = plan_scan_output(&task, &invocation.context)?;
-    if invocation.context.dry_run {
-        return Ok(CommandOutcome::new("planned scan output (dry run)")
-            .outputs(vec![output.clone()])
-            .data(json!({
-                "backend": form.backend,
-                "device": form.device,
-                "output": output.display().to_string(),
-                "dry_run": true,
-            })));
-    }
-
     let built = run_scan_with_default_ocr(
         &task,
         &invocation.context,
@@ -431,12 +445,6 @@ pub fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
         &mut crate::scanner::NoopCaptureObserver,
     )?;
     let write = invocation.context.write_output(&output, &built.bytes)?;
-    if invocation.args.iter().any(|arg| arg == "--save-settings") {
-        save_preferences_to_env(&CapturePreferences {
-            settings: task.settings.clone(),
-            backend: form.backend.clone(),
-        })?;
-    }
     let outcome: ScanOutcome = built.outcome;
     let mut command = CommandOutcome::new(format!("scanned {} page(s)", outcome.pages))
         .outputs(vec![output.clone()])

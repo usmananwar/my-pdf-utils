@@ -228,7 +228,7 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
             "\nExamples:\n  \
              mpdfu image2pdf front.png back.jpg --page-size a4 --fit fit\n  \
              mpdfu image2pdf scan.tiff --orientation landscape --order input --json\n  \
-             mpdfu image2pdf page.png --ocr --ocr-lang eng --helper /local/bin/helper\n",
+             mpdfu image2pdf page.png --ocr --ocr-lang eng --ocr-helper /local/bin/helper\n",
         );
     } else if verb == "scan" {
         out.push_str(
