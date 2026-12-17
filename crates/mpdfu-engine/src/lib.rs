@@ -117,7 +117,7 @@ pub use model::{
     OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize, PageTabOrder, PushButtonAction,
     RenderOptions, RenderedPage, XfaInfo,
 };
-pub use ocr_text::{OcrLayerSummary, SearchableWord};
+pub use ocr_text::{OcrLayerSummary, SearchableWord, effective_display_rotation, layer_text_basis};
 pub use redact::{
     RedactionRect, RedactionSpec, RedactionSummary, apply_permanent_whiteout, redact_document,
 };

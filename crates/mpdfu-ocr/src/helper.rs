@@ -195,7 +195,8 @@ impl Helper {
     /// language-pack store (`<config-dir>/tessdata`), a `tessdata` directory
     /// next to the helper, or a standard system location. Requested
     /// languages that only exist in the pack store are merged into a
-    /// temporary read-only view so a single helper invocation sees them all.
+    /// temporary directory (an ordinary writable staging copy, deleted when
+    /// this value is dropped) so a single helper invocation sees them all.
     ///
     /// # Errors
     /// A usage-category error with an actionable message when the helper is
