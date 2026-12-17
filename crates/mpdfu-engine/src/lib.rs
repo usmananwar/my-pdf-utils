@@ -74,9 +74,11 @@
 //!   exhaustion. Files with no readable catalog/page tree are rejected
 //!   as unsupported even when lenient parsing recovers their objects.
 
+mod compress;
 mod content_ops;
 pub mod document;
 pub mod model;
+mod redact;
 pub mod render;
 pub mod security;
 pub mod signature;
@@ -87,6 +89,10 @@ mod form_flatten;
 mod form_ops;
 mod page_ops;
 
+pub use compress::{
+    CompressionPreview, CompressionProfile, CompressionSummary, compress_document,
+    compression_preview, compression_quality_score,
+};
 pub use content_ops::{
     AnnotationFlattenOptions, AnnotationFlattenSummary, ImageColorSpace, ImageOverlay,
     LinkAnnotation, LinkBorder, LinkHighlight, MAX_OVERLAY_IMAGE_PIXELS, OverlaySummary, PdfImage,
@@ -100,6 +106,9 @@ pub use model::{
     FormFieldCollisionReport, FormFieldInfo, FormFieldRename, FormOperationSummary, NewAcroField,
     OperationSummary, OutlineEntry, PageBox, PageInfo, PageSize, PageTabOrder, PushButtonAction,
     RenderOptions, RenderedPage, XfaInfo,
+};
+pub use redact::{
+    RedactionRect, RedactionSpec, RedactionSummary, apply_permanent_whiteout, redact_document,
 };
 pub use render::{MAX_RENDER_DIMENSION, MAX_RENDER_PIXELS};
 pub use security::{EncryptionWriteOptions, Permission, PermissionSet};

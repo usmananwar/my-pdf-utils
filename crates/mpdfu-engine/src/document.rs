@@ -500,6 +500,44 @@ impl Document {
         }
     }
 
+    /// A detached clone of this document for non-mutating previews.
+    ///
+    /// The clone shares no mutation state with the source: caches start
+    /// empty and its generation restarts at zero. Preview operations can
+    /// therefore rewrite the clone freely without touching the opened
+    /// document.
+    #[must_use]
+    pub(crate) fn clone_for_preview(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            source_path: self.source_path.clone(),
+            source_bytes: self.source_bytes.clone(),
+            generation: 0,
+            serialized: Mutex::new(None),
+            render_cache: Mutex::new(None),
+            linearized_hint: self.linearized_hint,
+        }
+    }
+
+    /// Exact bytes the document would currently serialise to, without
+    /// mutating it or the cache held by rendering.
+    pub(crate) fn to_bytes_for_inspection(&self) -> Result<Vec<u8>> {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut cloned = self.inner.clone();
+            let mut bytes = Vec::new();
+            let result = cloned.save_to(&mut bytes);
+            (result, bytes)
+        }));
+        match outcome {
+            Ok((Ok(()), bytes)) => Ok(bytes),
+            Ok((Err(err), _)) => Err(MpdfuError::Io(err)),
+            Err(_) => Err(unsupported(
+                "serialising the document for inspection failed; the failure was contained"
+                    .to_owned(),
+            )),
+        }
+    }
+
     /// Serialised bytes for the renderer, cached per generation.
     ///
     /// Works on a clone of the parsed document so rendering never needs
