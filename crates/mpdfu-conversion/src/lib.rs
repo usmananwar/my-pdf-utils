@@ -19,11 +19,12 @@ pub mod scan;
 /// Scanner backend trait, platform adapters and deterministic mock.
 pub mod scanner;
 
-pub use cli::{HANDLERS, parse_image_args, plan_scan_output};
+pub use cli::{HANDLERS, parse_image_args, plan_image_output, plan_scan_output};
 pub use image2pdf::{
-    BuiltImagePdf, FitMode, Image2PdfForm, Image2PdfOutcome, Image2PdfTask, ImageLayout, NoOcr,
-    OcrAssistant, OcrRequest, OcrRun, OrderMode, PageOrientation, PagePlacement, PageSizeOption,
-    build_document,
+    BuiltImagePdf, ConversionObserver, FitMode, Image2PdfForm, Image2PdfOutcome, Image2PdfTask,
+    ImageLayout, Limits, NoOcr, NoopConversionObserver, OcrAssistant, OcrRequest, OcrRun,
+    OrderMode, PageOrientation, PagePlacement, PageSizeOption, build_document, build_document_with,
+    build_document_with_limits,
 };
 pub use ocr_hook::CliOcrAssistant;
 pub use printer::{

@@ -452,6 +452,23 @@ pub trait OcrAssistant {
         request: &OcrRequest,
         deterministic: bool,
     ) -> Result<OcrRun>;
+
+    /// Variant that receives the Create observer so long OCR runs can be
+    /// cancelled and report progress. Assistants without a native bridge use
+    /// the plain method.
+    ///
+    /// # Errors
+    /// Propagates the plain method's errors by default.
+    fn add_searchable_layer_with_progress(
+        &self,
+        pdf_bytes: &[u8],
+        request: &OcrRequest,
+        deterministic: bool,
+        observer: &mut dyn ConversionObserver,
+    ) -> Result<OcrRun> {
+        let _ = observer;
+        self.add_searchable_layer(pdf_bytes, request, deterministic)
+    }
 }
 
 /// Result of one OCR-assisted build.
@@ -469,6 +486,61 @@ pub struct OcrRun {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoOcr;
 
+/// Progress and cancellation sink for a Create job.
+pub trait ConversionObserver {
+    /// Report `done` of `total` work units at a named stage.
+    fn progress(&mut self, done: u32, total: u32, stage: &str);
+    /// Whether the caller asked the job to stop.
+    fn is_cancelled(&self) -> bool;
+}
+
+/// Observer for synchronous callers that need no progress.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopConversionObserver;
+
+impl ConversionObserver for NoopConversionObserver {
+    fn progress(&mut self, _done: u32, _total: u32, _stage: &str) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Explicit decode/accumulation limits, used by tests to prove bounds are
+/// enforced before expensive work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Maximum pages.
+    pub max_pages: u32,
+    /// Maximum summed pixels across all pages.
+    pub max_total_pixels: u64,
+    /// Maximum pixels in one image.
+    pub max_image_pixels: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_pages: MAX_PAGES,
+            max_total_pixels: MAX_TOTAL_PIXELS,
+            max_image_pixels: MAX_IMAGE_PIXELS,
+        }
+    }
+}
+
+/// Build an image PDF with a custom observer.
+///
+/// # Errors
+/// Same categories as [`build_document`], plus cancellation (exit 8) when the
+/// observer asks the job to stop.
+pub fn build_document_with(
+    task: &Image2PdfTask,
+    context: &OperationContext,
+    ocr: Option<&dyn OcrAssistant>,
+    observer: &mut dyn ConversionObserver,
+) -> Result<BuiltImagePdf> {
+    build_document_with_limits(task, context, ocr, observer, &Limits::default())
+}
+
 /// Build an image PDF, optionally handing it to an OCR assistant.
 ///
 /// # Errors
@@ -484,7 +556,36 @@ pub fn build_document(
     context: &OperationContext,
     ocr: Option<&dyn OcrAssistant>,
 ) -> Result<BuiltImagePdf> {
+    build_document_with_limits(
+        task,
+        context,
+        ocr,
+        &mut NoopConversionObserver,
+        &Limits::default(),
+    )
+}
+
+/// Core builder with explicit limits and a live observer.
+///
+/// # Errors
+/// Typed runtime errors for invalid inputs, bound violations, cancellation,
+/// OCR failures, and verification failures.
+#[allow(
+    clippy::too_many_lines,
+    clippy::single_match_else,
+    reason = "decode, place, build, verify and OCR form one linear pipeline"
+)]
+pub fn build_document_with_limits(
+    task: &Image2PdfTask,
+    context: &OperationContext,
+    ocr: Option<&dyn OcrAssistant>,
+    observer: &mut dyn ConversionObserver,
+    limits: &Limits,
+) -> Result<BuiltImagePdf> {
     task.validate()?;
+    if observer.is_cancelled() {
+        return Err(MpdfuError::cancelled("image2pdf"));
+    }
     let mut warnings = Vec::new();
     let mut ordered: Vec<PathBuf> = task.inputs.clone();
     if task.layout.order == OrderMode::FileName {
@@ -503,12 +604,25 @@ pub fn build_document(
 
     let mut decoded: Vec<DecodedImage> = Vec::with_capacity(ordered.len());
     let mut total_pixels = 0_u64;
-    for path in &ordered {
-        let pages = decode_image(path)?;
+    let total_inputs = u32::try_from(ordered.len()).unwrap_or(u32::MAX);
+    for (index, path) in ordered.iter().enumerate() {
+        if observer.is_cancelled() {
+            return Err(MpdfuError::cancelled("image2pdf"));
+        }
+        observer.progress(
+            u32::try_from(index).unwrap_or(u32::MAX),
+            total_inputs,
+            "decoding image",
+        );
+        let remaining_pages = limits
+            .max_pages
+            .saturating_sub(u32::try_from(decoded.len()).unwrap_or(u32::MAX));
+        let remaining_pixels = limits.max_total_pixels.saturating_sub(total_pixels);
+        let pages = decode_image_with_limits(path, limits, remaining_pages, remaining_pixels)?;
         for page in pages {
             let pixels = page.pixels();
             total_pixels = total_pixels.saturating_add(pixels);
-            if total_pixels > MAX_TOTAL_PIXELS {
+            if total_pixels > limits.max_total_pixels {
                 return Err(MpdfuError::unsupported(
                     "the combined images exceed the total pixel limit",
                 ));
@@ -516,9 +630,10 @@ pub fn build_document(
             decoded.push(page);
         }
     }
-    if decoded.len() > usize::try_from(MAX_PAGES).unwrap_or(usize::MAX) {
+    if decoded.len() > usize::try_from(limits.max_pages).unwrap_or(usize::MAX) {
         return Err(MpdfuError::unsupported(format!(
-            "the images produce more than {MAX_PAGES} pages"
+            "the images produce more than {} pages",
+            limits.max_pages
         )));
     }
 
@@ -536,7 +651,16 @@ pub fn build_document(
 
     let mut placements = Vec::with_capacity(decoded.len());
     let mut built_pages = Vec::with_capacity(decoded.len());
+    let total_pages = u32::try_from(decoded.len()).unwrap_or(u32::MAX);
     for (index, image) in decoded.iter().enumerate() {
+        if observer.is_cancelled() {
+            return Err(MpdfuError::cancelled("image2pdf"));
+        }
+        observer.progress(
+            u32::try_from(index).unwrap_or(u32::MAX),
+            total_pages,
+            "placing page",
+        );
         let page_number = u32::try_from(index).unwrap_or(u32::MAX);
         let crop = task.layout.fit == FitMode::CropToContent;
         let (rgba, width, height) = if crop {
@@ -610,6 +734,10 @@ pub fn build_document(
     let mut ocr_words = 0_usize;
     let mut ocr_version = String::new();
     if task.ocr.is_some() {
+        if observer.is_cancelled() {
+            return Err(MpdfuError::cancelled("image2pdf"));
+        }
+        observer.progress(0, 1, "local OCR");
         let assistant = ocr.ok_or_else(|| {
             MpdfuError::internal("an OCR request was present but no OCR assistant was supplied")
         })?;
@@ -617,11 +745,20 @@ pub fn build_document(
             .ocr
             .as_ref()
             .ok_or_else(|| MpdfuError::internal("missing OCR request"))?;
-        let run = assistant.add_searchable_layer(&final_bytes, request, context.deterministic)?;
+        let run = assistant.add_searchable_layer_with_progress(
+            &final_bytes,
+            request,
+            context.deterministic,
+            observer,
+        )?;
         verify_generated(&run.pdf_bytes, page_count, page_w, page_h)?;
+        if observer.is_cancelled() {
+            return Err(MpdfuError::cancelled("image2pdf"));
+        }
         final_bytes = run.pdf_bytes;
         ocr_words = run.words;
         ocr_version = run.helper_version;
+        observer.progress(1, 1, "local OCR done");
     }
     if !ocr_version.is_empty() {
         warnings.push(format!(
@@ -636,7 +773,12 @@ pub fn build_document(
     })
 }
 
-fn decode_image(path: &Path) -> Result<Vec<DecodedImage>> {
+fn decode_image_with_limits(
+    path: &Path,
+    limits: &Limits,
+    max_pages: u32,
+    max_pixels: u64,
+) -> Result<Vec<DecodedImage>> {
     if !path.is_file() {
         return Err(MpdfuError::input_unavailable(
             path,
@@ -651,7 +793,7 @@ fn decode_image(path: &Path) -> Result<Vec<DecodedImage>> {
         || image::guess_format(&bytes)
             .is_ok_and(|format| matches!(format, image::ImageFormat::Tiff));
     if is_tiff {
-        return decode_tiff(path, &bytes);
+        return decode_tiff_with_limits(path, &bytes, limits, max_pages, max_pixels);
     }
     let allowed = path
         .extension()
@@ -677,6 +819,17 @@ fn decode_image(path: &Path) -> Result<Vec<DecodedImage>> {
             path.display()
         )));
     }
+    // Inspect header dimensions with a throwaway decoder so the decoder used
+    // for the real decode still sees the EXIF blocks needed for orientation.
+    let header_decoder = ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|err| MpdfuError::unsupported(format!("cannot identify image: {err}")))?
+        .into_decoder()
+        .map_err(|err| MpdfuError::unsupported(format!("the image could not be decoded: {err}")))?;
+    let (width, height) = header_decoder.dimensions();
+    check_dimensions_with(width, height, limits.max_image_pixels)?;
+    drop(header_decoder);
+
     let mut decoder = ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|err| MpdfuError::unsupported(format!("cannot identify image: {err}")))?
@@ -685,29 +838,77 @@ fn decode_image(path: &Path) -> Result<Vec<DecodedImage>> {
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if pixels > max_pixels {
+        return Err(MpdfuError::unsupported(
+            "the combined images exceed the total pixel limit",
+        ));
+    }
+    if max_pages == 0 {
+        return Err(MpdfuError::unsupported(
+            "the images produce more pages than the page limit",
+        ));
+    }
     let mut image = DynamicImage::from_decoder(decoder)
         .map_err(|err| MpdfuError::unsupported(format!("the image could not be decoded: {err}")))?;
     image.apply_orientation(orientation);
-    let (width, height) = image.dimensions();
-    check_dimensions(width, height)?;
+    let (out_width, out_height) = image.dimensions();
     let rgba = image.to_rgba8().into_raw();
     Ok(vec![DecodedImage {
         source: path.to_path_buf(),
         rgba,
-        width,
-        height,
+        width: out_width,
+        height: out_height,
     }])
 }
 
-fn decode_tiff(path: &Path, bytes: &[u8]) -> Result<Vec<DecodedImage>> {
+fn decode_tiff_with_limits(
+    path: &Path,
+    bytes: &[u8],
+    limits: &Limits,
+    max_pages: u32,
+    max_pixels: u64,
+) -> Result<Vec<DecodedImage>> {
+    // First pass: inspect IFD metadata only, before decoding any page.
+    let mut inspector = tiff::decoder::Decoder::new(Cursor::new(bytes))
+        .map_err(|err| MpdfuError::unsupported(format!("TIFF decode failed: {err}")))?;
+    let mut budget = max_pixels;
+    let mut count = 0_u32;
+    loop {
+        let (width, height) = inspector
+            .dimensions()
+            .map_err(|err| MpdfuError::unsupported(format!("TIFF dimensions failed: {err}")))?;
+        check_dimensions_with(width, height, limits.max_image_pixels)?;
+        let pixels = u64::from(width).saturating_mul(u64::from(height));
+        if pixels > budget {
+            return Err(MpdfuError::unsupported(
+                "the combined images exceed the total pixel limit",
+            ));
+        }
+        budget -= pixels;
+        count = count.saturating_add(1);
+        if count > max_pages {
+            return Err(MpdfuError::unsupported(
+                "the TIFF has more pages than the page limit",
+            ));
+        }
+        if !inspector.more_images() {
+            break;
+        }
+        inspector
+            .next_image()
+            .map_err(|err| MpdfuError::unsupported(format!("TIFF next page failed: {err}")))?;
+    }
+    drop(inspector);
+
+    // Second pass: decode pages now that the bounds are known to be safe.
     let mut decoder = tiff::decoder::Decoder::new(Cursor::new(bytes))
         .map_err(|err| MpdfuError::unsupported(format!("TIFF decode failed: {err}")))?;
-    let mut pages = Vec::new();
-    loop {
+    let mut pages = Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX));
+    for _ in 0..count {
         let (width, height) = decoder
             .dimensions()
             .map_err(|err| MpdfuError::unsupported(format!("TIFF dimensions failed: {err}")))?;
-        check_dimensions(width, height)?;
         let color = decoder
             .colortype()
             .map_err(|err| MpdfuError::unsupported(format!("TIFF color type failed: {err}")))?;
@@ -737,12 +938,11 @@ fn decode_tiff(path: &Path, bytes: &[u8]) -> Result<Vec<DecodedImage>> {
             width: out_w,
             height: out_h,
         });
-        if !decoder.more_images() {
-            break;
+        if decoder.more_images() {
+            decoder
+                .next_image()
+                .map_err(|err| MpdfuError::unsupported(format!("TIFF next page failed: {err}")))?;
         }
-        decoder
-            .next_image()
-            .map_err(|err| MpdfuError::unsupported(format!("TIFF next page failed: {err}")))?;
     }
     Ok(pages)
 }
@@ -780,8 +980,9 @@ fn tiff_to_image(
     image.ok_or_else(|| MpdfuError::unsupported("the TIFF page has an invalid pixel count"))
 }
 
-fn check_dimensions(width: u32, height: u32) -> Result<()> {
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+fn check_dimensions_with(width: u32, height: u32, max_pixels: u64) -> Result<()> {
+    if width == 0 || height == 0 || u64::from(width).saturating_mul(u64::from(height)) > max_pixels
+    {
         return Err(MpdfuError::unsupported(
             "the image has invalid dimensions or exceeds the pixel limit",
         ));

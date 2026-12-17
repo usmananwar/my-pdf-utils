@@ -5,14 +5,18 @@
 //! SANE through `scanimage` (Linux), Windows Image Acquisition through a
 //! bundled PowerShell/C# script, and macOS Image Capture through a bundled
 //! Swift script. Every external process uses an explicit argv, never a shell,
-//! and is bounded by a timeout that kills a stuck helper. A deterministic
-//! [`MockBackend`] exercises the same trait on all platforms without hardware.
+//! and is bounded by a timeout that kills a stuck helper. Cooperative cancel
+//! is polled while the helper runs. All workspaces are RAII-guarded and
+//! removed on success, error, timeout, cancel, and spawn failure.
 //!
-//! Backends capture page images (PNG files in a private temp directory); the
-//! controller hands those paths to the image-to-PDF builder so a scan run and
-//! an image run use exactly the same layout, verification and naming code.
+//! The backend protocol uses `DEVICE|id|name`, `CAP|...`, `SETTING|...` and
+//! `PAGE|path` lines on stdout. Page paths may be any locally decoded image;
+//! the controller hands them to the same image-to-PDF builder used by
+//! `image2pdf`, so layout, verification and naming stay shared.
 
+use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
+use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,11 +28,18 @@ use mpdfu_runtime::config::{AppDirs, PresetStore};
 use mpdfu_runtime::{MpdfuError, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::image2pdf::PageSizeOption;
+
 static WORK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const WIA_SCRIPT: &str = include_str!("../../../tools/create/backends/wia_capture.ps1");
 const IMAGE_CAPTURE_SCRIPT: &str =
     include_str!("../../../tools/create/backends/imagecapture.swift");
+
+/// Environment override for the SANE helper command, for hermetic tests.
+/// Value is `program|arg|arg...` (default: `scanimage`). Production never sets
+/// it; it is not a user-facing fake verb.
+pub const SANE_COMMAND_ENV: &str = "MPDFU_SCANIMAGE";
 
 /// Colour mode requested from a scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -164,10 +175,11 @@ impl Default for CaptureSettings {
 }
 
 impl CaptureSettings {
-    /// Validate ranges.
+    /// Validate all option ranges and the requested page size before any
+    /// helper or device is contacted.
     ///
     /// # Errors
-    /// Usage error for an invalid DPI, timeout, or page count.
+    /// Usage error for an invalid DPI, timeout, page count, or page size.
     pub fn validate(&self) -> Result<()> {
         if !(50..=1200).contains(&self.dpi) {
             return Err(MpdfuError::usage("scan DPI must be between 50 and 1200"));
@@ -182,6 +194,7 @@ impl CaptureSettings {
                 "scan page limit must be between 1 and 100",
             ));
         }
+        let _ = PageSizeOption::parse(&self.page_size)?;
         Ok(())
     }
 }
@@ -273,7 +286,7 @@ pub trait ScannerBackend: std::fmt::Debug + Send {
     /// Typed error for an unknown device or helper failure.
     fn capabilities(&self, device_id: &str) -> Result<ScannerCapabilities>;
 
-    /// Acquire pages as PNG files inside `out_dir`.
+    /// Acquire page images inside `out_dir`, returning their paths.
     ///
     /// # Errors
     /// Typed error on cancellation, timeout, acquisition failure, or a helper
@@ -295,26 +308,87 @@ struct HelperOutput {
     stderr: String,
 }
 
-pub(crate) fn unique_dir(label: &str) -> Result<PathBuf> {
-    let seq = WORK_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path =
-        mpdfu_runtime::config::temp_dir().join(format!("{label}-{}-{seq}", std::process::id()));
-    std::fs::create_dir_all(&path).map_err(|err| {
-        MpdfuError::Io(std::io::Error::new(
-            err.kind(),
-            format!("cannot create scanner work directory: {err}"),
-        ))
-    })?;
-    Ok(path)
+/// RAII temporary workspace with an unpredictable name and user-only
+/// permissions on Unix. Removed on every path.
+pub(crate) struct TempWorkspace {
+    path: PathBuf,
 }
 
-/// Run `command` with captured output and a hard timeout.
-fn run_bounded(command: &mut Command, timeout_secs: u64) -> Result<HelperOutput> {
-    let work = unique_dir("scan-helper")?;
-    let stdout_path = work.join("stdout.log");
-    let stderr_path = work.join("stderr.log");
-    let stdout = std::fs::File::create(&stdout_path)
-        .map_err(|err| MpdfuError::internal(format!("cannot create helper stdout log: {err}")))?;
+impl TempWorkspace {
+    pub(crate) fn new(label: &str) -> Result<Self> {
+        Self::new_in(label, mpdfu_runtime::config::temp_dir().as_path())
+    }
+
+    pub(crate) fn new_in(label: &str, root: &Path) -> Result<Self> {
+        let seq = WORK_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nonce = RandomState::new().build_hasher().finish();
+        let path = root.join(format!(
+            "mpdfu-{label}-{}-{seq}-{nonce:016x}",
+            std::process::id()
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&path)
+                .map_err(|err| {
+                    MpdfuError::Io(std::io::Error::new(
+                        err.kind(),
+                        format!("cannot create scanner work directory: {err}"),
+                    ))
+                })?;
+        }
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(&path).map_err(|err| {
+            MpdfuError::Io(std::io::Error::new(
+                err.kind(),
+                format!("cannot create scanner work directory: {err}"),
+            ))
+        })?;
+        Ok(Self { path })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Backward-compatible workspace accessor used by the scan controller.
+pub(crate) fn unique_dir(label: &str) -> Result<TempWorkspace> {
+    TempWorkspace::new(label)
+}
+
+fn run_bounded(
+    command: &mut Command,
+    timeout_secs: u64,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<HelperOutput> {
+    run_bounded_with_output(command, timeout_secs, cancel, None)
+}
+
+/// Run a helper with captured logs, a hard timeout, and live cancellation.
+fn run_bounded_with_output(
+    command: &mut Command,
+    timeout_secs: u64,
+    cancel: Option<&dyn Fn() -> bool>,
+    stdout_override: Option<std::fs::File>,
+) -> Result<HelperOutput> {
+    let work = TempWorkspace::new("scan-helper")?;
+    let stdout_path = work.path().join("stdout.log");
+    let stderr_path = work.path().join("stderr.log");
+    let stdout = match stdout_override {
+        Some(file) => file,
+        None => std::fs::File::create(&stdout_path).map_err(|err| {
+            MpdfuError::internal(format!("cannot create helper stdout log: {err}"))
+        })?,
+    };
     let stderr = std::fs::File::create(&stderr_path)
         .map_err(|err| MpdfuError::internal(format!("cannot create helper stderr log: {err}")))?;
     command.stdin(Stdio::null()).stdout(stdout).stderr(stderr);
@@ -328,10 +402,17 @@ fn run_bounded(command: &mut Command, timeout_secs: u64) -> Result<HelperOutput>
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
+                if cancel.is_some_and(|is_cancelled| is_cancelled()) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(MpdfuError::Cancelled {
+                        operation: "scanner helper".to_owned(),
+                        action: "the scanner was cancelled; no output was written".to_owned(),
+                    });
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = std::fs::remove_dir_all(&work);
                     return Err(MpdfuError::Cancelled {
                         operation: "scanner helper".to_owned(),
                         action:
@@ -339,11 +420,11 @@ fn run_bounded(command: &mut Command, timeout_secs: u64) -> Result<HelperOutput>
                                 .to_owned(),
                     });
                 }
-                thread::sleep(Duration::from_millis(25));
+                thread::sleep(Duration::from_millis(20));
             }
             Err(err) => {
                 let _ = child.kill();
-                let _ = std::fs::remove_dir_all(&work);
+                let _ = child.wait();
                 return Err(MpdfuError::internal(format!(
                     "could not poll the scanner helper: {err}"
                 )));
@@ -352,7 +433,6 @@ fn run_bounded(command: &mut Command, timeout_secs: u64) -> Result<HelperOutput>
     };
     let stdout_text = std::fs::read_to_string(&stdout_path).unwrap_or_default();
     let stderr_text = std::fs::read_to_string(&stderr_path).unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&work);
     Ok(HelperOutput {
         success: status.success(),
         stdout: stdout_text,
@@ -371,6 +451,67 @@ fn helper_error(label: &str, output: &HelperOutput) -> MpdfuError {
     MpdfuError::unsupported(format!("{label} failed: {detail}"))
 }
 
+fn parse_sane_devices(text: &str) -> Vec<ScannerDevice> {
+    text.lines()
+        .filter_map(|line| {
+            let (_, rest) = line.trim().split_once('`')?;
+            let (id, _) = rest.split_once('\'')?;
+            if id.is_empty() {
+                return None;
+            }
+            Some(ScannerDevice {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                backend: "sane".to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn parse_device_lines(text: &str, backend: &str) -> Vec<ScannerDevice> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("DEVICE|"))
+        .filter_map(|rest| {
+            let mut parts = rest.splitn(2, '|');
+            let id = parts.next()?.trim();
+            let name = parts.next().unwrap_or(id).trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(ScannerDevice {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                backend: backend.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Parse `PAGE|path` lines, retaining only files inside `out_dir`.
+fn parse_page_lines(text: &str, out_dir: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("PAGE|"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_file() && path.starts_with(out_dir))
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn validated_pages(text: &str, out_dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = parse_page_lines(text, out_dir);
+    if paths.is_empty() {
+        paths = collect_pngs(out_dir)?;
+    }
+    if paths.is_empty() {
+        return Err(MpdfuError::unsupported(
+            "the scanner helper produced no page images",
+        ));
+    }
+    Ok(paths)
+}
+
 /// Which backend to use on this platform.
 #[must_use]
 pub fn default_backend_id() -> &'static str {
@@ -383,9 +524,51 @@ pub fn default_backend_id() -> &'static str {
     }
 }
 
+/// Resolve the SANE helper command from the test override or the default.
+fn sane_command_spec() -> Vec<String> {
+    let Ok(value) = std::env::var(SANE_COMMAND_ENV) else {
+        return vec!["scanimage".to_owned()];
+    };
+    if value.trim().is_empty() {
+        return vec!["scanimage".to_owned()];
+    }
+    value
+        .split('|')
+        .map(str::to_owned)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn command_from_spec(spec: &[String]) -> Command {
+    let mut command = Command::new(&spec[0]);
+    if spec.len() > 1 {
+        command.args(&spec[1..]);
+    }
+    command
+}
+
 /// SANE adapter that drives a locally installed `scanimage` CLI.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SaneBackend;
+#[derive(Debug, Default, Clone)]
+pub struct SaneBackend {
+    /// Test command override; empty means use `MPDFU_SCANIMAGE` or `scanimage`.
+    command_spec: Vec<String>,
+}
+
+impl SaneBackend {
+    /// Construct an adapter with an explicit helper command for hermetic tests.
+    #[must_use]
+    pub fn with_command(spec: Vec<String>) -> Self {
+        Self { command_spec: spec }
+    }
+
+    fn spec(&self) -> Vec<String> {
+        if self.command_spec.is_empty() {
+            sane_command_spec()
+        } else {
+            self.command_spec.clone()
+        }
+    }
+}
 
 impl ScannerBackend for SaneBackend {
     fn id(&self) -> &'static str {
@@ -397,9 +580,10 @@ impl ScannerBackend for SaneBackend {
     }
 
     fn availability(&self) -> Result<()> {
-        let mut command = Command::new("scanimage");
+        let spec = self.spec();
+        let mut command = command_from_spec(&spec);
         command.arg("--version");
-        match run_bounded(&mut command, 5) {
+        match run_bounded(&mut command, 5, None) {
             Ok(output) if output.success => Ok(()),
             Ok(output) => Err(helper_error("scanimage", &output)),
             Err(err) => Err(MpdfuError::unsupported(format!(
@@ -410,42 +594,28 @@ impl ScannerBackend for SaneBackend {
 
     fn list_devices(&self) -> Result<Vec<ScannerDevice>> {
         self.availability()?;
-        let mut command = Command::new("scanimage");
+        let spec = self.spec();
+        let mut command = command_from_spec(&spec);
         command.arg("-L");
-        let output = run_bounded(&mut command, 15)?;
+        let output = run_bounded(&mut command, 15, None)?;
         if !output.success {
             return Err(helper_error("scanimage --list-devices", &output));
         }
-        let mut devices = Vec::new();
-        for line in output.stdout.lines() {
-            let trimmed = line.trim();
-            let Some((_, rest)) = trimmed.split_once('`') else {
-                continue;
-            };
-            let Some((id, _)) = rest.split_once('\'') else {
-                continue;
-            };
-            devices.push(ScannerDevice {
-                id: id.to_owned(),
-                name: id.to_owned(),
-                backend: self.id().to_owned(),
-            });
-        }
-        Ok(devices)
+        Ok(parse_sane_devices(&output.stdout))
     }
 
     fn capabilities(&self, device_id: &str) -> Result<ScannerCapabilities> {
         self.availability()?;
-        let mut command = Command::new("scanimage");
+        let spec = self.spec();
+        let mut command = command_from_spec(&spec);
         command.arg("-A").arg("-d").arg(device_id);
-        let output = run_bounded(&mut command, 15)?;
+        let output = run_bounded(&mut command, 15, None)?;
         if !output.success {
             return Err(helper_error("scanimage capabilities", &output));
         }
         let text = format!("{}\n{}", output.stdout, output.stderr).to_ascii_lowercase();
-        let duplex = text.contains("--duplex");
         Ok(ScannerCapabilities {
-            duplex,
+            duplex: text.contains("--duplex"),
             ..ScannerCapabilities::default()
         })
     }
@@ -468,7 +638,9 @@ impl ScannerBackend for SaneBackend {
             return Err(MpdfuError::cancelled("scan"));
         }
         observer.progress(0, 1, "acquiring page");
-        let mut command = Command::new("scanimage");
+
+        let spec = self.spec();
+        let mut command = command_from_spec(&spec);
         command
             .arg("-d")
             .arg(device_id)
@@ -481,31 +653,53 @@ impl ScannerBackend for SaneBackend {
         if settings.duplex.is_duplex() {
             command.arg("--duplex");
         }
-        let single = out_dir.join("page-001.png");
-        if settings.multi_page {
+        // SANE has no portable page-size option; the requested size is
+        // applied to the PDF page geometry, not to hardware here.
+        let mut page_note = String::new();
+        let _ = writeln!(
+            page_note,
+            "SETTING|page_size={}|note=applied_to_pdf_layout",
+            settings.page_size
+        );
+
+        let output = if settings.multi_page {
             let pattern = out_dir.join("page-%03d.png");
             command
                 .arg(format!("--batch={}", pattern.display()))
                 .arg("--batch-count")
                 .arg(settings.max_pages.to_string());
+            run_bounded(
+                &mut command,
+                settings.timeout_secs,
+                Some(&|| observer.is_cancelled()),
+            )?
         } else {
-            let file = std::fs::File::create(&single).map_err(|err| {
-                MpdfuError::Io(std::io::Error::new(
-                    err.kind(),
-                    format!("cannot create page image: {err}"),
-                ))
-            })?;
-            command.stdout(file);
-        }
-        let output = run_bounded(&mut command, settings.timeout_secs)?;
+            let single = out_dir.join("page-001.png");
+            match std::fs::File::create(&single) {
+                Ok(file) => run_bounded_with_output(
+                    &mut command,
+                    settings.timeout_secs,
+                    Some(&|| observer.is_cancelled()),
+                    Some(file),
+                )?,
+                Err(err) => {
+                    return Err(MpdfuError::Io(std::io::Error::new(
+                        err.kind(),
+                        format!("cannot create page image: {err}"),
+                    )));
+                }
+            }
+        };
         if observer.is_cancelled() {
             return Err(MpdfuError::cancelled("scan"));
         }
         if !output.success {
             return Err(helper_error("scanimage acquisition", &output));
         }
+        let mut combined = output.stdout.clone();
+        combined.push_str(&page_note);
         observer.progress(1, 1, "page acquired");
-        collect_pngs(out_dir)
+        validated_pages(&combined, out_dir)
     }
 }
 
@@ -521,17 +715,27 @@ fn powershell_program() -> &'static str {
     }
 }
 
-impl WiaBackend {
-    fn stage_script(dir: &Path) -> Result<PathBuf> {
-        let path = dir.join("wia_capture.ps1");
-        std::fs::write(&path, WIA_SCRIPT).map_err(|err| {
-            MpdfuError::Io(std::io::Error::new(
-                err.kind(),
-                format!("cannot stage the local WIA helper script: {err}"),
-            ))
-        })?;
-        Ok(path)
-    }
+fn stage_script(script: &str, name: &str, dir: &Path) -> Result<PathBuf> {
+    let path = dir.join(name);
+    std::fs::write(&path, script).map_err(|err| {
+        MpdfuError::Io(std::io::Error::new(
+            err.kind(),
+            format!("cannot stage the local scanner helper script: {err}"),
+        ))
+    })?;
+    Ok(path)
+}
+
+fn powershell_command(script: &Path) -> Command {
+    let mut command = Command::new(powershell_program());
+    command
+        .arg("-NoProfile")
+        .arg("-NonInteractive")
+        .arg("-ExecutionPolicy")
+        .arg("Bypass")
+        .arg("-File")
+        .arg(script);
+    command
 }
 
 impl ScannerBackend for WiaBackend {
@@ -550,7 +754,7 @@ impl ScannerBackend for WiaBackend {
             .arg("-NonInteractive")
             .arg("-Command")
             .arg("$PSVersionTable.PSVersion.ToString()");
-        match run_bounded(&mut command, 10) {
+        match run_bounded(&mut command, 10, None) {
             Ok(output) if output.success => Ok(()),
             Ok(output) => Err(helper_error("PowerShell", &output)),
             Err(err) => Err(MpdfuError::unsupported(format!(
@@ -561,20 +765,11 @@ impl ScannerBackend for WiaBackend {
 
     fn list_devices(&self) -> Result<Vec<ScannerDevice>> {
         self.availability()?;
-        let work = unique_dir("wia-list")?;
-        let script = Self::stage_script(&work)?;
-        let mut command = Command::new(powershell_program());
-        command
-            .arg("-NoProfile")
-            .arg("-NonInteractive")
-            .arg("-ExecutionPolicy")
-            .arg("Bypass")
-            .arg("-File")
-            .arg(&script)
-            .arg("-Mode")
-            .arg("list");
-        let output = run_bounded(&mut command, 30)?;
-        let _ = std::fs::remove_dir_all(&work);
+        let work = TempWorkspace::new("wia-list")?;
+        let script = stage_script(WIA_SCRIPT, "wia_capture.ps1", work.path())?;
+        let mut command = powershell_command(&script);
+        command.arg("-Mode").arg("list");
+        let output = run_bounded(&mut command, 30, None)?;
         if !output.success {
             return Err(helper_error("WIA device list", &output));
         }
@@ -583,22 +778,15 @@ impl ScannerBackend for WiaBackend {
 
     fn capabilities(&self, device_id: &str) -> Result<ScannerCapabilities> {
         self.availability()?;
-        let work = unique_dir("wia-caps")?;
-        let script = Self::stage_script(&work)?;
-        let mut command = Command::new(powershell_program());
+        let work = TempWorkspace::new("wia-caps")?;
+        let script = stage_script(WIA_SCRIPT, "wia_capture.ps1", work.path())?;
+        let mut command = powershell_command(&script);
         command
-            .arg("-NoProfile")
-            .arg("-NonInteractive")
-            .arg("-ExecutionPolicy")
-            .arg("Bypass")
-            .arg("-File")
-            .arg(&script)
             .arg("-Mode")
             .arg("capabilities")
             .arg("-DeviceId")
             .arg(device_id);
-        let output = run_bounded(&mut command, 30)?;
-        let _ = std::fs::remove_dir_all(&work);
+        let output = run_bounded(&mut command, 30, None)?;
         if !output.success {
             return Err(helper_error("WIA capabilities", &output));
         }
@@ -626,16 +814,10 @@ impl ScannerBackend for WiaBackend {
                 format!("cannot create scan output directory: {err}"),
             ))
         })?;
-        let work = unique_dir("wia-acquire")?;
-        let script = Self::stage_script(&work)?;
-        let mut command = Command::new(powershell_program());
+        let work = TempWorkspace::new("wia-acquire")?;
+        let script = stage_script(WIA_SCRIPT, "wia_capture.ps1", work.path())?;
+        let mut command = powershell_command(&script);
         command
-            .arg("-NoProfile")
-            .arg("-NonInteractive")
-            .arg("-ExecutionPolicy")
-            .arg("Bypass")
-            .arg("-File")
-            .arg(&script)
             .arg("-Mode")
             .arg("acquire")
             .arg("-DeviceId")
@@ -648,13 +830,18 @@ impl ScannerBackend for WiaBackend {
             .arg(settings.color.as_str())
             .arg("-Duplex")
             .arg(settings.duplex.as_str())
+            .arg("-PageSize")
+            .arg(&settings.page_size)
             .arg("-MultiPage")
             .arg(settings.multi_page.to_string())
             .arg("-MaxPages")
             .arg(settings.max_pages.to_string());
         observer.progress(0, 1, "acquiring page");
-        let output = run_bounded(&mut command, settings.timeout_secs)?;
-        let _ = std::fs::remove_dir_all(&work);
+        let output = run_bounded(
+            &mut command,
+            settings.timeout_secs,
+            Some(&|| observer.is_cancelled()),
+        )?;
         if observer.is_cancelled() {
             return Err(MpdfuError::cancelled("scan"));
         }
@@ -662,7 +849,7 @@ impl ScannerBackend for WiaBackend {
             return Err(helper_error("WIA acquisition", &output));
         }
         observer.progress(1, 1, "page acquired");
-        collect_pngs(out_dir)
+        validated_pages(&output.stdout, out_dir)
     }
 }
 
@@ -672,19 +859,6 @@ impl ScannerBackend for WiaBackend {
 /// adapter reports a clear unavailable diagnostic instead of faking a scan.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ImageCaptureBackend;
-
-impl ImageCaptureBackend {
-    fn stage_script(dir: &Path) -> Result<PathBuf> {
-        let path = dir.join("imagecapture.swift");
-        std::fs::write(&path, IMAGE_CAPTURE_SCRIPT).map_err(|err| {
-            MpdfuError::Io(std::io::Error::new(
-                err.kind(),
-                format!("cannot stage the local Image Capture helper script: {err}"),
-            ))
-        })?;
-        Ok(path)
-    }
-}
 
 impl ScannerBackend for ImageCaptureBackend {
     fn id(&self) -> &'static str {
@@ -703,7 +877,7 @@ impl ScannerBackend for ImageCaptureBackend {
         }
         let mut command = Command::new("swift");
         command.arg("--version");
-        match run_bounded(&mut command, 10) {
+        match run_bounded(&mut command, 10, None) {
             Ok(output) if output.success => Ok(()),
             Ok(output) => Err(helper_error("Swift", &output)),
             Err(err) => Err(MpdfuError::unsupported(format!(
@@ -714,12 +888,11 @@ impl ScannerBackend for ImageCaptureBackend {
 
     fn list_devices(&self) -> Result<Vec<ScannerDevice>> {
         self.availability()?;
-        let work = unique_dir("imagecapture-list")?;
-        let script = Self::stage_script(&work)?;
+        let work = TempWorkspace::new("imagecapture-list")?;
+        let script = stage_script(IMAGE_CAPTURE_SCRIPT, "imagecapture.swift", work.path())?;
         let mut command = Command::new("swift");
         command.arg(&script).arg("list");
-        let output = run_bounded(&mut command, 30)?;
-        let _ = std::fs::remove_dir_all(&work);
+        let output = run_bounded(&mut command, 30, None)?;
         if !output.success {
             return Err(helper_error("Image Capture device list", &output));
         }
@@ -755,8 +928,8 @@ impl ScannerBackend for ImageCaptureBackend {
                 format!("cannot create scan output directory: {err}"),
             ))
         })?;
-        let work = unique_dir("imagecapture-acquire")?;
-        let script = Self::stage_script(&work)?;
+        let work = TempWorkspace::new("imagecapture-acquire")?;
+        let script = stage_script(IMAGE_CAPTURE_SCRIPT, "imagecapture.swift", work.path())?;
         let mut command = Command::new("swift");
         command
             .arg(&script)
@@ -764,11 +937,17 @@ impl ScannerBackend for ImageCaptureBackend {
             .arg(device_id)
             .arg(out_dir)
             .arg(settings.dpi.to_string())
+            .arg(settings.color.as_str())
+            .arg(settings.duplex.as_str())
+            .arg(&settings.page_size)
             .arg(settings.multi_page.to_string())
             .arg(settings.max_pages.to_string());
         observer.progress(0, 1, "acquiring page");
-        let output = run_bounded(&mut command, settings.timeout_secs)?;
-        let _ = std::fs::remove_dir_all(&work);
+        let output = run_bounded(
+            &mut command,
+            settings.timeout_secs,
+            Some(&|| observer.is_cancelled()),
+        )?;
         if observer.is_cancelled() {
             return Err(MpdfuError::cancelled("scan"));
         }
@@ -776,7 +955,7 @@ impl ScannerBackend for ImageCaptureBackend {
             return Err(helper_error("Image Capture acquisition", &output));
         }
         observer.progress(1, 1, "page acquired");
-        collect_pngs(out_dir)
+        validated_pages(&output.stdout, out_dir)
     }
 }
 
@@ -906,13 +1085,11 @@ fn write_mock_png(path: &Path, width: u32, height: u32, page: u32) -> Result<()>
     {
         return Err(MpdfuError::unsupported("mock page dimensions are invalid"));
     }
-    let pixels = usize::try_from(width)
-        .ok()
-        .and_then(|w| usize::try_from(height).ok().map(|h| (w, h)))
-        .ok_or_else(|| MpdfuError::internal("mock dimensions do not fit"))?;
-    let mut raw = Vec::with_capacity(pixels.0.saturating_mul(pixels.1).saturating_mul(3));
-    for y in 0..pixels.1 {
-        for x in 0..pixels.0 {
+    let width_usize = usize::try_from(width).unwrap_or(0);
+    let height_usize = usize::try_from(height).unwrap_or(0);
+    let mut raw = Vec::with_capacity(width_usize.saturating_mul(height_usize).saturating_mul(3));
+    for y in 0..height_usize {
+        for x in 0..width_usize {
             let shade =
                 u8::try_from((x * 7 + y * 3 + usize::try_from(page).unwrap_or(0) * 11) % 200)
                     .unwrap_or(0);
@@ -929,21 +1106,17 @@ fn write_mock_png(path: &Path, width: u32, height: u32, page: u32) -> Result<()>
     encoder
         .write_image(
             &raw,
-            u32::try_from(pixels.0).unwrap_or(0),
-            u32::try_from(pixels.1).unwrap_or(0),
+            u32::try_from(width_usize).unwrap_or(0),
+            u32::try_from(height_usize).unwrap_or(0),
             image::ExtendedColorType::Rgb8,
         )
         .map_err(|err| MpdfuError::internal(format!("mock PNG encoding failed: {err}")))
 }
 
-#[allow(
-    clippy::redundant_closure_for_method_calls,
-    reason = "DirEntry::path borrows the entry, so a closure reads more clearly"
-)]
 fn collect_pngs(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(MpdfuError::Io)?
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension()
@@ -952,31 +1125,7 @@ fn collect_pngs(dir: &Path) -> Result<Vec<PathBuf>> {
         })
         .collect();
     paths.sort();
-    if paths.is_empty() {
-        return Err(MpdfuError::unsupported(
-            "the scanner helper produced no page images",
-        ));
-    }
     Ok(paths)
-}
-
-fn parse_device_lines(text: &str, backend: &str) -> Vec<ScannerDevice> {
-    text.lines()
-        .filter_map(|line| line.strip_prefix("DEVICE|"))
-        .filter_map(|rest| {
-            let mut parts = rest.splitn(2, '|');
-            let id = parts.next()?.trim();
-            let name = parts.next().unwrap_or(id).trim();
-            if id.is_empty() {
-                return None;
-            }
-            Some(ScannerDevice {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                backend: backend.to_owned(),
-            })
-        })
-        .collect()
 }
 
 /// Persisted capture preferences, stored as plain JSON in the config dir.
@@ -1045,11 +1194,11 @@ pub fn save_preferences_to_env(preferences: &CapturePreferences) -> Result<()> {
     save_preferences(AppDirs::from_env().config_dir(), preferences)
 }
 
-/// Build a bounded list of all non-test backends in stable order.
+/// Build a list of all non-test backends in stable order.
 #[must_use]
 pub fn platform_backends() -> Vec<Box<dyn ScannerBackend>> {
     vec![
-        Box::new(SaneBackend),
+        Box::new(SaneBackend::default()),
         Box::new(WiaBackend),
         Box::new(ImageCaptureBackend),
     ]
@@ -1061,7 +1210,7 @@ pub fn platform_backends() -> Vec<Box<dyn ScannerBackend>> {
 /// Usage error for an unknown backend id.
 pub fn backend_by_id(id: &str) -> Result<Box<dyn ScannerBackend>> {
     match id {
-        "sane" => Ok(Box::new(SaneBackend)),
+        "sane" => Ok(Box::new(SaneBackend::default())),
         "wia" => Ok(Box::new(WiaBackend)),
         "imagecapture" => Ok(Box::new(ImageCaptureBackend)),
         other => Err(MpdfuError::usage(format!(
@@ -1080,4 +1229,39 @@ pub fn absent_backend_message() -> String {
     );
     let _ = write!(text, " Backends checked: sane, wia, imagecapture.");
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SaneBackend, TempWorkspace, command_from_spec, sane_command_spec};
+
+    #[test]
+    fn temp_workspace_is_removed_on_drop() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let Ok(work) = TempWorkspace::new_in("test", dir.path()) else {
+            return;
+        };
+        let path = work.path().to_path_buf();
+        assert!(path.is_dir());
+        drop(work);
+        assert!(!path.exists(), "RAII workspace must always be removed");
+    }
+
+    #[test]
+    fn sane_command_spec_is_explicit_argv() {
+        let spec = sane_command_spec();
+        let command = command_from_spec(&spec);
+        assert_eq!(
+            command.get_program(),
+            spec.first().map_or("", String::as_str)
+        );
+        // A test override never becomes a shell string.
+        let backend = SaneBackend::with_command(vec!["helper".to_owned(), "--flag".to_owned()]);
+        let command = command_from_spec(&backend.spec());
+        assert_eq!(command.get_program(), "helper");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, vec!["--flag"]);
+    }
 }
