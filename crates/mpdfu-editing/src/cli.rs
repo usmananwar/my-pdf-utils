@@ -15,11 +15,13 @@
 
 use std::path::PathBuf;
 
-use mpdfu_engine::{LinkHighlight, StandardFont, TextPlacement, TextPreset};
-use mpdfu_runtime::command::not_implemented_usage;
+use mpdfu_engine::{
+    CompressionProfile, LinkHighlight, RedactionRect, StandardFont, TextPlacement, TextPreset,
+};
 use mpdfu_runtime::{CommandInvocation, CommandOutcome, MpdfuError, Result, VerbHandler};
 use serde_json::json;
 
+use crate::compress::{CompressJob, NoopCompressObserver, execute_compress};
 use crate::insert::controller::{color_text, parse_color, parse_region, region_text};
 use crate::insert::model::{
     FlattenSettings, HeaderFooterSettings, InsertImageSettings, InsertJob, InsertLinkSettings,
@@ -28,13 +30,13 @@ use crate::insert::model::{
 };
 use crate::insert::ops::execute_job;
 use crate::insert::presets::InsertPresets;
+use crate::redact::{NoopRedactObserver, RedactJob, execute_redact};
 
 /// Dispatch one editing invocation to its verb handler.
 ///
 /// # Errors
-/// Usage errors for malformed arguments, the not-implemented usage error
-/// for `compress`/`redact`, and the shared runtime taxonomy for document
-/// failures.
+/// Usage errors for malformed arguments and the shared runtime taxonomy
+/// for document failures.
 pub fn dispatch(invocation: &CommandInvocation) -> Result<CommandOutcome> {
     match invocation.verb.as_str() {
         "watermark" => watermark(invocation),
@@ -42,7 +44,8 @@ pub fn dispatch(invocation: &CommandInvocation) -> Result<CommandOutcome> {
         "page-numbers" => page_numbers(invocation),
         "insert" => insert(invocation),
         "flatten" => flatten(invocation),
-        "compress" | "redact" => Err(not_implemented_usage(&invocation.verb)),
+        "compress" => compress(invocation),
+        "redact" => redact_cmd(invocation),
         other => Err(MpdfuError::usage(format!(
             "unknown command '{other}' for the editing domain"
         ))),
@@ -53,12 +56,14 @@ pub fn dispatch(invocation: &CommandInvocation) -> Result<CommandOutcome> {
 pub const HANDLERS: &[VerbHandler] = &[
     VerbHandler {
         verb: "compress",
-        usage: "[ARGS]...",
+        usage: "<INPUT> [--profile screen|ebook|printer|custom] [--dpi <N>] \
+                [--quality <1..100>] [--out <PATH>]",
         handler: dispatch,
     },
     VerbHandler {
         verb: "redact",
-        usage: "[ARGS]...",
+        usage: "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... \
+                [--dpi <24..600>] [--out <PATH>]",
         handler: dispatch,
     },
     VerbHandler {
@@ -362,6 +367,139 @@ fn run_job(
     let mut command_outcome = outcome.into_command_outcome()?;
     command_outcome.warnings.extend(extra_warnings);
     Ok(command_outcome)
+}
+
+// ---------------------------------------------------------------------------
+// compress
+// ---------------------------------------------------------------------------
+
+fn parse_quality(text: &str) -> Result<u8> {
+    text.trim()
+        .parse::<u8>()
+        .map_err(|_| usage("compress: --quality must be an integer between 10 and 100"))
+}
+
+fn parse_rect_number(text: &str, what: &str) -> Result<f64> {
+    text.trim()
+        .parse::<f64>()
+        .map_err(|_| usage(format!("redact: {what} must be a finite number in points")))
+}
+
+fn compress(invocation: &CommandInvocation) -> Result<CommandOutcome> {
+    let mut tokens = Tokens::new(&invocation.args);
+    let mut input: Option<String> = None;
+    let mut profile = CompressionProfile::Screen;
+    let mut dpi: Option<u32> = None;
+    let mut quality: Option<u8> = None;
+    let mut output: Option<PathBuf> = None;
+    while let Some(token) = tokens.next_token() {
+        if !is_flag(&token) {
+            if input.is_some() {
+                return Err(usage(
+                    "compress: exactly one input document is supported (use 'batch' for many)",
+                ));
+            }
+            input = Some(token.text.clone());
+            continue;
+        }
+        match flag_name(&token) {
+            "--profile" => {
+                profile = CompressionProfile::parse(&tokens.value(&token, "--profile")?)?;
+            }
+            "--dpi" => dpi = Some(parse_u32(&tokens.value(&token, "--dpi")?, "dpi")?),
+            "--quality" => quality = Some(parse_quality(&tokens.value(&token, "--quality")?)?),
+            "--out" => output = Some(PathBuf::from(tokens.value(&token, "--out")?)),
+            _ => return Err(unknown_option("compress", &token)),
+        }
+    }
+    let input = input.ok_or_else(|| usage("compress: an input document is required"))?;
+    if matches!(profile, CompressionProfile::Custom { .. }) {
+        let dpi = dpi.ok_or_else(|| usage("compress: custom profile requires --dpi"))?;
+        let quality =
+            quality.ok_or_else(|| usage("compress: custom profile requires --quality"))?;
+        profile = CompressionProfile::custom(dpi, quality)?;
+    } else if dpi.is_some() || quality.is_some() {
+        return Err(usage(
+            "compress: --dpi and --quality are only valid with --profile custom",
+        ));
+    }
+    let mut job = CompressJob::new(PathBuf::from(input), profile);
+    job.password = invocation.context.password_text();
+    job.output = output;
+    let mut observer = NoopCompressObserver;
+    Ok(execute_compress(&job, &invocation.context, &mut observer)?.to_command_outcome())
+}
+
+// ---------------------------------------------------------------------------
+// redact
+// ---------------------------------------------------------------------------
+
+fn redact_cmd(invocation: &CommandInvocation) -> Result<CommandOutcome> {
+    let mut tokens = Tokens::new(&invocation.args);
+    let mut input: Option<String> = None;
+    let mut rects: Vec<RedactionRect> = Vec::new();
+    let mut current_page: Option<u32> = None;
+    let mut dpi = 240.0;
+    let mut output: Option<PathBuf> = None;
+    while let Some(token) = tokens.next_token() {
+        if !is_flag(&token) {
+            if input.is_some() {
+                return Err(usage(
+                    "redact: exactly one input document is supported (use 'batch' for many)",
+                ));
+            }
+            input = Some(token.text.clone());
+            continue;
+        }
+        match flag_name(&token) {
+            "--page" => current_page = Some(parse_u32(&tokens.value(&token, "--page")?, "page")?),
+            "--dpi" => dpi = parse_f64(&tokens.value(&token, "--dpi")?, "dpi")?,
+            "--out" => output = Some(PathBuf::from(tokens.value(&token, "--out")?)),
+            "--rect" => {
+                let value = tokens.value(&token, "--rect")?;
+                let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+                let rect = match parts.len() {
+                    5 => {
+                        let page = parse_u32(parts[0], "page")?;
+                        RedactionRect::new(
+                            page,
+                            parse_rect_number(parts[1], "x")?,
+                            parse_rect_number(parts[2], "y")?,
+                            parse_rect_number(parts[3], "width")?,
+                            parse_rect_number(parts[4], "height")?,
+                        )?
+                    }
+                    4 => {
+                        let page = current_page.ok_or_else(|| {
+                            usage("redact: --page must precede a four-value --rect")
+                        })?;
+                        RedactionRect::new(
+                            page,
+                            parse_rect_number(parts[0], "x")?,
+                            parse_rect_number(parts[1], "y")?,
+                            parse_rect_number(parts[2], "width")?,
+                            parse_rect_number(parts[3], "height")?,
+                        )?
+                    }
+                    _ => {
+                        return Err(usage(
+                            "redact: --rect must be PAGE,X,Y,W,H or X,Y,W,H after --page",
+                        ));
+                    }
+                };
+                rects.push(rect);
+            }
+            _ => return Err(unknown_option("redact", &token)),
+        }
+    }
+    let input = input.ok_or_else(|| usage("redact: an input document is required"))?;
+    let mut job = RedactJob::new(PathBuf::from(input), rects);
+    job.password = invocation.context.password_text();
+    job.dpi = dpi;
+    job.output = output;
+    job.confirmed = invocation.context.yes;
+    let mut observer = NoopRedactObserver;
+    Ok(execute_redact(&job, &invocation.context, &mut observer)?.to_command_outcome())
 }
 
 // ---------------------------------------------------------------------------
@@ -940,11 +1078,25 @@ mod tests {
     }
 
     #[test]
-    fn compress_and_redact_remain_not_implemented_stubs() {
-        for verb in ["compress", "redact"] {
-            let err = dispatch_err(verb, &[]);
-            assert_eq!(err.exit_code(), 2);
-            assert!(err.to_string().contains("not implemented yet"));
+    fn compress_and_redact_validate_arguments_before_touching_files() {
+        for (verb, args) in [
+            ("compress", vec![]),
+            ("compress", vec!["a.pdf", "--profile", "poster"]),
+            ("compress", vec!["a.pdf", "--profile", "custom"]),
+            (
+                "compress",
+                vec!["a.pdf", "--profile", "ebook", "--dpi", "300"],
+            ),
+            ("compress", vec!["a.pdf", "--bogus"]),
+            ("redact", vec![]),
+            ("redact", vec!["a.pdf"]),
+            ("redact", vec!["a.pdf", "--rect", "1,2,3"]),
+            ("redact", vec!["a.pdf", "--rect", "1,2,3,4,5,6"]),
+            ("redact", vec!["a.pdf", "--rect", "2,3,4,5"]),
+            ("redact", vec!["a.pdf", "--rect", "1,2,3,4", "--bogus"]),
+        ] {
+            let err = dispatch_err(verb, &args);
+            assert_eq!(err.exit_code(), 2, "{verb} {args:?}: {err}");
         }
     }
 

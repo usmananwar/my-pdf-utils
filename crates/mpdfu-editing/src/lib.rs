@@ -12,18 +12,26 @@ pub mod cli;
 /// Visual document comparison: page rendering, difference regions,
 /// exact page-count/page-size reporting, and local report export.
 pub mod compare;
+/// Size/quality compression job shared by the CLI and GUI.
+pub mod compress;
 /// Insert tools: watermarks, headers/footers, page numbers, content
 /// insertion, presets, batch runs, and flattening.
 pub mod insert;
+/// True redaction job shared by the CLI and GUI.
+pub mod redact;
 
 pub use cli::HANDLERS;
 pub use compare::{
     CompareObserver, CompareOutcome, CompareSession, CompareTask, NoopCompareObserver,
     compare_documents,
 };
+pub use compress::{
+    CompressJob, CompressObserver, CompressOutcome, NoopCompressObserver, execute_compress,
+};
 pub use insert::{
     InsertForm, InsertJob, InsertOperation, InsertOutcome, InsertPresets, InsertTool, execute_job,
 };
+pub use redact::{NoopRedactObserver, RedactJob, RedactObserver, RedactOutcome, execute_redact};
 
 use mpdfu_runtime::{CommandSpec, DomainRegistration, Result, ScreenSpec, not_implemented};
 

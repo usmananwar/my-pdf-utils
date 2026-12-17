@@ -213,8 +213,8 @@
     {
       "about": "Compress a document with a size/quality profile",
       "domain": "editing",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "<INPUT> [--profile screen|ebook|printer|custom] [--dpi <N>] [--quality <1..100>] [--out <PATH>]",
       "verb": "compress"
     },
     {
@@ -255,8 +255,8 @@
     {
       "about": "Permanently remove sensitive content",
       "domain": "editing",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "<INPUT> (--rect PAGE,X,Y,W,H | --page <N> --rect X,Y,W,H)... [--dpi <24..600>] [--out <PATH>]",
       "verb": "redact"
     },
     {

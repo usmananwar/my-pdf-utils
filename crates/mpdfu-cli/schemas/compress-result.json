@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mpdfu-cli/schemas/compress-result.json",
+  "title": "mpdfu compress result",
+  "description": "The `result` object of the JSON envelope for `compress`. Reported sizes are computed from the exact bytes written, so `output_bytes` matches the output file byte-for-byte.",
+  "type": "object",
+  "required": [
+    "profile",
+    "planned",
+    "input",
+    "output",
+    "source_bytes",
+    "output_bytes",
+    "delta_bytes",
+    "ratio",
+    "pages",
+    "images_seen",
+    "images_downsampled",
+    "images_reencoded",
+    "objects_removed",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "profile": { "type": "string", "enum": ["screen", "ebook", "printer", "custom"] },
+    "planned": { "type": "boolean" },
+    "input": { "type": "string" },
+    "output": { "type": "string" },
+    "source_bytes": { "type": "integer", "minimum": 0 },
+    "output_bytes": { "type": "integer", "minimum": 0 },
+    "delta_bytes": { "type": "integer" },
+    "ratio": { "type": "number", "minimum": 0 },
+    "pages": { "type": "integer", "minimum": 0 },
+    "images_seen": { "type": "integer", "minimum": 0 },
+    "images_downsampled": { "type": "integer", "minimum": 0 },
+    "images_reencoded": { "type": "integer", "minimum": 0 },
+    "objects_removed": { "type": "integer", "minimum": 0 },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}

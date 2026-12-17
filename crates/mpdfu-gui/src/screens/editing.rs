@@ -26,15 +26,19 @@ use eframe::egui;
 use mpdfu_editing::compare::model::{
     COMPARE_DPI, CompareReport, DiffRegion, PageDimensions, PageSide, PageStatus, PixelRect,
 };
+use mpdfu_editing::compress::{CompressJob, CompressObserver, CompressOutcome, execute_compress};
 use mpdfu_editing::insert::controller::InsertForm;
 use mpdfu_editing::insert::model::{InsertObserver, InsertOperation, InsertOutcome, InsertTool};
 use mpdfu_editing::insert::ops::execute_job;
 use mpdfu_editing::insert::presets::InsertPresets;
+use mpdfu_editing::redact::{RedactJob, RedactOutcome, execute_redact};
 use mpdfu_editing::{CompareObserver, CompareOutcome, CompareSession, CompareTask};
-use mpdfu_engine::{LinkHighlight, StandardFont, TextPreset};
+use mpdfu_engine::{
+    CompressionPreview, CompressionProfile, LinkHighlight, RedactionRect, StandardFont, TextPreset,
+};
 use mpdfu_runtime::atomic_io::{WriteOptions, write_atomic_with};
 use mpdfu_runtime::error::ErrorCategory;
-use mpdfu_runtime::{MpdfuError, Result, ScreenSpec};
+use mpdfu_runtime::{MpdfuError, OperationContext, Result, ScreenSpec};
 
 use crate::i18n::{TextId, t, t_args};
 use crate::model::errors::ErrorReport;
@@ -46,6 +50,12 @@ type SharedOutcome = Arc<Mutex<Option<Result<CompareOutcome>>>>;
 
 /// Shared slot for a finished Insert job.
 type SharedInsertOutcome = Arc<Mutex<Option<Result<InsertOutcome>>>>;
+
+/// Shared slot for a finished compression job.
+type SharedCompressOutcome = Arc<Mutex<Option<Result<CompressOutcome>>>>;
+
+/// Shared slot for a finished redaction job.
+type SharedRedactOutcome = Arc<Mutex<Option<Result<RedactOutcome>>>>;
 
 /// Zoom limits for the page views.
 const MIN_ZOOM: f32 = 0.25;
@@ -79,6 +89,10 @@ pub enum EditingMode {
     Compare,
     /// Insert tools (watermark, header/footer, page numbers, content, flatten).
     Insert,
+    /// Size/quality compression with a projected output preview.
+    Compress,
+    /// Permanent, destructive redaction of page regions.
+    Redact,
 }
 
 /// Raw text fields of the compare form.
@@ -256,8 +270,294 @@ impl JobInsertObserver {
     }
 }
 
+/// Worker-side observer bridging compression progress to a GUI job.
+struct JobCompressObserver {
+    ctx: JobContext,
+}
+
+impl CompressObserver for JobCompressObserver {
+    fn progress(&mut self, done: u32, total: u32) {
+        self.ctx.progress(done, total);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.ctx.is_cancelled()
+    }
+}
+
+impl JobCompressObserver {
+    fn finish(self, terminal: Terminal) {
+        match terminal {
+            Terminal::Succeeded => self.ctx.succeed(),
+            Terminal::Cancelled => self.ctx.cancelled(),
+            Terminal::Failed(message) => self.ctx.fail(message),
+        }
+    }
+}
+
+/// Worker-side observer bridging redaction progress to a GUI job.
+struct JobRedactObserver {
+    ctx: JobContext,
+}
+
+impl mpdfu_editing::RedactObserver for JobRedactObserver {
+    fn progress(&mut self, done: u32, total: u32) {
+        self.ctx.progress(done, total);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.ctx.is_cancelled()
+    }
+}
+
+impl JobRedactObserver {
+    fn finish(self, terminal: Terminal) {
+        match terminal {
+            Terminal::Succeeded => self.ctx.succeed(),
+            Terminal::Cancelled => self.ctx.cancelled(),
+            Terminal::Failed(message) => self.ctx.fail(message),
+        }
+    }
+}
+
+/// Texture wrapper whose `Debug` output never includes GPU handles.
+#[derive(Clone)]
+struct PreviewTexture(egui::TextureHandle);
+
+impl std::fmt::Debug for PreviewTexture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewTexture").finish_non_exhaustive()
+    }
+}
+
+/// Raw state of the compression workspace.
+#[derive(Clone, PartialEq)]
+pub struct CompressForm {
+    /// Input document path.
+    pub input: String,
+    /// Document password (empty = none).
+    pub password: String,
+    /// Selected profile.
+    pub profile: CompressionProfile,
+    /// Custom image DPI.
+    pub dpi: u32,
+    /// Custom JPEG quality.
+    pub quality: u8,
+    /// Explicit output path.
+    pub output: String,
+    /// Output folder override.
+    pub out_dir: String,
+    /// Allow replacing an existing output.
+    pub overwrite: bool,
+    /// Plan only.
+    pub dry_run: bool,
+}
+
+impl Default for CompressForm {
+    fn default() -> Self {
+        Self {
+            input: String::new(),
+            password: String::new(),
+            profile: CompressionProfile::Ebook,
+            dpi: 300,
+            quality: 78,
+            output: String::new(),
+            out_dir: String::new(),
+            overwrite: false,
+            dry_run: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for CompressForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompressForm")
+            .field("input", &self.input)
+            .field("password", &"[redacted]")
+            .field("profile", &self.profile.as_str())
+            .field("dpi", &self.dpi)
+            .field("quality", &self.quality)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CompressForm {
+    /// Build the same job the CLI builds from these fields.
+    ///
+    /// # Errors
+    /// Usage error when the profile or its knobs are invalid.
+    pub fn job(&self) -> Result<CompressJob> {
+        let profile = match self.profile {
+            CompressionProfile::Custom { .. } => {
+                CompressionProfile::custom(self.dpi, self.quality)?
+            }
+            other => other,
+        };
+        let mut job = CompressJob::new(PathBuf::from(self.input.trim()), profile);
+        job.password = password_value(&self.password).map(str::to_owned);
+        if !self.output.trim().is_empty() {
+            job.output = Some(PathBuf::from(self.output.trim()));
+        }
+        Ok(job)
+    }
+
+    /// Build the shared operation context from the output flags.
+    #[must_use]
+    pub fn context(&self) -> OperationContext {
+        OperationContext {
+            out_dir: non_empty_path(&self.out_dir),
+            overwrite: self.overwrite,
+            dry_run: self.dry_run,
+            ..OperationContext::new()
+        }
+    }
+
+    /// Value that changes whenever a preview-affecting option changes.
+    #[must_use]
+    pub fn preview_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            self.input,
+            self.profile.as_str(),
+            self.dpi,
+            self.quality
+        )
+    }
+}
+
+/// Raw state of the redaction workspace.
+#[derive(Clone, PartialEq)]
+pub struct RedactForm {
+    /// Input document path.
+    pub input: String,
+    /// Document password (empty = none).
+    pub password: String,
+    /// 1-based page for newly added rectangles.
+    pub page: u32,
+    /// Numeric rectangle text (`X,Y,W,H`).
+    pub rect_text: String,
+    /// Rectangles queued for redaction.
+    pub rects: Vec<RedactionRect>,
+    /// Rasterisation DPI.
+    pub dpi: f64,
+    /// Explicit output path.
+    pub output: String,
+    /// Output folder override.
+    pub out_dir: String,
+    /// Allow replacing an existing output.
+    pub overwrite: bool,
+    /// Plan only.
+    pub dry_run: bool,
+    /// Explicit destructive-action confirmation.
+    pub confirmed: bool,
+}
+
+impl Default for RedactForm {
+    fn default() -> Self {
+        Self {
+            input: String::new(),
+            password: String::new(),
+            page: 1,
+            rect_text: String::new(),
+            rects: Vec::new(),
+            dpi: 240.0,
+            output: String::new(),
+            out_dir: String::new(),
+            overwrite: false,
+            dry_run: false,
+            confirmed: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for RedactForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedactForm")
+            .field("input", &self.input)
+            .field("password", &"[redacted]")
+            .field("page", &self.page)
+            .field("rects", &self.rects)
+            .field("confirmed", &self.confirmed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RedactForm {
+    /// Parse `rect_text` and append it for the current page.
+    ///
+    /// # Errors
+    /// Usage error when the four values are missing or not finite numbers.
+    pub fn add_rect(&mut self) -> Result<()> {
+        let parts: Vec<&str> = self.rect_text.split(',').map(str::trim).collect();
+        if parts.len() != 4 {
+            return Err(MpdfuError::usage(t(TextId::REDACT_RECT_INVALID)));
+        }
+        let mut values = [0.0_f64; 4];
+        for (index, part) in parts.iter().enumerate() {
+            let value = part
+                .parse::<f64>()
+                .map_err(|_| MpdfuError::usage(t(TextId::REDACT_RECT_INVALID)))?;
+            if !value.is_finite() {
+                return Err(MpdfuError::usage(t(TextId::REDACT_RECT_INVALID)));
+            }
+            values[index] = value;
+        }
+        self.rects.push(RedactionRect::new(
+            self.page, values[0], values[1], values[2], values[3],
+        )?);
+        self.rect_text.clear();
+        Ok(())
+    }
+
+    /// Remove a queued rectangle by index.
+    pub fn remove_rect(&mut self, index: usize) {
+        if index < self.rects.len() {
+            self.rects.remove(index);
+        }
+    }
+
+    /// Build the same job the CLI builds from these fields.
+    #[must_use]
+    pub fn job(&self) -> RedactJob {
+        let mut job = RedactJob::new(PathBuf::from(self.input.trim()), self.rects.clone());
+        job.password = password_value(&self.password).map(str::to_owned);
+        job.dpi = self.dpi;
+        job.confirmed = self.confirmed;
+        if !self.output.trim().is_empty() {
+            job.output = Some(PathBuf::from(self.output.trim()));
+        }
+        job
+    }
+
+    /// Build the shared operation context from the output flags.
+    #[must_use]
+    pub fn context(&self) -> OperationContext {
+        OperationContext {
+            out_dir: non_empty_path(&self.out_dir),
+            overwrite: self.overwrite,
+            dry_run: self.dry_run,
+            ..OperationContext::new()
+        }
+    }
+
+    /// Value that changes whenever the page preview should be recomputed.
+    #[must_use]
+    pub fn preview_key(&self) -> String {
+        format!("{}|{}|{}", self.input, self.page, self.dpi)
+    }
+}
+
+fn non_empty_path(text: &str) -> Option<PathBuf> {
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(text.trim()))
+    }
+}
+
 /// The editing screen, hosting the visual compare workspace.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "flags")]
 pub struct EditingScreen {
     spec: ScreenSpec,
     form: CompareForm,
@@ -288,6 +588,25 @@ pub struct EditingScreen {
     insert_presets: InsertPresets,
     insert_recent: Vec<InsertOperation>,
     insert_status: Option<String>,
+    // ---- Compress workspace ----
+    compress_form: CompressForm,
+    compress_job: Option<JobId>,
+    compress_shared: Option<SharedCompressOutcome>,
+    compress_outcome: Option<CompressOutcome>,
+    compress_error: Option<ErrorReport>,
+    compress_cancelled: bool,
+    compress_preview: Option<CompressionPreview>,
+    compress_preview_key: String,
+    compress_texture: Option<PreviewTexture>,
+    // ---- Redact workspace ----
+    redact_form: RedactForm,
+    redact_job: Option<JobId>,
+    redact_shared: Option<SharedRedactOutcome>,
+    redact_outcome: Option<RedactOutcome>,
+    redact_error: Option<ErrorReport>,
+    redact_cancelled: bool,
+    redact_preview: Option<(u32, PreviewTexture, f64, f64)>,
+    redact_preview_key: String,
 }
 
 impl EditingScreen {
@@ -323,6 +642,23 @@ impl EditingScreen {
             insert_presets: InsertPresets::from_env(),
             insert_recent: Vec::new(),
             insert_status: None,
+            compress_form: CompressForm::default(),
+            compress_job: None,
+            compress_shared: None,
+            compress_outcome: None,
+            compress_error: None,
+            compress_cancelled: false,
+            compress_preview: None,
+            compress_preview_key: String::new(),
+            compress_texture: None,
+            redact_form: RedactForm::default(),
+            redact_job: None,
+            redact_shared: None,
+            redact_outcome: None,
+            redact_error: None,
+            redact_cancelled: false,
+            redact_preview: None,
+            redact_preview_key: String::new(),
         }
     }
 
@@ -547,6 +883,223 @@ impl EditingScreen {
     fn load_recent_operation(&mut self, index: usize) {
         if let Some(operation) = self.insert_recent.get(index).cloned() {
             self.insert_form.apply_operation(&operation);
+        }
+    }
+
+    // ---- compress job plumbing ------------------------------------------
+
+    fn poll_compress_job(&mut self) {
+        self.jobs.poll();
+        let Some(id) = self.compress_job else {
+            return;
+        };
+        let Some(status) = self.jobs.get(id).map(Job::status) else {
+            return;
+        };
+        if !status.is_terminal() {
+            return;
+        }
+        let result = self
+            .compress_shared
+            .take()
+            .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+        self.compress_job = None;
+        match result {
+            Some(Ok(outcome)) => {
+                self.compress_outcome = Some(outcome);
+                self.compress_error = None;
+                self.compress_cancelled = false;
+            }
+            Some(Err(error)) if error.category() == ErrorCategory::Cancelled => {
+                self.compress_cancelled = true;
+                self.compress_error = None;
+            }
+            Some(Err(error)) => {
+                self.compress_cancelled = false;
+                self.compress_error = Some(ErrorReport::from_error(
+                    &error,
+                    t(TextId::COMPRESS_JOB_LABEL),
+                ));
+            }
+            None => {}
+        }
+    }
+
+    fn start_compress(&mut self) {
+        let job = match self.compress_form.job() {
+            Ok(job) => job,
+            Err(error) => {
+                self.compress_error = Some(ErrorReport::from_error(
+                    &error,
+                    t(TextId::COMPRESS_JOB_LABEL),
+                ));
+                return;
+            }
+        };
+        let context = self.compress_form.context();
+        self.compress_outcome = None;
+        self.compress_error = None;
+        self.compress_cancelled = false;
+        let shared: SharedCompressOutcome = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let id = self.jobs.spawn(t(TextId::COMPRESS_JOB_LABEL), move |ctx| {
+            let mut observer = JobCompressObserver { ctx };
+            let result = execute_compress(&job, &context, &mut observer);
+            let terminal = match &result {
+                Ok(_) => Terminal::Succeeded,
+                Err(error) if error.category() == ErrorCategory::Cancelled => Terminal::Cancelled,
+                Err(error) => Terminal::Failed(error.to_string()),
+            };
+            if let Ok(mut guard) = worker_slot.lock() {
+                *guard = Some(result);
+            }
+            observer.finish(terminal);
+        });
+        self.compress_shared = Some(shared);
+        self.compress_job = Some(id);
+    }
+
+    fn request_compress_cancel(&mut self) {
+        if let Some(id) = self.compress_job {
+            self.jobs.request_cancel(id);
+        }
+    }
+
+    /// Recompute the projected size and page preview from the actual
+    /// operation. Callers pass an `egui::Context` so the texture can be
+    /// created headlessly in tests as well as in a live window.
+    pub fn refresh_compress_preview(&mut self, ctx: &egui::Context) {
+        let key = self.compress_form.preview_key();
+        if key == self.compress_preview_key && self.compress_preview.is_some() {
+            return;
+        }
+        self.compress_preview_key = key;
+        self.compress_preview = None;
+        self.compress_texture = None;
+        if self.compress_form.input.trim().is_empty() {
+            return;
+        }
+        let Ok(job) = self.compress_form.job() else {
+            return;
+        };
+        let password = password_value(&self.compress_form.password).map(str::to_owned);
+        let Ok(document) = mpdfu_engine::Document::open(
+            Path::new(self.compress_form.input.trim()),
+            password.as_deref(),
+        ) else {
+            return;
+        };
+        let Ok(preview) = mpdfu_engine::compression_preview(&document, &job.profile, 1) else {
+            return;
+        };
+        self.compress_texture = texture_from_render(ctx, &preview.page).map(PreviewTexture);
+        self.compress_preview = Some(preview);
+    }
+
+    // ---- redact job plumbing --------------------------------------------
+
+    fn poll_redact_job(&mut self) {
+        self.jobs.poll();
+        let Some(id) = self.redact_job else {
+            return;
+        };
+        let Some(status) = self.jobs.get(id).map(Job::status) else {
+            return;
+        };
+        if !status.is_terminal() {
+            return;
+        }
+        let result = self
+            .redact_shared
+            .take()
+            .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+        self.redact_job = None;
+        match result {
+            Some(Ok(outcome)) => {
+                self.redact_outcome = Some(outcome);
+                self.redact_error = None;
+                self.redact_cancelled = false;
+            }
+            Some(Err(error)) if error.category() == ErrorCategory::Cancelled => {
+                self.redact_cancelled = true;
+                self.redact_error = None;
+            }
+            Some(Err(error)) => {
+                self.redact_cancelled = false;
+                self.redact_error =
+                    Some(ErrorReport::from_error(&error, t(TextId::REDACT_JOB_LABEL)));
+            }
+            None => {}
+        }
+    }
+
+    fn start_redact(&mut self) {
+        let job = self.redact_form.job();
+        let context = self.redact_form.context();
+        if let Err(error) = job.validate(&context) {
+            self.redact_error = Some(ErrorReport::from_error(&error, t(TextId::REDACT_JOB_LABEL)));
+            return;
+        }
+        self.redact_outcome = None;
+        self.redact_error = None;
+        self.redact_cancelled = false;
+        let shared: SharedRedactOutcome = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let id = self.jobs.spawn(t(TextId::REDACT_JOB_LABEL), move |ctx| {
+            let mut observer = JobRedactObserver { ctx };
+            let result = execute_redact(&job, &context, &mut observer);
+            let terminal = match &result {
+                Ok(_) => Terminal::Succeeded,
+                Err(error) if error.category() == ErrorCategory::Cancelled => Terminal::Cancelled,
+                Err(error) => Terminal::Failed(error.to_string()),
+            };
+            if let Ok(mut guard) = worker_slot.lock() {
+                *guard = Some(result);
+            }
+            observer.finish(terminal);
+        });
+        self.redact_shared = Some(shared);
+        self.redact_job = Some(id);
+    }
+
+    fn request_redact_cancel(&mut self) {
+        if let Some(id) = self.redact_job {
+            self.jobs.request_cancel(id);
+        }
+    }
+
+    /// Render the selected page for the redaction preview.
+    pub fn refresh_redact_preview(&mut self, ctx: &egui::Context) {
+        let key = self.redact_form.preview_key();
+        if key == self.redact_preview_key && self.redact_preview.is_some() {
+            return;
+        }
+        self.redact_preview_key = key;
+        self.redact_preview = None;
+        if self.redact_form.input.trim().is_empty() || self.redact_form.page == 0 {
+            return;
+        }
+        let password = password_value(&self.redact_form.password).map(str::to_owned);
+        let Ok(document) = mpdfu_engine::Document::open(
+            Path::new(self.redact_form.input.trim()),
+            password.as_deref(),
+        ) else {
+            return;
+        };
+        let page = self.redact_form.page;
+        let Ok(info) = document.page_info(page) else {
+            return;
+        };
+        let Ok(rendered) = document.render_page_at_dpi(page, 120.0) else {
+            return;
+        };
+        if let Some(texture) = texture_from_render(ctx, &rendered) {
+            self.redact_preview = Some((
+                page,
+                PreviewTexture(texture),
+                info.width_points,
+                info.height_points,
+            ));
         }
     }
 
@@ -1132,6 +1685,16 @@ impl EditingScreen {
                 EditingMode::Insert,
                 t(TextId::EDITING_MODE_INSERT),
             );
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Compress,
+                t(TextId::EDITING_MODE_COMPRESS),
+            );
+            ui.selectable_value(
+                &mut self.mode,
+                EditingMode::Redact,
+                t(TextId::EDITING_MODE_REDACT),
+            );
         });
     }
 
@@ -1589,12 +2152,377 @@ impl EditingScreen {
         self.render_insert_actions(ui);
         self.render_insert_status(ui);
     }
+
+    fn render_job_progress(ui: &mut egui::Ui, job: Option<&Job>, idle: TextId) {
+        match job {
+            Some(job) => match job.progress() {
+                JobProgress::Determinate { done, total } => {
+                    let fraction = job.progress().fraction().unwrap_or(0.0);
+                    ui.add(egui::ProgressBar::new(fraction).text(t_args(
+                        TextId::JOBS_PROGRESS,
+                        &[("done", &done.to_string()), ("total", &total.to_string())],
+                    )));
+                }
+                JobProgress::Indeterminate => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t(TextId::JOBS_INDETERMINATE));
+                    });
+                }
+            },
+            None => {
+                ui.label(egui::RichText::new(t(idle)).weak());
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines, reason = "layout")]
+    fn render_compress(&mut self, ui: &mut egui::Ui) {
+        ui.label(t(TextId::COMPRESS_SUBTITLE));
+        ui.separator();
+        ui.heading(t(TextId::COMPRESS_INPUTS));
+        egui::Grid::new("compress_inputs")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::COMPARE_LEFT_FILE));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.compress_form.input)
+                        .hint_text(t(TextId::COMPRESS_PATH_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::COMPRESS_PASSWORD));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.compress_form.password)
+                        .password(true)
+                        .hint_text(t(TextId::COMPRESS_PASSWORD_HINT)),
+                );
+                ui.end_row();
+            });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t(TextId::COMPRESS_PROFILE));
+            for (profile, label) in [
+                (CompressionProfile::Screen, TextId::COMPRESS_PROFILE_SCREEN),
+                (CompressionProfile::Ebook, TextId::COMPRESS_PROFILE_EBOOK),
+                (
+                    CompressionProfile::Printer,
+                    TextId::COMPRESS_PROFILE_PRINTER,
+                ),
+                (
+                    CompressionProfile::Custom {
+                        dpi: 300,
+                        quality: 78,
+                    },
+                    TextId::COMPRESS_PROFILE_CUSTOM,
+                ),
+            ] {
+                ui.selectable_value(&mut self.compress_form.profile, profile, t(label));
+            }
+        });
+        if matches!(
+            self.compress_form.profile,
+            CompressionProfile::Custom { .. }
+        ) {
+            ui.horizontal(|ui| {
+                ui.label(t(TextId::COMPRESS_DPI));
+                ui.add(egui::DragValue::new(&mut self.compress_form.dpi).range(24..=1200));
+                ui.label(t(TextId::COMPRESS_QUALITY));
+                ui.add(egui::DragValue::new(&mut self.compress_form.quality).range(10..=100));
+            });
+        }
+        ui.separator();
+        egui::Grid::new("compress_output")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::COMPRESS_OUT_DIR));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.compress_form.out_dir)
+                        .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::COMPRESS_OUTPUT));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.compress_form.output)
+                        .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
+                );
+                ui.end_row();
+            });
+        ui.checkbox(
+            &mut self.compress_form.overwrite,
+            t(TextId::COMPRESS_OVERWRITE),
+        );
+        ui.checkbox(&mut self.compress_form.dry_run, t(TextId::COMPRESS_DRY_RUN));
+
+        ui.separator();
+        ui.heading(t(TextId::COMPRESS_PREVIEW));
+        self.refresh_compress_preview(ui.ctx());
+        if ui.button(t(TextId::COMPRESS_REFRESH_PREVIEW)).clicked() {
+            self.compress_preview_key.clear();
+            self.refresh_compress_preview(ui.ctx());
+        }
+        if let Some(preview) = &self.compress_preview {
+            ui.label(t_args(
+                TextId::COMPRESS_BEFORE,
+                &[("bytes", &preview.source_bytes.to_string())],
+            ));
+            ui.label(t_args(
+                TextId::COMPRESS_AFTER,
+                &[("bytes", &preview.projected_bytes.to_string())],
+            ));
+            ui.label(t_args(
+                TextId::COMPRESS_DELTA,
+                &[("bytes", &preview.delta_bytes.to_string())],
+            ));
+            ui.label(t_args(
+                TextId::COMPRESS_RATIO,
+                &[("value", &format!("{:.3}", preview.ratio))],
+            ));
+            if let Some(wrapper) = &self.compress_texture {
+                let texture = &wrapper.0;
+                ui.add(
+                    egui::Image::new(texture)
+                        .fit_to_exact_size(texture.size_vec2() * 0.4)
+                        .alt_text(t(TextId::A11Y_COMPRESS_PREVIEW)),
+                );
+            }
+            if !preview.summary.warnings.is_empty() {
+                ui.label(t(TextId::COMPRESS_WARNINGS));
+                for warning in &preview.summary.warnings {
+                    ui.label(warning);
+                }
+            }
+        } else {
+            ui.label(t(TextId::COMPRESS_NO_PREVIEW));
+        }
+        ui.label(egui::RichText::new(t(TextId::COMPRESS_PREVIEW_NOTE)).weak());
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            let run = ui.add_enabled(
+                self.compress_job.is_none(),
+                egui::Button::new(t(TextId::COMPRESS_RUN)),
+            );
+            if run.clicked() {
+                self.start_compress();
+            }
+            let cancel = ui.add_enabled(
+                self.compress_job.is_some(),
+                egui::Button::new(t(TextId::COMPRESS_CANCEL)),
+            );
+            if cancel.clicked() {
+                self.request_compress_cancel();
+            }
+        });
+        Self::render_job_progress(
+            ui,
+            self.compress_job.and_then(|id| self.jobs.get(id)),
+            TextId::COMPRESS_IDLE,
+        );
+        if self.compress_cancelled {
+            ui.label(t(TextId::COMPRESS_CANCELLED));
+        }
+        if let Some(error) = &self.compress_error {
+            ui.label(egui::RichText::new(t(error.title)).strong());
+            ui.label(&error.cause);
+            ui.label(&error.next_action);
+        }
+        if let Some(outcome) = &self.compress_outcome {
+            ui.separator();
+            ui.heading(t(TextId::COMPRESS_RESULT));
+            ui.label(outcome.summary_text());
+            ui.label(t(TextId::COMPRESS_OUTPUTS));
+            ui.label(outcome.output.display().to_string());
+            if !outcome.warnings.is_empty() {
+                ui.label(t(TextId::COMPRESS_WARNINGS));
+                for warning in &outcome.warnings {
+                    ui.label(warning);
+                }
+            }
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        reason = "layout"
+    )]
+    fn render_redact(&mut self, ui: &mut egui::Ui) {
+        ui.label(t(TextId::REDACT_SUBTITLE));
+        ui.separator();
+        ui.heading(t(TextId::REDACT_INPUTS));
+        egui::Grid::new("redact_inputs")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::COMPARE_LEFT_FILE));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.redact_form.input)
+                        .hint_text(t(TextId::COMPRESS_PATH_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::REDACT_PASSWORD));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.redact_form.password)
+                        .password(true)
+                        .hint_text(t(TextId::COMPRESS_PASSWORD_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::REDACT_PAGE));
+                ui.add(egui::DragValue::new(&mut self.redact_form.page).range(1..=u32::MAX));
+                ui.end_row();
+                ui.label(t(TextId::REDACT_DPI));
+                ui.add(egui::DragValue::new(&mut self.redact_form.dpi).range(24.0..=600.0));
+                ui.end_row();
+            });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.redact_form.rect_text)
+                    .hint_text(t(TextId::REDACT_RECT_HINT)),
+            );
+            if ui.button(t(TextId::REDACT_ADD_RECT)).clicked() {
+                if let Err(error) = self.redact_form.add_rect() {
+                    self.redact_error =
+                        Some(ErrorReport::from_error(&error, t(TextId::REDACT_JOB_LABEL)));
+                }
+            }
+        });
+        ui.heading(t(TextId::REDACT_RECT_LIST));
+        if self.redact_form.rects.is_empty() {
+            ui.label(t(TextId::REDACT_NO_RECTS));
+        } else {
+            let mut remove: Option<usize> = None;
+            for (index, rect) in self.redact_form.rects.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{}: {} {} {} {}",
+                        rect.page, rect.x, rect.y, rect.width, rect.height
+                    ));
+                    if ui.button(t(TextId::REDACT_REMOVE_RECT)).clicked() {
+                        remove = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove {
+                self.redact_form.remove_rect(index);
+            }
+        }
+
+        ui.separator();
+        ui.heading(t(TextId::REDACT_PREVIEW));
+        self.refresh_redact_preview(ui.ctx());
+        if let Some((page, wrapper, width_points, height_points)) = &self.redact_preview {
+            let texture = &wrapper.0;
+            let page_px = texture.size_vec2();
+            let scale = (ui.available_width() / page_px.x).min(1.0);
+            let size = page_px * scale;
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            for target in self
+                .redact_form
+                .rects
+                .iter()
+                .filter(|rect| rect.page == *page)
+            {
+                if *width_points <= 0.0 || *height_points <= 0.0 {
+                    continue;
+                }
+                let left = rect.min.x + (target.x / width_points * f64::from(size.x)) as f32;
+                let right = rect.min.x
+                    + ((target.x + target.width) / width_points * f64::from(size.x)) as f32;
+                let top = rect.min.y
+                    + ((height_points - target.y - target.height) / height_points
+                        * f64::from(size.y)) as f32;
+                let bottom = rect.min.y
+                    + ((height_points - target.y) / height_points * f64::from(size.y)) as f32;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom)),
+                    0.0,
+                    egui::Color32::BLACK,
+                );
+            }
+        } else {
+            ui.label(t(TextId::COMPRESS_NO_PREVIEW));
+        }
+        ui.label(egui::RichText::new(t(TextId::REDACT_PREVIEW_NOTE)).weak());
+
+        ui.separator();
+        egui::Grid::new("redact_output")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t(TextId::REDACT_OUT_DIR));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.redact_form.out_dir)
+                        .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
+                );
+                ui.end_row();
+                ui.label(t(TextId::REDACT_OUTPUT));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.redact_form.output)
+                        .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
+                );
+                ui.end_row();
+            });
+        ui.checkbox(&mut self.redact_form.overwrite, t(TextId::REDACT_OVERWRITE));
+        ui.checkbox(&mut self.redact_form.dry_run, t(TextId::REDACT_DRY_RUN));
+        ui.label(egui::RichText::new(t(TextId::REDACT_CONFIRM_CONSEQUENCE)).weak());
+        ui.checkbox(&mut self.redact_form.confirmed, t(TextId::REDACT_CONFIRM));
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            let run = ui.add_enabled(
+                self.redact_job.is_none()
+                    && (self.redact_form.confirmed || self.redact_form.dry_run),
+                egui::Button::new(t(TextId::REDACT_RUN)),
+            );
+            if run.clicked() {
+                self.start_redact();
+            }
+            let cancel = ui.add_enabled(
+                self.redact_job.is_some(),
+                egui::Button::new(t(TextId::REDACT_CANCEL)),
+            );
+            if cancel.clicked() {
+                self.request_redact_cancel();
+            }
+        });
+        Self::render_job_progress(
+            ui,
+            self.redact_job.and_then(|id| self.jobs.get(id)),
+            TextId::REDACT_IDLE,
+        );
+        if self.redact_cancelled {
+            ui.label(t(TextId::REDACT_CANCELLED));
+        }
+        if let Some(error) = &self.redact_error {
+            ui.label(egui::RichText::new(t(error.title)).strong());
+            ui.label(&error.cause);
+            ui.label(&error.next_action);
+        }
+        if let Some(outcome) = &self.redact_outcome {
+            ui.separator();
+            ui.heading(t(TextId::REDACT_RESULT));
+            ui.label(outcome.summary_text());
+            ui.label(t(TextId::REDACT_OUTPUTS));
+            ui.label(outcome.output.display().to_string());
+            if !outcome.warnings.is_empty() {
+                ui.label(t(TextId::REDACT_WARNINGS));
+                for warning in &outcome.warnings {
+                    ui.label(warning);
+                }
+            }
+        }
+    }
 }
 
 impl ScreenView for EditingScreen {
     fn render(&mut self, ui: &mut egui::Ui, _ctx: &mut ScreenContext<'_>) {
         self.poll_job();
         self.poll_insert_job();
+        self.poll_compress_job();
+        self.poll_redact_job();
         egui::ScrollArea::vertical()
             .id_salt("editing_scroll")
             .show(ui, |ui| {
@@ -1604,6 +2532,8 @@ impl ScreenView for EditingScreen {
                 match self.mode {
                     EditingMode::Compare => self.render_compare(ui),
                     EditingMode::Insert => self.render_insert(ui),
+                    EditingMode::Compress => self.render_compress(ui),
+                    EditingMode::Redact => self.render_redact(ui),
                 }
             });
     }
@@ -1739,6 +2669,20 @@ fn union_width_px(left: Option<&egui::TextureHandle>, right: Option<&egui::Textu
     clippy::cast_precision_loss,
     reason = "page pixel sizes are capped far below f32's exact integer range"
 )]
+fn texture_from_render(
+    ctx: &egui::Context,
+    page: &mpdfu_engine::RenderedPage,
+) -> Option<egui::TextureHandle> {
+    let width = usize::try_from(page.width_px).ok()?;
+    let height = usize::try_from(page.height_px).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &page.rgba8);
+    Some(ctx.load_texture("editing_preview", image, egui::TextureOptions::LINEAR))
+}
+
+#[allow(clippy::cast_precision_loss, reason = "size")]
 fn paint_page(
     ui: &mut egui::Ui,
     texture: Option<&egui::TextureHandle>,
@@ -1948,7 +2892,7 @@ impl EditingScreen {
 mod tests {
     use super::{
         CompareView, DiffEntry, EditingMode, EditingScreen, ExportStatus, InsertPresets,
-        InsertTool, entries_from_report, entry_label, write_report,
+        InsertTool, RedactForm, entries_from_report, entry_label, write_report,
     };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
@@ -1958,6 +2902,7 @@ mod tests {
         CompareParameters, CompareReport, CompareSummary, DiffRegion, PageComparison,
         PageCountComparison, PageDimensions, PageSide, PageSizeEntry, PageStatus, PixelRect,
     };
+    use mpdfu_engine::CompressionProfile;
     use std::path::Path;
 
     /// Test result alias: helpers surface failures through `?` instead of
@@ -2541,6 +3486,214 @@ mod tests {
 
         screen.load_recent_operation(0);
         assert_eq!(screen.insert_form.watermark_text, "SAVED-TEXT");
+        Ok(())
+    }
+
+    /// Small two-page text fixture for the compression/redaction workspaces.
+    fn text_pdf(pages: &[&str]) -> Vec<u8> {
+        let mut objects: Vec<(u32, String)> = Vec::new();
+        objects.push((1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()));
+        let page_count = u32::try_from(pages.len()).unwrap_or(0);
+        let page_ids: Vec<u32> = (0..page_count).map(|index| 3 + index * 2).collect();
+        let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
+        objects.push((
+            2,
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {} >>",
+                kids.join(" "),
+                pages.len()
+            ),
+        ));
+        for (index, page_id) in page_ids.iter().enumerate() {
+            let content = format!(
+                "0 0 1 rg 10 20 60 40 re f\n0 g\nBT /F1 14 Tf 20 150 Td ({}) Tj ET",
+                pages[index]
+            );
+            let content_id = page_id + 1;
+            objects.push((
+                *page_id,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
+                 /Contents "
+                    .to_owned()
+                    + &format!("{content_id} 0 R")
+                    + " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+                       /BaseFont /Helvetica >> >> >> >>",
+            ));
+            objects.push((
+                content_id,
+                format!(
+                    "<< /Length {} >>\nstream\n{}\nendstream",
+                    content.len(),
+                    content
+                ),
+            ));
+        }
+        let mut out: Vec<u8> = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+        let mut offsets: Vec<(u32, usize)> = Vec::new();
+        for (number, body) in &objects {
+            offsets.push((*number, out.len()));
+            out.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref_start = out.len();
+        let size = u32::try_from(objects.len()).unwrap_or(0) + 1;
+        out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for number in 1..size {
+            let offset = offsets
+                .iter()
+                .find(|(candidate, _)| *candidate == number)
+                .map_or(0, |(_, offset)| *offset);
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF\n")
+                .as_bytes(),
+        );
+        out
+    }
+
+    fn wait_for_compress_job(screen: &mut EditingScreen) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while screen.compress_job.is_some() && std::time::Instant::now() < deadline {
+            screen.poll_compress_job();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn wait_for_redact_job(screen: &mut EditingScreen) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while screen.redact_job.is_some() && std::time::Instant::now() < deadline {
+            screen.poll_redact_job();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn compress_and_redact_modes_render_headlessly() {
+        let mut screen = screen();
+        for mode in [EditingMode::Compress, EditingMode::Redact] {
+            screen.mode = mode;
+            render(&mut screen);
+        }
+        assert_eq!(screen.compress_form.profile, CompressionProfile::Ebook);
+        assert!(
+            !screen.redact_form.confirmed,
+            "redaction starts unconfirmed"
+        );
+    }
+
+    #[test]
+    fn compress_preview_and_job_agree_with_the_written_output() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("gui-source.pdf");
+        std::fs::write(
+            &input,
+            text_pdf(&["GUI COMPRESS ALPHA", "GUI COMPRESS BETA"]),
+        )?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Compress;
+        screen.compress_form.input = input.display().to_string();
+        screen.compress_form.profile = CompressionProfile::Printer;
+        screen.compress_form.output = dir.path().join("compressed.pdf").display().to_string();
+        screen.refresh_compress_preview(&egui::Context::default());
+        let preview = screen
+            .compress_preview
+            .as_ref()
+            .ok_or("no compress preview")?;
+        assert_eq!(preview.source_bytes, std::fs::metadata(&input)?.len());
+        let projected = preview.projected_bytes;
+        render(&mut screen);
+        screen.start_compress();
+        wait_for_compress_job(&mut screen);
+        assert!(screen.compress_error.is_none(), "compression job failed");
+        let outcome = screen
+            .compress_outcome
+            .as_ref()
+            .ok_or("no compress outcome")?;
+        assert_eq!(outcome.output_bytes, projected);
+        assert_eq!(
+            outcome.output_bytes,
+            std::fs::metadata(&outcome.output)?.len()
+        );
+        let reopened = mpdfu_engine::Document::open(&outcome.output, None)?;
+        assert_eq!(reopened.page_count(), 2, "page count must be preserved");
+        Ok(())
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "preview pixel coordinates are clamped to the rendered page"
+    )]
+    fn redact_confirmation_removes_sentinel_and_paints_black() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let inside = "GUI-SENTINEL-INSIDE-42";
+        let outside = "GUI-SENTINEL-KEEP-11";
+        let input = dir.path().join("gui-contract.pdf");
+        std::fs::write(&input, text_pdf(&[inside, outside]))?;
+        let before = std::fs::read(&input)?;
+        let mut screen = screen();
+        screen.mode = EditingMode::Redact;
+        screen.redact_form.input = input.display().to_string();
+        screen.redact_form.page = 1;
+        screen.redact_form.rect_text = "10,100,120,60".to_owned();
+        screen.redact_form.output = dir.path().join("redacted.pdf").display().to_string();
+        screen.redact_form.add_rect()?;
+        assert_eq!(screen.redact_form.rects.len(), 1);
+        render(&mut screen);
+        // The run button is gated on explicit confirmation.
+        screen.start_redact();
+        assert!(screen.redact_outcome.is_none());
+        assert!(
+            screen.redact_error.is_some(),
+            "unconfirmed redaction must be refused"
+        );
+        screen.redact_error = None;
+        screen.redact_form.confirmed = true;
+        screen.start_redact();
+        wait_for_redact_job(&mut screen);
+        assert!(screen.redact_error.is_none(), "redaction job failed");
+        let outcome = screen.redact_outcome.as_ref().ok_or("no redact outcome")?;
+        let output = std::fs::read(&outcome.output)?;
+        let inside_bytes = inside.as_bytes();
+        assert!(
+            !output
+                .windows(inside_bytes.len())
+                .any(|w| w == inside_bytes)
+        );
+        assert!(
+            output
+                .windows(outside.len())
+                .any(|w| w == outside.as_bytes())
+        );
+        assert_eq!(std::fs::read(&input)?, before, "input must be untouched");
+        let document = mpdfu_engine::Document::open(&outcome.output, None)?;
+        let rendered = document.render_page_at_dpi(1, 150.0)?;
+        let scale_x = f64::from(rendered.width_px) / 200.0;
+        let scale_y = f64::from(rendered.height_px) / 200.0;
+        let x = (70.0 * scale_x) as usize;
+        let y = ((200.0 - 130.0) * scale_y) as usize;
+        let index = (y * rendered.width_px as usize + x) * 4;
+        assert_eq!(&rendered.rgba8[index..index + 3], &[0, 0, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn redact_rectangle_model_validates_and_removes_entries() -> TestResult<()> {
+        let mut form = RedactForm {
+            rect_text: "1,2,3".to_owned(),
+            ..RedactForm::default()
+        };
+        assert!(form.add_rect().is_err());
+        form.rect_text = "10,20,30,40".to_owned();
+        form.add_rect()?;
+        assert_eq!(form.rects.len(), 1);
+        form.rect_text = "invalid,x,y,z".to_owned();
+        assert!(form.add_rect().is_err());
+        form.remove_rect(0);
+        assert!(form.rects.is_empty());
+        form.remove_rect(9);
+        assert!(form.rects.is_empty());
         Ok(())
     }
 }

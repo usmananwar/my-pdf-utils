@@ -87,6 +87,20 @@ recent settings, and shows a parameter preview before running. The full guide,
 including flatten semantics and limitations, is
 [docs/insert.md](../../docs/insert.md).
 
+## Compress and Redact workspaces
+
+The same editing screen hosts two more workspaces. **Compress** offers the
+four size/quality profiles, custom DPI/quality controls, an actual-output
+page preview with before/after sizes, and a background run with progress and
+cancel. **Redact** queues page-space rectangles over a page preview, draws
+opaque boxes on them, requires an explicit destructive-action confirmation,
+and runs the same engine job the CLI uses. Both build their job descriptions
+from the same domain types as the CLI, so equivalent settings produce
+equivalent documents. The offline guides are
+[docs/compress.md](../../docs/compress.md) and
+[docs/redact.md](../../docs/redact.md); the redaction deep-scan harness is in
+`tools/verify/redaction/`.
+
 ## Security workspace
 
 The security screen (`screens/security.rs`) has three workspaces:
