@@ -783,8 +783,14 @@ def run_gui_session_rss(
         (REPO_ROOT / "target" / "release" / "deps").glob("mpdfu_gui-*"),
         key=lambda path: path.stat().st_mtime, reverse=True,
     )
-    binary = next((path for path in binaries if path.is_file()
-                   and path.suffix not in (".d",)), None)
+    binary = next(
+        (
+            path for path in binaries
+            if path.is_file()
+            and (os.name != "nt" or path.suffix.lower() == ".exe")
+        ),
+        None,
+    )
     if binary is None:
         report.pending("budget/RSS-2000p-session", "no release GUI test binary to measure")
         return {"status": "PENDING"}
