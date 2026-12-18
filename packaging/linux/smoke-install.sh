@@ -5,11 +5,12 @@
 #
 # Runs the AppImage (extracted, no FUSE), installs and removes the .deb with
 # dpkg, checks metadata of the .rpm, and exercises CLI help/version plus a real
-# OCR round trip through the bundled helper and English data. The OCR check
-# runs inside `unshare -n` when the host allows an unprivileged network
-# namespace; otherwise it runs normally and prints that the hard isolation
-# check was skipped (the same PENDING policy as tools/verify/offline_audit.py).
-# Exits non-zero on the first real failure.
+# OCR round trip through the bundled helper and English data. The .rpm
+# install/uninstall smoke runs separately in a Fedora container
+# (packaging/linux/smoke-rpm.sh). The OCR check runs inside `unshare -n` when
+# the host allows an unprivileged network namespace; otherwise it runs normally
+# and prints that the hard isolation check was skipped (the same PENDING policy
+# as tools/verify/offline_audit.py). Exits non-zero on the first real failure.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"

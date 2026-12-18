@@ -32,10 +32,19 @@ Jobs and least-privilege permissions:
 | --- | --- | --- |
 | `resolve` | ubuntu | version/tag/commit/SOURCE_DATE_EPOCH; tag/version check |
 | `reproducibility` | ubuntu | CLI built twice in separate target dirs; byte comparison |
-| `linux` | ubuntu | AppImage, `.deb`, `.rpm`, audit + install/OCR/uninstall smoke |
-| `windows` | windows | Inno Setup `.exe`, portable ZIP, audit + install/OCR/uninstall smoke |
+| `linux` | ubuntu | AppImage, `.deb`, `.rpm`, audit + install/OCR/uninstall smoke; `.rpm` also installed/removed in a Fedora container |
+| `windows` | windows | Inno Setup `.exe`, portable ZIP, audit + install/OCR/uninstall smoke + portable ZIP smoke |
 | `macos` | macos | universal `.dmg`, audit + mount/launch/OCR smoke |
 | `release` | ubuntu | merged checksums, release notes, draft prerelease (tags only) |
+
+The install smokes run on the hosted runners, not on clean VMs: Windows
+installer and portable ZIP, macOS DMG, Linux AppImage/`.deb`, and the `.rpm`
+inside a Fedora container (`packaging/linux/smoke-rpm.sh`, `fedora:45` by
+default). They install, launch (CLI, GUI `--smoke-exit`, bundled-helper OCR)
+and remove, with a reinstall/upgrade pass where the package manager supports
+it, asserting the installed paths are gone. A full clean-VM install matrix,
+real hardware and the hard egress guarantees remain manual gates
+([limitations.md](limitations.md), [verification.md](verification.md)).
 
 The workflow has `contents: read` by default; only the `release` job gets
 `contents: write` to upload a draft release with the default `GITHUB_TOKEN`.
