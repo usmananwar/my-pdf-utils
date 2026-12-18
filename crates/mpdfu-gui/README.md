@@ -174,6 +174,23 @@ a final summary, output paths, and a local report path are shown with bundle
 strings and accessible names. The full guide, including naming, reports,
 cancellation, and limitations, is [docs/batch.md](../../docs/batch.md).
 
+## Reader workspace
+
+The reader screen (`screens/reader.rs`) is the viewing workspace for the
+`reader` domain (`crates/mpdfu-reader`): PDF pages through the engine, ePub
+chapters as reflowed text, and CBZ comic pages. A session per workspace tab
+keeps page, zoom mode, view rotation, layout, search results, links, and
+thumbnail progress; the screen only renders and maps clicks to controller
+calls. Thumbnails are generated in bounded batches with a bounded texture
+cache, the page canvas draws search highlights and clickable link areas, and
+external links become a shell action that hands the address to the OS
+browser. Session restore is persisted through the GUI settings with a
+reader-owned JSON schema. CBR is recognised and refused with an explanation
+(no permissively licensed RAR decoder), and protected ePub/comic containers
+are rejected without any decryption attempt. The full guide, including
+printing, keyboard shortcuts, limitations, and the manual print checklist,
+is [docs/reader.md](../../docs/reader.md).
+
 ## File dialogs
 
 The shell uses a product-owned in-app file picker plus drag-and-drop, recent

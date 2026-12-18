@@ -48,6 +48,7 @@ pub const DOMAINS: &[DomainRegistration] = &[
     mpdfu_forms::REGISTRATION,
     mpdfu_security::REGISTRATION,
     mpdfu_batch::REGISTRATION,
+    mpdfu_reader::REGISTRATION,
 ];
 
 /// Version line printed by `--version`.
