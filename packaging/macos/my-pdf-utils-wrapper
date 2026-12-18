@@ -1,0 +1,20 @@
+#!/bin/sh
+# GUI launcher inside my-pdf-utils.app. Points the product at the bundled OCR
+# helper/data. No network access, no update checks.
+set -eu
+case "$0" in
+    */*) self="$0" ;;
+    *) self="$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")" ;;
+esac
+while [ -L "$self" ]; do
+    link="$(readlink "$self")"
+    case "$link" in
+        /*) self="$link" ;;
+        *) self="$(dirname "$self")/$link" ;;
+    esac
+done
+here="$(cd "$(dirname "$self")" && pwd)"
+resources="$(cd "$here/../Resources" && pwd)"
+export MPDFU_TESSERACT="${MPDFU_TESSERACT:-$resources/ocr/tesseract}"
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$resources/ocr/tessdata}"
+exec "$here/my-pdf-utils-bin" "$@"

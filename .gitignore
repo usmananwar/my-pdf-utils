@@ -1,6 +1,10 @@
 # Rust build output
 /target/
 
+# Packaging/release staging and artifacts
+/build/
+target-repro-*/
+
 # Rust backup files
 **/*.rs.bk
 

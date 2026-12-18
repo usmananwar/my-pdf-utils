@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=my-pdf-utils
+GenericName=PDF utility suite
+Comment=Offline PDF tools, reader and editor
+Exec=my-pdf-utils
+TryExec=my-pdf-utils
+Icon=my-pdf-utils
+Terminal=false
+Categories=Office;Utility;Graphics;
+Keywords=PDF;OCR;Reader;Editor;Batch;
