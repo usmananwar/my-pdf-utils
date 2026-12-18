@@ -10,8 +10,10 @@
 //!   and placeholder egui already published.
 //! * [`test_support`] drives a screen headlessly with AccessKit enabled and
 //!   captures the resulting tree plus the sequence of focused names. It is the
-//!   single harness used by the per-screen conformance tests, so a label or
-//!   role removed from any screen fails an automated check.
+//!   single harness used by the per-screen conformance tests. Those tests
+//!   assert representative controls per workspace plus a cross-screen floor
+//!   (at least one named interactive control per screen); they do not claim to
+//!   assert every individual widget.
 //!
 //! No product/vendor name and no private requirements content is present here.
 
@@ -44,6 +46,27 @@ pub fn name_spin(response: &egui::Response, label: &str) {
     name(response, label);
 }
 
+/// Give an `ui.interact` region a complete AccessKit identity.
+///
+/// Raw interactive regions (for example a clickable link hotspot drawn over a
+/// rendered page) have no visible widget and therefore no accessible name,
+/// role or description. This helper publishes all three on the region's
+/// AccessKit node so screen readers announce it and keyboard users can find
+/// and activate it (egui maps Enter/Space on a focused `Sense::click()` region
+/// to [`egui::Response::clicked`]).
+pub fn interactive(
+    response: &egui::Response,
+    label: &str,
+    role: egui::accesskit::Role,
+    description: &str,
+) {
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_label(label);
+        node.set_role(role);
+        node.set_description(description);
+    });
+}
+
 /// Headless AccessKit test harness shared by every screen/workspace test.
 #[cfg(test)]
 pub mod test_support {
@@ -64,6 +87,8 @@ pub mod test_support {
         pub value: Option<String>,
         /// Expanded/collapsed state, when the control exposes one.
         pub expanded: Option<bool>,
+        /// Accessible description, when the control exposes one.
+        pub description: Option<String>,
     }
 
     /// A complete AccessKit tree plus the ordered names that held focus.
@@ -132,6 +157,7 @@ pub mod test_support {
                         toggled: node.toggled(),
                         value: node.value().map(str::to_owned),
                         expanded: node.is_expanded(),
+                        description: node.description().map(str::to_owned),
                     })
                 })
                 .collect()
@@ -214,7 +240,27 @@ pub mod test_support {
     /// that draw surfaces (menu, palette, picker, modals) through
     /// `egui::Context` rather than through a single `Ui`.
     #[must_use]
-    pub fn render_context_frames<F>(steps: usize, mut render: F) -> Snapshot
+    pub fn render_context_frames<F>(steps: usize, render: F) -> Snapshot
+    where
+        F: FnMut(&egui::Context),
+    {
+        render_context_tabs(steps, true, render)
+    }
+
+    /// Render `steps` headless frames of a whole-shell `ctx` closure with
+    /// AccessKit enabled and **no** Tab events, capturing the focused node on
+    /// each frame. This exposes the *default* focus a dialog requests on its
+    /// own (egui applies a `request_focus` one frame after it is issued), as
+    /// opposed to [`render_context_frames`] which proves reachability by Tab.
+    #[must_use]
+    pub fn render_context_focus_frames<F>(steps: usize, render: F) -> Snapshot
+    where
+        F: FnMut(&egui::Context),
+    {
+        render_context_tabs(steps, false, render)
+    }
+
+    fn render_context_tabs<F>(steps: usize, tab_after_first: bool, mut render: F) -> Snapshot
     where
         F: FnMut(&egui::Context),
     {
@@ -224,7 +270,7 @@ pub mod test_support {
         let mut nodes = Vec::new();
         for step in 0..steps {
             let mut events = Vec::new();
-            if step > 0 {
+            if tab_after_first && step > 0 {
                 events.push(egui::Event::Key {
                     key: egui::Key::Tab,
                     physical_key: None,
@@ -263,6 +309,21 @@ pub mod test_support {
             snapshot.role_of(name),
             Some(role),
             "control {name:?} must expose {role:?}; controls: {:?}",
+            snapshot.controls()
+        );
+    }
+
+    /// Assert that a named control publishes an accessible description.
+    ///
+    /// # Panics
+    /// Panics when no control with that name exposes the description.
+    pub fn assert_description(snapshot: &Snapshot, name: &str, expected: &str) {
+        assert!(
+            snapshot
+                .controls_named(name)
+                .iter()
+                .any(|control| control.description.as_deref() == Some(expected)),
+            "control {name:?} must expose description {expected:?}; controls: {:?}",
             snapshot.controls()
         );
     }
