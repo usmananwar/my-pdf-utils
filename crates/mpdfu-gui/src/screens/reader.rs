@@ -949,7 +949,7 @@ impl ReaderScreen {
             Some(mpdfu_reader::ReaderFormat::Epub) => {
                 show_epub_chapter(ui, &mut self.controller, tab);
             }
-            Some(mpdfu_reader::ReaderFormat::ComicZip) => {
+            Some(mpdfu_reader::ReaderFormat::ComicZip | mpdfu_reader::ReaderFormat::ComicRar) => {
                 if let Some(message) =
                     show_comic_page(ui, ctx, &mut self.controller, &mut self.textures, tab)
                 {

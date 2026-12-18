@@ -25,6 +25,10 @@ quick-xml = "=0.41.0"
 # the same version the rest of the workspace already locks). The ZIP
 # container itself is parsed by the reader with explicit size limits.
 flate2 = "=1.1.11"
+# Image header parsing for comic pages (MIT/Apache-2.0; the workspace pin).
+# Only headers are decoded here to enforce pixel/size caps before the GUI
+# decodes the full image; no image files are written to disk.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
 
 [dev-dependencies]
 tempfile = "=3.14.0"

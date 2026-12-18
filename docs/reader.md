@@ -16,8 +16,8 @@ operating system's default browser and nothing else.
 | --- | --- | --- |
 | PDF 1.0-2.0 | Full viewing | Opened through the shared engine; password-protected files prompt for the password. |
 | ePub (EPUB 3, common EPUB 2) | Reading view | Unprotected, reflowable books: chapter/TOC navigation, text search. |
-| CBZ (ZIP comic) | Page viewing | Image pages in natural file-name order (PNG, JPEG, WebP, BMP, TIFF). |
-| CBR (RAR comic) | Recognised, refused | See "CBR status" below. |
+| CBZ (ZIP comic) | Page viewing | Image pages in natural file-name order (PNG, JPEG, GIF, WebP, BMP, TIFF). |
+| CBR (RAR comic) | Page viewing | Unprotected RAR 4/RAR 5 through a local bsdtar/libarchive helper; see "CBR details" below. |
 | Encrypted/protected ePub or comic | Refused | Clear message; no password is tried and no decryption is attempted. |
 
 Opening is decided by content first: a PDF header opens as PDF, a ZIP
@@ -57,21 +57,57 @@ is reported as a naming mismatch instead of being silently read as CBZ.
 
 ### Comic details
 
-- CBZ pages are listed by natural name order (`page2` before `page10`) and
-  read on demand, so a large comic does not load into memory at once.
+- Pages are listed by natural name order (`page2` before `page10`) and read
+  on demand, so a large comic does not load into memory at once. The same
+  ordering applies to CBZ and CBR; numeric runs in paths and file names
+  compare by value, other text case-insensitively.
 - Encrypted ZIP entries are refused with a clear message.
-- Metadata files (`ComicInfo.xml`, thumbnails) are ignored; only decodable
-  image extensions become pages.
+- Metadata files (`ComicInfo.xml`, thumbnails) are ignored; only image
+  extensions the reader can decode become pages: PNG, JPEG, GIF, WebP, BMP,
+  and TIFF. Unknown image types are skipped at open.
 
-### CBR status
+### CBR details
 
-CBR is a RAR archive. This build has **no RAR decoder**: no permissively
-licensed RAR implementation is available, and the existing restricted-license
-and copyleft decoders cannot be linked under this project's dependency
-policy. The reader therefore recognises RAR content and refuses it with an
-explanation - it never renames it, never treats it as ZIP, and never
-extracts it with a proprietary tool. Convert the archive to CBZ (ZIP) with a
-tool you trust to read it here.
+Unprotected CBR (RAR 4 or RAR 5) comics open like CBZ comics. RAR decoding
+is delegated to a **separate local helper executable**, bsdtar/libarchive
+(BSD-2-Clause). It is invoked as an ordinary subprocess with an explicit
+argument list: `-tf` to list entries and `-xOf <archive> -- <entry>` to write
+one selected image page to stdout. No helper code is linked into the product,
+and **no archive entry is ever extracted to the filesystem**: pages are read
+into memory only, so crafted paths, traversal names, and link entries cannot
+create files or escape the archive. Opening a document or a page performs no
+network operations.
+
+Helper discovery, in order:
+
+1. `MPDFU_BSDTAR` - an explicit path to a bsdtar/libarchive executable. Its
+   `--version` output must name bsdtar or libarchive; a bad value is an
+   error, not a silent fallback.
+2. `bsdtar` on `PATH`.
+3. `tar` on `PATH` - Windows ships bsdtar as `C:\Windows\System32\tar.exe`,
+   and macOS ships bsdtar as `/usr/bin/tar`.
+4. Otherwise a clear error names the env var and installation options. On
+   Debian/Ubuntu install `libarchive-tools` (GNU tar alone cannot read RAR).
+   Building or packaging this product must bundle/ensure a BSD-2-Clause
+   bsdtar helper on targets that do not ship one; see the packaging notes.
+   No restricted or copyleft RAR implementation is used.
+
+Safety and limits:
+
+- Only plain, relative image paths become pages. Absolute paths, `..`,
+  backslashes, drive prefixes, control characters, leading `-`, and
+  non-image names are skipped.
+- Each helper call has null stdin (nothing is piped into it), bounded stdout
+  and stderr, and a timeout. The child is killed and reaped on timeout,
+  cancellation, or overflow. Listing is capped at 1 MiB, one page at
+  64 MiB, total pages per archive at 512 MiB, and decoded page geometry at
+  64 megapixels; image headers are checked before the GUI decodes the page.
+- Password-protected or encrypted archives are refused with a clear message.
+  No password is supplied and no circumvention is attempted. Corrupt RAR
+  files report a helper error instead of panicking or showing fake pages.
+- A `.cbr` file containing ZIP data is reported as a naming mismatch (rename
+  to `.cbz`); a `.cbz` file containing RAR data is likewise reported (rename
+  to `.cbr`). Neither is silently opened as the other format.
 
 ## Reading
 
@@ -180,10 +216,11 @@ contrast is tested in the GUI theme tests.
 - ePub is shown as reflowed plain text, not styled layout: images, CSS, and
   fixed layout are not rendered. Search highlights are shown in the result
   list rather than inline in the text.
-- CBR is refused (see above); protected archives are refused without any
-  decryption attempt.
+- CBR requires a local bsdtar/libarchive helper; protected archives are
+  refused without any decryption attempt.
 - Comic page decoding depends on the supported image formats; unknown image
-  types are skipped at open.
+  types are skipped at open. RAR entries with exotic compression methods are
+  reported by the helper rather than decoded by the product.
 - Printing depends on the platform print path; a headless machine has no
   printer and the submit command reports that.
 - Cross-document back-navigation returns within the current document; going
@@ -193,9 +230,10 @@ contrast is tested in the GUI theme tests.
 
 Automated: `cargo test -p mpdfu-reader` (formats, password flow, search
 options, rotation non-destructiveness, links, thumbnails on a 2,000-page
-generated fixture, session restore, print planning and command construction)
-and the GUI reader tests (headless rendering, texture cache, highlight
-mapping, keyboard paging).
+generated fixture, session restore, print planning and command construction,
+RAR4/RAR5 page order and decoding through the local helper, helper discovery,
+limits, and protected-archive refusal) and the GUI reader tests (headless
+rendering, texture cache, highlight mapping, keyboard paging).
 
 Manual, per platform (release gate; not claimed as run here):
 
@@ -209,8 +247,10 @@ Manual, per platform (release gate; not claimed as run here):
 4. Follow an internal link, use Back/Forward, follow a link to another local
    document, and a broken one (message shown).
 5. Open a generated ePub: TOC jump, chapter next/prev, search.
-6. Open a generated CBZ: page next/prev; try a CBR: the refusal message
-   appears and no file changes.
+6. Open a generated CBZ and an unprotected generated CBR (RAR4 and RAR5):
+   pages appear in natural order and next/prev works. Try a protected CBR:
+   the refusal message appears and no file changes. On a machine without the
+   helper, the install/bundle guidance appears instead of a blank page.
 7. Print a PDF and an ePub chapter through the OS path: page range, copies,
    and orientation arrive in the dialog/queue; cancel works. Confirm comics
    report the documented refusal.
@@ -218,3 +258,10 @@ Manual, per platform (release gate; not claimed as run here):
    Turn restore off and restart: they do not.
 9. Keyboard-only pass: reach every control with Tab, activate with
    Enter/Space, and use the page/zoom/rotate shortcuts.
+
+Platform notes for the manual pass: on Windows, `tar --version` in a terminal
+reports bsdtar/libarchive; on macOS `/usr/bin/tar --version` does the same. On
+Linux install `libarchive-tools`; GNU tar is rejected by the version check, so
+a missing helper is reported before a CBR is opened rather than showing blank
+pages. Packaging builds must provide the same helper on targets that do not
+ship one.
