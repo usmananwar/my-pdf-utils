@@ -552,11 +552,13 @@ fn plan_extract(
     })
 }
 
-/// Standalone serialized size of one page, used as its size weight.
+/// Estimated standalone size of one page, used as its size weight.
+///
+/// The engine reads the page's content streams directly instead of cloning
+/// and serialising the whole source document for every page. That keeps a
+/// 500 MB split linear in page count; see `Document::page_weight_bytes`.
 fn page_weight(document: &Document, page: u32) -> Result<u64> {
-    let (mut single, _) = document.extract_to_document(&[page])?;
-    let bytes = single.to_bytes()?;
-    Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    document.page_weight_bytes(page)
 }
 
 fn size_parts(weights: &[u64], target: u64) -> Vec<Vec<u32>> {
@@ -644,8 +646,9 @@ fn split_page_lists(document: &Document, mode: &SplitMode) -> Result<SplitPlanSp
             }
             let parts = size_parts(&weights, *bytes);
             let slack = "size mode is approximate: each part is filled until adding the next page would exceed the target; \
-                 a single page larger than the target forms its own part (smallest-page slack) and shared resources make \
-                 the estimate conservative"
+                 a single page larger than the target forms its own part (smallest-page slack). Weights are estimated from \
+                 each page's content streams; large shared objects are excluded because cloning them once per page made \
+                 500 MB splits prohibitively slow"
                 .to_owned();
             Ok(SplitPlanSpec {
                 page_lists: parts,
