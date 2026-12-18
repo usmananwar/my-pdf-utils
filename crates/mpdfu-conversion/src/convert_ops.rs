@@ -137,6 +137,12 @@ pub fn execute_convert_with_observer(
             "the input file does not exist or is not a regular file",
         ));
     }
+    // Check an explicit output against the input *before* the writability
+    // check: otherwise an existing input file looks like an output collision
+    // and the documented exit-2 usage guard is masked by exit 6.
+    if let Some(explicit) = &task.output {
+        context.ensure_output_not_input(&task.input, explicit)?;
+    }
     let output = plan_output(task, context)?;
     context.ensure_output_not_input(&task.input, &output)?;
     if context.dry_run {
@@ -497,12 +503,16 @@ fn export_docx(doc: &Document, pages: &[u32], warnings: &mut Vec<String>) -> Res
         );
     }
     body.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>"#);
-    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#;
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr><w:qFormat/></w:style></w:styles>"#;
     let mut z = ZipWriter::new();
     z.add_file("[Content_Types].xml", content_types.as_bytes().to_vec())?;
     z.add_file("_rels/.rels", rels.as_bytes().to_vec())?;
     z.add_file("word/document.xml", body.into_bytes())?;
+    z.add_file("word/_rels/document.xml.rels", doc_rels.as_bytes().to_vec())?;
+    z.add_file("word/styles.xml", styles.as_bytes().to_vec())?;
     z.finish()
 }
 
@@ -780,10 +790,21 @@ fn export_pdfa(
     _context: &OperationContext,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<u8>> {
-    warnings.push(format!("PDF/A output uses rasterized page rendering with embedded {} metadata. It preserves visual appearance and page order but not original vector/tag structure; text is overlaid as invisible text where extractable.", options.pdfa_profile.as_str()));
-    let mut out = lopdf::Document::with_version("1.7");
+    warnings.push(format!("PDF/A output uses rasterized page rendering with embedded {} metadata, a deterministic trailer /ID and an sRGB output intent. It preserves visual appearance and page order but not original vector/tag structure; text is overlaid as invisible text where extractable.", options.pdfa_profile.as_str()));
+    let version = match options.pdfa_profile {
+        crate::convert::PdfaProfile::A1b => "1.4",
+        crate::convert::PdfaProfile::A2b | crate::convert::PdfaProfile::A3b => "1.7",
+    };
+    let mut out = lopdf::Document::with_version(version);
+    // PDF/A-1b forbids cross-reference streams (ISO 19005-1 cl. 6.1.4);
+    // lopdf defaults to them, so A-1b needs a classic xref table and a PDF 1.4
+    // header. A-2b/A-3b keep the compact xref stream allowed by those parts.
+    if options.pdfa_profile == crate::convert::PdfaProfile::A1b {
+        out.reference_table.cross_reference_type = lopdf::xref::XrefType::CrossReferenceTable;
+    }
     let pages_root_id = out.new_object_id();
     let mut kids: Vec<lopdf::Object> = Vec::new();
+    let mut id_seed = options.pdfa_profile.as_str().as_bytes().to_vec();
 
     let icc = minimal_srgb_icc();
     let icc_id = out.add_object(lopdf::Stream::new(lopdf::dictionary! { "N" => 3i64, "Alternate" => "DeviceRGB", "Length" => len_i64(icc.len()) }, icc));
@@ -804,6 +825,12 @@ fn export_pdfa(
         let width_pt = (f64::from(rendered.width_px) * 72.0 / f64::from(options.dpi)) as f32;
         let height_pt = (f64::from(rendered.height_px) * 72.0 / f64::from(options.dpi)) as f32;
         let rgb = rgba_to_rgb(&rendered.rgba8);
+        // Mix a bounded sample of the rasterised page into the deterministic
+        // file identifier so identical inputs always produce the same /ID.
+        id_seed.extend_from_slice(&rendered.width_px.to_le_bytes());
+        id_seed.extend_from_slice(&rendered.height_px.to_le_bytes());
+        id_seed.extend_from_slice(&rgb[..rgb.len().min(64)]);
+        id_seed.extend_from_slice(&rgb[rgb.len().saturating_sub(64)..]);
         let mut img_stream = lopdf::Stream::new(
             lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => i64::from(rendered.width_px), "Height" => i64::from(rendered.height_px), "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8i64, "Length" => len_i64(rgb.len()) },
             rgb,
@@ -852,8 +879,20 @@ fn export_pdfa(
     if let Ok(lopdf::Object::Dictionary(cat)) = out.get_object_mut(catalog_id) {
         cat.set("Metadata", metadata_id);
     }
-    let info_id = out.add_object(lopdf::dictionary! { "Title" => lopdf::Object::string_literal("Converted PDF/A"), "Producer" => lopdf::Object::string_literal("mpdfu"), "Creator" => lopdf::Object::string_literal("mpdfu convert") });
+    // Keep the Info dictionary minimal: PDF/A-1b cl. 6.7.3 requires each
+    // present Info field to match its XMP counterpart, and the XMP above only
+    // carries title, creator and producer.
+    let info_id = out.add_object(lopdf::dictionary! {
+        "Title" => lopdf::Object::string_literal("Converted PDF/A"),
+        "Creator" => lopdf::Object::string_literal("mpdfu convert"),
+        "Producer" => lopdf::Object::string_literal("mpdfu"),
+    });
     out.trailer.set("Info", info_id);
+    // ISO 19005-1/2/3 cl. 6.1.3 requires a trailer /ID. For xref streams the
+    // trailer is the XRef stream dictionary, which lopdf derives from here.
+    let file_id = deterministic_file_id(&id_seed);
+    let id_object = lopdf::Object::String(file_id.to_vec(), lopdf::StringFormat::Hexadecimal);
+    out.trailer.set("ID", vec![id_object.clone(), id_object]);
     let mut buf = Vec::new();
     out.save_to(&mut buf)
         .map_err(|e| MpdfuError::internal(format!("failed to write PDF/A: {e}")))?;
@@ -873,6 +912,25 @@ fn pdf_text_escape(s: &str) -> String {
         }
     }
     o
+}
+
+/// Build a stable 16-byte file identifier from deterministic PDF content.
+///
+/// Two different FNV-1a offsets give the pair of identifiers the trailer
+/// expects without adding a hashing dependency or using wall-clock time.
+fn deterministic_file_id(seed: &[u8]) -> [u8; 16] {
+    fn fnv1a(bytes: &[u8], offset: u64) -> u64 {
+        let mut hash = offset;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100_0000_01B3);
+        }
+        hash
+    }
+    let mut id = [0_u8; 16];
+    id[..8].copy_from_slice(&fnv1a(seed, 0xCBF2_9CE4_8422_2325).to_be_bytes());
+    id[8..].copy_from_slice(&fnv1a(seed, 0x8422_2325_CBF2_9CE4).to_be_bytes());
+    id
 }
 
 fn len_i64(value: usize) -> i64 {

@@ -69,7 +69,7 @@ PENDING_OPERATIONS = [
     ),
     ("ui-thread-stall", "requires an interactive GUI instrumentation harness"),
     ("ocr", "OCR runs through the local helper but is not wired into a timed benchmark operation yet (helper discovery, rasterisation and recognition are not instrumented)"),
-    ("conversion", "image2pdf and scan are implemented; 'convert' remains a stub, and scanner throughput needs real hardware (manual release gate)"),
+    ("conversion", "image2pdf, scan and convert are implemented; convert fidelity is measured by tools/verify/convert/fidelity.py rather than timed here, and scanner throughput needs real hardware (manual release gate)"),
     ("batch-cadence", "batch is implemented and its per-item/second cadence is asserted by the Rust engine and batch CLI tests; this benchmark does not instrument process stderr flush timing"),
     ("session-restore", "session persistence/restore is not implemented"),
 ]
