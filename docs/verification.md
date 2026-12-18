@@ -187,9 +187,9 @@ wrapper. If namespace privileges are unavailable, the script reports PENDING
 for the hard guarantee and still runs with dead-end proxy variables. A
 packet-capture assertion of "zero product-originated connections" remains a
 manual platform gate, not a claimed automated result. The link-click path
-(handing external URLs to the OS browser rather
-than opening them in-process) is reported PENDING until the reader feature
-lands.
+(handing external URLs to the OS browser only after an explicit user click,
+not opening them in-process) is implemented by the Reader; automated GUI
+click-through coverage remains PENDING and is a manual platform check.
 
 ## Security and reliability
 

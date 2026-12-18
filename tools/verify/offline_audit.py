@@ -497,8 +497,8 @@ def main(argv: list[str] | None = None) -> int:
 
     report.pending(
         "link-click browser path",
-        "external links are only handed to the OS by the GUI shell; no automated "
-        "click-through test until the reader feature lands",
+        "the Reader hands external links to the OS browser only after an explicit "
+        "user click; automated GUI click-through coverage is still pending",
     )
 
     if args.self_test:
