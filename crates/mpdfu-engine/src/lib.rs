@@ -82,6 +82,9 @@ pub mod document;
 /// content-stream edits, page geometry, font embedding, and image extraction.
 pub mod editing;
 pub mod model;
+/// Additive read-only helpers for document readers: page text lines and
+/// resolved link targets.
+pub mod reader;
 mod redact;
 pub mod render;
 pub mod security;
@@ -127,6 +130,7 @@ pub use model::{
     RenderOptions, RenderedPage, XfaInfo,
 };
 pub use ocr_text::{OcrLayerSummary, SearchableWord, effective_display_rotation, layer_text_basis};
+pub use reader::{LinkTarget, PageLink, PageTextLine};
 pub use redact::{
     RedactionRect, RedactionSpec, RedactionSummary, apply_permanent_whiteout, redact_document,
 };
