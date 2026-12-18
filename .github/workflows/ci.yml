@@ -41,8 +41,9 @@ jobs:
             libarchive-tools
 
       # CBR tests require a real bsdtar/libarchive helper. Ubuntu installs
-      # libarchive-tools above; Windows ships tar.exe (bsdtar) and macOS
-      # ships /usr/bin/tar (bsdtar). Fail early with an actionable message.
+      # libarchive-tools above; Windows ships %SystemRoot%\System32\tar.exe
+      # (bsdtar) ahead of a developer shell's GNU tar, and macOS ships
+      # /usr/bin/tar (bsdtar). Fail early with an actionable message.
       - name: Check local archive helper for CBR tests
         shell: bash
         run: |

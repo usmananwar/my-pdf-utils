@@ -84,9 +84,10 @@ Helper discovery, in order:
    `--version` output must name bsdtar or libarchive; a bad value is an
    error, not a silent fallback.
 2. `bsdtar` on `PATH`.
-3. `tar` on `PATH` - Windows ships bsdtar as `C:\Windows\System32\tar.exe`,
-   and macOS ships bsdtar as `/usr/bin/tar`.
-4. Otherwise a clear error names the env var and installation options. On
+3. On Windows, `%SystemRoot%\System32\tar.exe` (bsdtar) is preferred over any
+   `tar` from a developer shell, which is often GNU tar.
+4. `tar` on `PATH` - macOS ships bsdtar as `/usr/bin/tar`.
+5. Otherwise a clear error names the env var and installation options. On
    Debian/Ubuntu install `libarchive-tools` (GNU tar alone cannot read RAR).
    Building or packaging this product must bundle/ensure a BSD-2-Clause
    bsdtar helper on targets that do not ship one; see the packaging notes.
