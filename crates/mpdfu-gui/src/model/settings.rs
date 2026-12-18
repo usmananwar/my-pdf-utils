@@ -68,6 +68,9 @@ pub struct GuiSettings {
     pub theme: ThemeMode,
     /// Last directory used by the in-app file picker.
     pub last_directory: Option<PathBuf>,
+    /// Last reader session snapshot (tabs, per-tab page/zoom/mode), as JSON
+    /// owned by the reader domain. `None` until the reader saves one.
+    pub reader_session: Option<String>,
 }
 
 /// Owner of one `gui-settings.json` file.
@@ -175,6 +178,8 @@ mod tests {
         store.dismiss_welcome()?;
         store.set_theme(ThemeMode::Dark)?;
         store.set_last_directory("/docs")?;
+        store.settings_mut().reader_session = Some("{\"version\":1}".to_owned());
+        store.save()?;
         assert!(dir.path().join(SETTINGS_FILE_NAME).is_file());
 
         let reloaded = SettingsStore::load(dir.path());
@@ -183,6 +188,10 @@ mod tests {
         assert_eq!(
             reloaded.settings().last_directory,
             Some(std::path::PathBuf::from("/docs"))
+        );
+        assert_eq!(
+            reloaded.settings().reader_session.as_deref(),
+            Some("{\"version\":1}")
         );
         Ok(())
     }

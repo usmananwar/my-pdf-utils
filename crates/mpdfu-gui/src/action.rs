@@ -71,6 +71,18 @@ pub enum Action {
     CancelJob(JobId),
     /// Remove finished jobs from the list.
     ClearFinishedJobs,
+    /// Hand an already validated web address to the OS browser (explicit
+    /// user click only; the product never fetches it).
+    OpenExternalUrl(String),
+    /// Mirror reader view state into a workspace tab (page and zoom).
+    UpdateTabView {
+        /// Tab to update.
+        id: TabId,
+        /// New 1-based page, when changed.
+        page: Option<usize>,
+        /// New zoom as a whole percentage, when changed.
+        zoom_percent: Option<u16>,
+    },
     /// Quit the application.
     Quit,
 }
