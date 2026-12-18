@@ -217,10 +217,16 @@ click-through coverage remains PENDING and is a manual platform check.
 `benchmark.py` records platform/OS/CPU/RAM, cache state, corpus description,
 repetitions and min/median/mean/max/stdev per operation. It measures cold CLI
 startup (`--version`, `--help`), GUI headless startup, and inspect/merge/split/
-extract/rotate on a generated typical document. With `--envelope` it also
+extract/rotate on a generated typical document, plus an informational small
+TXT conversion (not a 2000-page conversion gate). With `--envelope` it also
 measures inspect on an on-demand document of up to 2000 pages / 500 MB. Peak
 resident memory is reported where a standard-library child-process RSS API is
-available, otherwise `N/A`.
+available (Unix `getrusage`), otherwise `N/A` — never a guessed number.
+
+An archived, honest run against the issue #24 budget ledger is in
+[`tools/verify/bench_reports/hardening-2026-12-18.md`](../tools/verify/bench_reports/hardening-2026-12-18.md).
+It records the actual host (not the reference class), corpus, repetitions,
+measured numbers, and every issue budget as PASS or PENDING with a reason.
 
 Reference-class machine for the published budgets: **4 cores, 16 GB RAM, SSD,
 1080p**. Quick mode (CI) is labelled `ADVISORY`: it uses relaxed 120 s budgets
@@ -233,20 +239,28 @@ is written to `<OUTPUT_DIR>/benchmark-report.md`, with structured data in
 `<OUTPUT_DIR>/benchmark-summary.json`.
 
 These operations are explicitly PENDING, never fabricated: GUI first-page
-render, cancel acknowledgement/termination, UI-thread stall, OCR, conversion,
-batch progress cadence, and session-restore startup.
+render, cancel acknowledgement/termination, UI-thread stall, the 100-page 300
+dpi OCR gate, the 2000-page conversion gates, batch progress cadence, 2000-page
+whole-document search, peak-RSS/no-OOM memory gates, and 10-tab session restore
+timing. Session persistence and restore are implemented and GUI-tested; only
+their timing is pending.
 
 ## Accessibility
 
-`accessibility.py` runs the existing GUI string-bundle lint, checks that the
-i18n bundle parses and has no empty values, and runs the GUI crate tests that
-cover theme/contrast and bundle completeness. Automated results are reported
-as PASS/FAIL.
+`accessibility.py` runs the GUI string-bundle lint, checks that the i18n bundle
+parses and has no empty values, and runs the GUI crate tests. Those tests now
+include headless AccessKit tree/keyboard assertions for every registered screen
+and workspace (`crates/mpdfu-gui/src/a11y.rs`), not just theme/contrast and
+bundle completeness. Automated results are reported as PASS/FAIL.
 
-Keyboard-only, screen-reader and high-contrast reviews require a human and
-real hardware. Use the template at
+The archived audit is
+[`tools/verify/accessibility-audit-2026-12-18.md`](../tools/verify/accessibility-audit-2026-12-18.md):
+a screen inventory, findings/fixes, automated evidence and the remaining
+manual gates. Keyboard-only, screen-reader and high-contrast reviews still
+require a human and real hardware. Use the template at
 `tools/verify/templates/manual-accessibility-audit.md` and attach the filled
-report to the release record. No GUI product code is modified by the toolkit.
+report to the release record. The orchestration toolkit itself does not modify
+GUI product code; the accessibility fixes live in the GUI crate.
 
 ## SBOM, notices and licenses
 
@@ -291,7 +305,7 @@ a harness hook is waiting.
 | #21 | This toolkit | All harnesses in this document |
 | #22 | Batch / packaging | Batch cadence benchmark; package content/install/offline smokes run in the release workflow ([release.md](release.md)) |
 | #23 | Platform polish | Manual platform matrix in the release checklist |
-| #24 | Session / settings | Session-restore benchmark PENDING until persistence lands |
+| #24 | Accessibility / performance hardening | Per-workspace AccessKit tests and string lint are automated; archived audit and benchmark report record manual/reference gates as PENDING ([accessibility audit](../tools/verify/accessibility-audit-2026-12-18.md), [benchmark report](../tools/verify/bench_reports/hardening-2026-12-18.md)) |
 
 ## Manual hardware and platform gates
 
