@@ -25,9 +25,16 @@ previews.
 - PDF conversion (`convert`) to DOCX, XLSX, PPTX, HTML, RTF, TXT, page images
   and PDF/A-style output, with a GUI workspace, local OCR routing and a
   corpus-tested fidelity harness.
+- Headless AccessKit name/role/state/focus tests for every GUI screen and
+  workspace, a shared accessibility test harness, and archived audit and
+  benchmark evidence (`tools/verify/`).
 
 ### Fixed
 
+- Primary text, combo and password fields in the pages, conversion, forms,
+  security and batch workspaces now expose programmatic accessible names while
+  keeping their AccessKit role, value and placeholder; previously empty fields
+  were nameless to assistive technology.
 - PDF/A generation now writes a deterministic trailer `/ID` for all profiles
   and uses PDF 1.4 with a classic xref table for PDF/A-1b. The archive keeps
   the raster page image, sRGB output intent and `pdfaid` identifier, with an
