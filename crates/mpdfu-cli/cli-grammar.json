@@ -199,8 +199,8 @@
     {
       "about": "Convert a document to another format",
       "domain": "conversion",
-      "implemented": false,
-      "usage_args": "[ARGS]...",
+      "implemented": true,
+      "usage_args": "<FORMAT> <INPUT> [--out <PATH>] [--pages <RANGES>] [--pdfa-profile <PROFILE>] [--dpi <N>] [--jpeg-quality <N>] [--ocr] [--ocr-lang <CODE>] [--ocr-helper <PATH>] [--ocr-tessdata <DIR>] [--ocr-dpi <N>]",
       "verb": "convert"
     },
     {

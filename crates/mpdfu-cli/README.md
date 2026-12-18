@@ -45,7 +45,7 @@ envelope to stdout.
 | --- | --- | --- |
 | `inspect`, `merge`, `split`, `extract`, `rotate`, `mix` | pages | implemented |
 | `image2pdf`, `scan` | conversion | implemented |
-| `convert` | conversion | not yet |
+| `convert` | conversion | implemented |
 | `ocr`, `langpack` | ocr | implemented |
 | `watermark`, `header-footer`, `page-numbers`, `insert`, `flatten` | editing | implemented |
 | `compress`, `redact` | editing | implemented |

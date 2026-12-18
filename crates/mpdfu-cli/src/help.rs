@@ -176,6 +176,21 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
             "  --save-settings               Persist these capture settings\n",
             "  --ocr [--ocr-lang CODE ...]   Add a local OCR searchable text layer\n",
         ));
+    } else if verb == "convert" {
+        out.push_str(concat!(
+            "  <FORMAT>                  docx|xlsx|pptx|html|rtf|txt|png|jpg|tiff|pdfa\n",
+            "  <INPUT>                   Source PDF file\n",
+            "  --out <PATH>              Output file or base name (default: <stem>-<format>.<ext>)\n",
+            "  --pages <RANGES>          1-based pages: 1-3,5,last, 4- (default: all)\n",
+            "  --pdfa-profile <PROFILE>  2b (default), 1b or 3b (PDF/A target only)\n",
+            "  --dpi <N>                 Rasterisation DPI, 72..600 (default: 200)\n",
+            "  --jpeg-quality <N>        JPEG quality, 1..100 (default: 85)\n",
+            "  --ocr                     Route scanned/image-only pages through local OCR\n",
+            "  --ocr-lang <CODE>         OCR language codes (default: eng; implies --ocr)\n",
+            "  --ocr-helper <PATH>       Explicit local OCR helper executable\n",
+            "  --ocr-tessdata <DIR>      Explicit local language-data directory\n",
+            "  --ocr-dpi <N>             OCR preprocessing DPI, 72..600 (default: 300)\n",
+        ));
     } else if verb == "langpack" {
         out.push_str(concat!(
             "  install --dir <DIR>      Install packs from a local directory\n",
@@ -236,6 +251,14 @@ pub fn verb_help_text(verb: &str) -> Option<String> {
              mpdfu scan --backend sane --list-devices\n  \
              mpdfu scan --device scanner-1 --dpi 300 --duplex long-edge --json\n  \
              mpdfu scan --backend wia --save-settings --ocr --ocr-lang eng\n",
+        );
+    } else if verb == "convert" {
+        out.push_str(
+            "\nExamples:\n  \
+             mpdfu convert docx report.pdf --pages 1-3 --out report.docx\n  \
+             mpdfu convert png report.pdf --dpi 200 --out-dir ./pages --json\n  \
+             mpdfu convert pdfa report.pdf --pdfa-profile 2b --out archive.pdf\n  \
+             mpdfu convert txt scan.pdf --ocr --ocr-lang eng --ocr-helper /local/bin/helper\n",
         );
     } else if verb == "langpack" {
         out.push_str(
