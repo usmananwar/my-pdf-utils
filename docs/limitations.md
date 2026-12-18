@@ -68,7 +68,11 @@ the known limits; each feature guide has the details.
   Unsigned/not notarized. The OCR helper architecture caveat above applies.
 - **Linux**: x86_64, built on a current Ubuntu LTS runner with its glibc.
   Very old distributions may need a source build. The GUI needs an
-  OpenGL-capable X11 or Wayland session; the CLI works headless.
+  OpenGL-capable X11 or Wayland session; the CLI works headless. Offline runtime
+  checks use an unprivileged network namespace when the host allows it; where
+  it does not, they fall back to dead-end proxy variables (soft isolation) and
+  the hard egress guarantee stays a manual gate. Windows uses outbound firewall
+  rules and macOS a sandbox profile for the hard block.
 
 ## Accessibility
 
@@ -78,6 +82,15 @@ off. See [accessibility.md](accessibility.md).
 
 ## Documentation and verification gaps
 
+- Package install/uninstall smokes run on the CI runners: the Windows installer
+  and portable ZIP, the macOS DMG, the Linux AppImage and `.deb`, and the `.rpm`
+  inside a clean Fedora container. These are container/runner checks, not full
+  clean-VM or real-hardware installs, so the manual clean-VM matrix (upgrade
+  paths, desktop integration, printer setup) remains an open release gate.
+- The Linux offline runtime audit uses soft isolation (dead-end proxy
+  variables) when unprivileged network namespaces are unavailable; the hard
+  block is only proven on hosts that allow the namespace. Packet-capture
+  evidence of zero product-originated connections remains a manual gate.
 - Some manual hardware and platform gates remain: real printer/scanner devices,
   a full GUI egress capture, a screen-reader audit, and the release-mode
   benchmark on reference hardware ([verification.md](verification.md)).
@@ -90,7 +103,8 @@ off. See [accessibility.md](accessibility.md).
 
 The Rust workspace test suite, clippy with warnings denied, formatting,
 `cargo deny`, offline source audit, CLI contract/help checks, SBOM/license
-audit, docs link checks and package content audits run in CI. Installer
-smoke tests (install, launch, OCR, uninstall) run in the release workflow on
-Windows, macOS and Linux. Manual gates are listed above and in
+audit, docs link checks and package content audits run in CI. Installer smoke
+tests (install, launch, OCR, reinstall, uninstall) run in the release workflow
+on Windows (installer and portable ZIP), macOS and Linux (AppImage, `.deb`, and
+the `.rpm` in a Fedora container). Manual gates are listed above and in
 [verification.md](verification.md).
