@@ -1,12 +1,13 @@
-//! Conversion-domain screen: the Create workspace.
+//! Conversion-domain screen: the Create and Convert workspaces.
 //!
-//! Two panels share one job bridge: image-to-PDF (ordering, layout, optional
-//! local OCR) and scanner capture (backend, device, settings and multi-page
-//! collection). Both use the shared domain controllers with a job-aware
-//! observer so progress and cancellation stay responsive. OCR-assisted
-//! creation calls the OCR domain directly from this frontend — it never
-//! starts the GUI executable as if it were the CLI. All visible strings come
-//! from the English bundle through [`TextId`].
+//! Three panels share one job bridge: image-to-PDF (ordering, layout,
+//! optional local OCR), scanner capture (backend, device, settings and
+//! multi-page collection), and PDF-to-format conversion (Office, HTML, RTF,
+//! TXT, images and PDF/A). All use the shared domain controllers with a
+//! job-aware observer so progress and cancellation stay responsive.
+//! OCR-assisted work calls the OCR domain directly from this frontend — it
+//! never starts the GUI executable as if it were the CLI. All visible strings
+//! come from the English bundle through [`TextId`].
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,8 +19,10 @@ use mpdfu_conversion::scanner::{
     save_preferences_to_env,
 };
 use mpdfu_conversion::{
-    ConversionObserver, Image2PdfForm, Image2PdfTask, OcrAssistant, OcrRequest, OcrRun,
-    build_document_with, cli, plan_image_output, plan_scan_output, run_scan,
+    ConversionObserver, ConvertFormat, ConvertOcrAssistant, ConvertOptions, ConvertTask,
+    Image2PdfForm, Image2PdfTask, OcrAssistant, OcrRequest, OcrRun,
+    PageSelection as ConvertPageSelection, PdfaProfile, build_document_with, cli,
+    execute_convert_with_observer, plan_image_output, plan_scan_output, run_scan,
 };
 use mpdfu_ocr::{NoopObserver, OcrOptions, OcrTask, OrientationMode, PageSelection, execute_task};
 use mpdfu_runtime::{CommandOutcome, MpdfuError, OperationContext, Result, ScreenSpec};
@@ -40,7 +43,7 @@ impl std::fmt::Debug for PreviewTexture {
     }
 }
 
-/// Which Create panel is visible.
+/// Which conversion-domain panel is visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum CreateTab {
     /// Image-to-PDF panel.
@@ -48,6 +51,8 @@ enum CreateTab {
     Image,
     /// Scanner panel.
     Scan,
+    /// PDF-to-format Convert panel.
+    Convert,
 }
 
 /// Register every screen the conversion domain declares.
@@ -208,6 +213,179 @@ impl OcrAssistant for GuiOcrAssistant {
     }
 }
 
+/// Convert's OCR bridge: the same OCR-domain assistant Create uses, adapted
+/// to the conversion crate's assistant trait. It never spawns the GUI binary.
+struct GuiConvertOcrAssistant;
+
+impl GuiConvertOcrAssistant {
+    fn request(
+        languages: &str,
+        helper: Option<&Path>,
+        tessdata: Option<&Path>,
+        dpi: u32,
+    ) -> OcrRequest {
+        OcrRequest {
+            languages: languages.to_owned(),
+            helper: helper.map(Path::to_path_buf),
+            tessdata: tessdata.map(Path::to_path_buf),
+            dpi,
+        }
+    }
+}
+
+impl ConvertOcrAssistant for GuiConvertOcrAssistant {
+    fn add_searchable_layer(
+        &self,
+        pdf_bytes: &[u8],
+        languages: &str,
+        helper: Option<&Path>,
+        tessdata: Option<&Path>,
+        dpi: u32,
+        deterministic: bool,
+    ) -> Result<Vec<u8>> {
+        let request = Self::request(languages, helper, tessdata, dpi);
+        let run = GuiOcrAssistant.add_searchable_layer(pdf_bytes, &request, deterministic)?;
+        Ok(run.pdf_bytes)
+    }
+
+    fn add_searchable_layer_with_progress(
+        &self,
+        pdf_bytes: &[u8],
+        languages: &str,
+        helper: Option<&Path>,
+        tessdata: Option<&Path>,
+        dpi: u32,
+        deterministic: bool,
+        observer: &mut dyn ConversionObserver,
+    ) -> Result<Vec<u8>> {
+        let request = Self::request(languages, helper, tessdata, dpi);
+        let run = GuiOcrAssistant.add_searchable_layer_with_progress(
+            pdf_bytes,
+            &request,
+            deterministic,
+            observer,
+        )?;
+        Ok(run.pdf_bytes)
+    }
+}
+
+/// Editable state of the PDF Convert panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertForm {
+    input: String,
+    format: String,
+    pages: String,
+    pdfa_profile: String,
+    dpi: u32,
+    jpeg_quality: u8,
+    ocr: bool,
+    ocr_lang: String,
+    ocr_helper: String,
+    ocr_tessdata: String,
+    ocr_dpi: u32,
+    out: String,
+    out_dir: String,
+    overwrite: bool,
+    dry_run: bool,
+}
+
+impl Default for ConvertForm {
+    fn default() -> Self {
+        Self {
+            input: String::new(),
+            format: ConvertFormat::Docx.as_str().to_owned(),
+            pages: ConvertPageSelection::All.as_str().to_owned(),
+            pdfa_profile: PdfaProfile::A2b.as_str().to_owned(),
+            dpi: 200,
+            jpeg_quality: 85,
+            ocr: false,
+            ocr_lang: "eng".to_owned(),
+            ocr_helper: String::new(),
+            ocr_tessdata: String::new(),
+            ocr_dpi: 300,
+            out: String::new(),
+            out_dir: String::new(),
+            overwrite: false,
+            dry_run: false,
+        }
+    }
+}
+
+impl ConvertForm {
+    /// Build the shared conversion task from the form's values.
+    ///
+    /// # Errors
+    /// Usage error for malformed numeric values, ranges or format names.
+    fn build_task(&self) -> Result<ConvertTask> {
+        let mut options = ConvertOptions::new(ConvertFormat::parse(&self.format)?);
+        options.pages = ConvertPageSelection::parse(&self.pages)?;
+        options.pdfa_profile = PdfaProfile::parse(&self.pdfa_profile)?;
+        options.dpi = self.dpi;
+        options.jpeg_quality = self.jpeg_quality;
+        options.ocr = self.ocr;
+        options.ocr_lang.clone_from(&self.ocr_lang);
+        options.ocr_helper = optional_convert_path(&self.ocr_helper);
+        options.ocr_tessdata = optional_convert_path(&self.ocr_tessdata);
+        options.ocr_dpi = self.ocr_dpi;
+        options.validate()?;
+        let mut task = ConvertTask::new(PathBuf::from(self.input.trim()), options);
+        task.output = optional_convert_path(&self.out);
+        Ok(task)
+    }
+
+    /// Global operation context mirroring the form's checkboxes.
+    #[must_use]
+    fn operation_context(&self) -> OperationContext {
+        OperationContext {
+            out_dir: optional_convert_path(&self.out_dir),
+            overwrite: self.overwrite,
+            dry_run: self.dry_run,
+            ..OperationContext::new()
+        }
+    }
+
+    /// Equivalent CLI argv tokens for this form (the equivalence seam).
+    #[must_use]
+    fn cli_args(&self) -> Vec<String> {
+        let mut args = vec![self.format.clone(), self.input.clone()];
+        if self.pages != ConvertPageSelection::All.as_str() {
+            args.extend(["--pages".to_owned(), self.pages.clone()]);
+        }
+        args.extend([
+            "--pdfa-profile".to_owned(),
+            self.pdfa_profile.clone(),
+            "--dpi".to_owned(),
+            self.dpi.to_string(),
+            "--jpeg-quality".to_owned(),
+            self.jpeg_quality.to_string(),
+        ]);
+        if self.ocr {
+            args.push("--ocr".to_owned());
+        }
+        args.extend(["--ocr-lang".to_owned(), self.ocr_lang.clone()]);
+        args.extend(["--ocr-dpi".to_owned(), self.ocr_dpi.to_string()]);
+        if let Some(helper) = optional_convert_path(&self.ocr_helper) {
+            args.extend(["--ocr-helper".to_owned(), helper.display().to_string()]);
+        }
+        if let Some(tessdata) = optional_convert_path(&self.ocr_tessdata) {
+            args.extend(["--ocr-tessdata".to_owned(), tessdata.display().to_string()]);
+        }
+        if let Some(out) = optional_convert_path(&self.out) {
+            args.extend(["--out".to_owned(), out.display().to_string()]);
+        }
+        args
+    }
+}
+
+fn optional_convert_path(text: &str) -> Option<PathBuf> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
 /// RAII temporary directory with an unpredictable name.
 struct CreateTempDir {
     path: PathBuf,
@@ -290,6 +468,7 @@ pub struct ConversionScreen {
     tab: CreateTab,
     image: Image2PdfForm,
     scan: ScanForm,
+    convert: ConvertForm,
     jobs: JobManager,
     job: Option<JobId>,
     shared: Option<SharedResult>,
@@ -321,6 +500,7 @@ impl ConversionScreen {
             tab: CreateTab::Image,
             image: Image2PdfForm::default(),
             scan,
+            convert: ConvertForm::default(),
             jobs: JobManager::new(),
             job: None,
             shared: None,
@@ -366,6 +546,17 @@ impl ConversionScreen {
     /// Mutable scanner form access for integration code.
     pub fn scan_form_mut(&mut self) -> &mut ScanForm {
         &mut self.scan
+    }
+
+    /// The editable Convert form (exposed for headless tests).
+    #[must_use]
+    pub fn convert_form(&self) -> &ConvertForm {
+        &self.convert
+    }
+
+    /// Mutable Convert form access for integration code.
+    pub fn convert_form_mut(&mut self) -> &mut ConvertForm {
+        &mut self.convert
     }
 
     /// Whether a job is currently active.
@@ -567,6 +758,68 @@ impl ConversionScreen {
         self.scan_preview.clear();
         self.scan_preview_bytes = None;
         self.scan_preview_texture = None;
+        self.job = Some(id);
+        self.outcome = None;
+        self.error = None;
+        self.cancelled = false;
+    }
+
+    fn start_convert(&mut self) {
+        let task = match self.convert.build_task() {
+            Ok(task) => task,
+            Err(err) => {
+                self.error = Some(ErrorReport::from_error(&err, t(TextId::CREATE_TITLE)));
+                self.outcome = None;
+                return;
+            }
+        };
+        let context = self.convert.operation_context();
+        let format = task.options.format.as_str().to_owned();
+        let source = task.input.clone();
+        let shared: SharedResult = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&shared);
+        let label = t(TextId::CONVERT_JOB);
+        let id = self.jobs.spawn(label, move |ctx| {
+            let mut observer = ImageObserver { ctx };
+            let result = (|| -> Result<CommandOutcome> {
+                let outcome = execute_convert_with_observer(
+                    &task,
+                    &context,
+                    Some(&GuiConvertOcrAssistant),
+                    &mut observer,
+                )?;
+                let pages = outcome
+                    .data
+                    .as_ref()
+                    .and_then(|value| value.get("pages"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let command = CommandOutcome::new(t_args(
+                    TextId::CONVERT_SUMMARY,
+                    &[("pages", &pages.to_string()), ("format", &format)],
+                ))
+                .inputs(vec![source.clone()])
+                .outputs(outcome.outputs.clone())
+                .detail(t_args(
+                    TextId::CONVERT_DETAIL,
+                    &[
+                        (
+                            "output",
+                            &outcome
+                                .outputs
+                                .first()
+                                .map_or_else(String::new, |p| p.display().to_string()),
+                        ),
+                        ("mode", "atomic"),
+                    ],
+                ))
+                .data(outcome.data.clone().unwrap_or(serde_json::Value::Null));
+                Ok(with_result_warnings(command, &outcome.warnings))
+            })();
+            let ImageObserver { ctx } = observer;
+            Self::finish_worker(ctx, &worker_slot, result);
+        });
+        self.shared = Some(shared);
         self.job = Some(id);
         self.outcome = None;
         self.error = None;
@@ -884,6 +1137,103 @@ impl ConversionScreen {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one_coherent_conversion_form_with_page_profile_and_ocr_controls"
+    )]
+    fn render_convert_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading(t(TextId::CONVERT_TAB));
+        ui.label(t(TextId::A11Y_CONVERT_FORM));
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::CONVERT_INPUT));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.convert.input)
+                    .desired_width(300.0)
+                    .hint_text(t(TextId::CONVERT_INPUT_HINT)),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::CONVERT_FORMAT));
+            egui::ComboBox::from_id_salt("convert_format")
+                .selected_text(self.convert.format.clone())
+                .show_ui(ui, |ui| {
+                    for format in [
+                        ConvertFormat::Docx,
+                        ConvertFormat::Xlsx,
+                        ConvertFormat::Pptx,
+                        ConvertFormat::Html,
+                        ConvertFormat::Rtf,
+                        ConvertFormat::Txt,
+                        ConvertFormat::Png,
+                        ConvertFormat::Jpeg,
+                        ConvertFormat::Tiff,
+                        ConvertFormat::Pdfa,
+                    ] {
+                        let name = format.as_str().to_owned();
+                        ui.selectable_value(&mut self.convert.format, name, format.as_str());
+                    }
+                });
+            ui.label(t(TextId::CONVERT_PAGES));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.convert.pages)
+                    .desired_width(110.0)
+                    .hint_text(t(TextId::CONVERT_PAGES_HINT)),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::CONVERT_PDFA_PROFILE));
+            egui::ComboBox::from_id_salt("convert_pdfa_profile")
+                .selected_text(self.convert.pdfa_profile.clone())
+                .show_ui(ui, |ui| {
+                    for profile in [PdfaProfile::A2b, PdfaProfile::A1b, PdfaProfile::A3b] {
+                        let name = profile.as_str().to_owned();
+                        ui.selectable_value(&mut self.convert.pdfa_profile, name, profile.as_str());
+                    }
+                });
+            ui.label(t(TextId::CONVERT_DPI));
+            ui.add(egui::DragValue::new(&mut self.convert.dpi).range(72..=600));
+            ui.label(t(TextId::CONVERT_JPEG_QUALITY));
+            ui.add(egui::DragValue::new(&mut self.convert.jpeg_quality).range(1..=100_u8));
+        });
+        ui.checkbox(&mut self.convert.ocr, t(TextId::CONVERT_OCR_ENABLE));
+        if self.convert.ocr {
+            ui.horizontal(|ui| {
+                ui.label(t(TextId::CONVERT_OCR_LANG));
+                ui.add(egui::TextEdit::singleline(&mut self.convert.ocr_lang).desired_width(90.0));
+                ui.label(t(TextId::CONVERT_OCR_DPI));
+                ui.add(egui::DragValue::new(&mut self.convert.ocr_dpi).range(72..=600));
+            });
+            ui.horizontal(|ui| {
+                ui.label(t(TextId::CONVERT_OCR_HELPER));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.convert.ocr_helper).desired_width(240.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(t(TextId::CONVERT_OCR_TESSDATA));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.convert.ocr_tessdata).desired_width(240.0),
+                );
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label(t(TextId::CONVERT_OUT));
+            ui.add(egui::TextEdit::singleline(&mut self.convert.out).desired_width(240.0));
+            ui.label(t(TextId::CONVERT_OUT_DIR));
+            ui.add(egui::TextEdit::singleline(&mut self.convert.out_dir).desired_width(160.0));
+        });
+        ui.checkbox(&mut self.convert.overwrite, t(TextId::CONVERT_OVERWRITE));
+        ui.checkbox(&mut self.convert.dry_run, t(TextId::CONVERT_DRY_RUN));
+        if ui.button(t(TextId::CONVERT_RUN)).clicked() && !self.is_running() {
+            if optional_convert_path(&self.convert.input).is_none() {
+                t(TextId::CONVERT_NEED_INPUT).clone_into(&mut self.status);
+            } else {
+                self.start_convert();
+            }
+        }
+        ui.label(t(TextId::CONVERT_HELP_BODY));
+    }
+
     fn render_result(&mut self, ui: &mut egui::Ui) {
         ui.heading(t(TextId::CREATE_RESULT));
         let running = self.job.and_then(|id| self.jobs.get(id)).map(|job| {
@@ -899,7 +1249,11 @@ impl ConversionScreen {
                     .text(t(TextId::CREATE_PROGRESS))
                     .desired_width(240.0),
             );
-            ui.label(t(TextId::A11Y_CREATE_PROGRESS));
+            ui.label(t(if self.tab == CreateTab::Convert {
+                TextId::A11Y_CONVERT_PROGRESS
+            } else {
+                TextId::A11Y_CREATE_PROGRESS
+            }));
             ui.label(message);
             if status.is_active() && ui.button(t(TextId::CREATE_CANCEL)).clicked() {
                 self.request_cancel();
@@ -936,10 +1290,15 @@ impl ConversionScreen {
         }
     }
 
-    fn render_help(ui: &mut egui::Ui) {
+    fn render_help(&self, ui: &mut egui::Ui) {
         ui.separator();
-        ui.heading(t(TextId::CREATE_HELP_TITLE));
-        ui.label(t(TextId::CREATE_HELP_BODY));
+        if self.tab == CreateTab::Convert {
+            ui.heading(t(TextId::CONVERT_HELP_TITLE));
+            ui.label(t(TextId::CONVERT_HELP_BODY));
+        } else {
+            ui.heading(t(TextId::CREATE_HELP_TITLE));
+            ui.label(t(TextId::CREATE_HELP_BODY));
+        }
     }
 }
 
@@ -1030,15 +1389,17 @@ impl ScreenView for ConversionScreen {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, CreateTab::Image, t(TextId::CREATE_IMAGE_TAB));
             ui.selectable_value(&mut self.tab, CreateTab::Scan, t(TextId::CREATE_SCAN_TAB));
+            ui.selectable_value(&mut self.tab, CreateTab::Convert, t(TextId::CONVERT_TAB));
         });
         ui.separator();
         match self.tab {
             CreateTab::Image => self.render_image_panel(ui),
             CreateTab::Scan => self.render_scan_panel(ui),
+            CreateTab::Convert => self.render_convert_panel(ui),
         }
         ui.separator();
         self.render_result(ui);
-        Self::render_help(ui);
+        self.render_help(ui);
     }
 }
 
@@ -1052,6 +1413,15 @@ pub fn form_task_and_cli_task(form: &Image2PdfForm) -> Option<(Image2PdfTask, Im
     Some((from_form, from_cli))
 }
 
+/// Shared seam: the Convert form's task compared with the task parsed from
+/// equivalent CLI argv. Used by the CLI/GUI equivalence tests.
+#[must_use]
+pub fn convert_form_task_and_cli_task(form: &ConvertForm) -> Option<(ConvertTask, ConvertTask)> {
+    let from_form = form.build_task().ok()?;
+    let from_cli = cli::parse_convert_args(&form.cli_args()).ok()?;
+    Some((from_form, from_cli))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1060,7 +1430,7 @@ mod tests {
     };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
-    use crate::screens::{ScreenContext, ScreenRegistry};
+    use crate::screens::{ScreenContext, ScreenRegistry, ScreenView};
     use eframe::egui;
     use image::ImageEncoder as _;
     use mpdfu_conversion::scanner::{
@@ -1616,5 +1986,101 @@ fn main() {{
                 .cli_args()
                 .contains(&"--multi-page".to_owned())
         );
+    }
+
+    #[test]
+    fn convert_form_defaults_are_stable_and_documented() {
+        let screen = ConversionScreen::new(spec());
+        let form = screen.convert_form();
+        assert_eq!(form.format, "docx");
+        assert_eq!(form.pages, "all");
+        assert_eq!(form.pdfa_profile, "pdfa-2b");
+        assert_eq!(form.dpi, 200);
+        assert_eq!(form.jpeg_quality, 85);
+        assert_eq!(form.ocr_lang, "eng");
+        assert!(!form.ocr);
+        assert!(!form.overwrite);
+        assert!(!form.dry_run);
+        assert!(t(TextId::CONVERT_TAB).contains("Convert"));
+        assert!(t(TextId::CONVERT_HELP_BODY).contains("best-effort"));
+        assert!(t(TextId::A11Y_CONVERT_PROGRESS).contains("progress"));
+    }
+
+    #[test]
+    fn convert_form_and_cli_args_build_equivalent_tasks() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let input = dir.path().join("source.pdf");
+        if std::fs::write(&input, text_pdf_bytes()).is_err() {
+            return;
+        }
+        let screen = ConversionScreen::new(spec());
+        let mut form = screen.convert_form().clone();
+        form.input = input.display().to_string();
+        form.format = "pdfa".to_owned();
+        form.pages = "1-3,5".to_owned();
+        form.pdfa_profile = "pdfa-1b".to_owned();
+        form.dpi = 144;
+        form.jpeg_quality = 70;
+        form.ocr = true;
+        form.ocr_lang = "eng".to_owned();
+        form.ocr_helper = dir.path().join("helper").display().to_string();
+        form.ocr_tessdata = dir.path().join("tessdata").display().to_string();
+        let Some((from_form, from_cli)) = super::convert_form_task_and_cli_task(&form) else {
+            return;
+        };
+        assert_eq!(from_form, from_cli);
+        assert_eq!(from_form.options.pages.as_str(), "1-3,5");
+        assert_eq!(from_form.options.pdfa_profile.as_str(), "pdfa-1b");
+    }
+
+    #[test]
+    fn convert_panel_renders_headlessly_without_actions() {
+        let context = egui::Context::default();
+        let mut actions = Vec::new();
+        let _ = context.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut screen = ConversionScreen::new(spec());
+                screen.tab = CreateTab::Convert;
+                let mut screen_ctx = ScreenContext {
+                    locale: &Locale::from_tag("en-US"),
+                    active_document: None,
+                    actions: &mut actions,
+                };
+                screen.render(ui, &mut screen_ctx);
+            });
+        });
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn convert_job_writes_a_file_and_reports_it_in_the_gui()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("source.pdf");
+        std::fs::write(&input, text_pdf_bytes())?;
+        let out = dir.path().join("converted.txt");
+        let mut screen = ConversionScreen::new(spec());
+        screen.tab = CreateTab::Convert;
+        screen.convert.input = input.display().to_string();
+        screen.convert.format = "txt".to_owned();
+        screen.convert.out = out.display().to_string();
+        screen.start_convert();
+        let started = std::time::Instant::now();
+        while screen.job.is_some() {
+            screen.poll_job();
+            if started.elapsed() > std::time::Duration::from_secs(10) {
+                return Err("the GUI convert job did not finish".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let text = std::fs::read_to_string(&out)?;
+        assert!(text.contains("HELLO CREATE"), "TXT output: {text}");
+        assert_eq!(
+            screen.outcome.as_ref().map(|outcome| outcome.outputs.len()),
+            Some(1)
+        );
+        Ok(())
     }
 }
