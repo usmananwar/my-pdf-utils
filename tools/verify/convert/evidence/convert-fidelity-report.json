@@ -1,0 +1,2356 @@
+{
+  "checks": [
+    {
+      "detail": "35 generated PDFs",
+      "name": "corpus_size",
+      "status": "PASS"
+    },
+    {
+      "detail": "embedded-images, lists, multi-column, scanned, simple-tables, single-column, winansi",
+      "name": "corpus_categories",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "sc-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "sc-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.002:edges=0.003; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-04:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-04:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-04:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-04:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-04:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-04:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-04:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-04:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-04:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-04:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-04:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-04:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-05:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-05:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-05:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-05:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-05:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-05:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-05:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-05:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-05:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-05:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-05:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-05:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-06:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-06:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-06:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-06:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-06:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-06:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-06:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-06:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-06:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-06:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-06:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-06:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-07:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-07:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-07:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-07:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-07:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-07:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-07:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-07:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-07:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-07:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=7 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-07:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=7 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-07:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "sc-08:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "sc-08:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-08:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-08:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "sc-08:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-08:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-08:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "sc-08:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "sc-08:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "sc-08:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=8 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "sc-08:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=8 headers=['49492a00', '49492a00'] exit=0",
+      "name": "sc-08:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "mc-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "mc-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "mc-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.005:edges=0.007; page-page-002.png:935x1210:res=1.00:ink=0.005:edges=0.006)",
+      "name": "mc-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "mc-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "mc-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.005:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.005:edges=0.006)",
+      "name": "mc-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "mc-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "mc-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-04:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-04:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-04:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-04:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-04:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-04:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-04:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-04:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-04:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "mc-04:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "mc-04:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['49492a00', '49492a00'] exit=0",
+      "name": "mc-04:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-05:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-05:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-05:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-05:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-05:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-05:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-05:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-05:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-05:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "mc-05:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "mc-05:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['49492a00', '49492a00'] exit=0",
+      "name": "mc-05:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "mc-06:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "mc-06:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-06:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-06:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "mc-06:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-06:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-06:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "mc-06:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "mc-06:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "mc-06:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "mc-06:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['49492a00', '49492a00'] exit=0",
+      "name": "mc-06:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "6/6 list paragraphs",
+      "name": "li-01:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "li-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "li-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "12/12 list paragraphs",
+      "name": "li-02:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "li-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "li-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "18/18 list paragraphs",
+      "name": "li-03:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "li-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "li-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-04:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-04:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-04:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-04:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-04:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "24/24 list paragraphs",
+      "name": "li-04:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-04:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-04:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-04:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-04:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-04:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "li-04:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['49492a00', '49492a00'] exit=0",
+      "name": "li-04:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-05:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-05:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-05:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-05:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-05:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "30/30 list paragraphs",
+      "name": "li-05:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-05:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-05:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-05:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-05:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-05:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "li-05:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['49492a00', '49492a00'] exit=0",
+      "name": "li-05:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "li-06:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "li-06:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-06:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-06:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "li-06:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "36/36 list paragraphs",
+      "name": "li-06:docx-lists",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-06:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-06:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "li-06:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "li-06:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.003:edges=0.004; page-page-002.png:935x1210:res=1.00:ink=0.003:edges=0.004)",
+      "name": "li-06:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "li-06:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=6 headers=['49492a00', '49492a00'] exit=0",
+      "name": "li-06:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "tb-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "tb-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "tb-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "6x3 cells vs 5x3",
+      "name": "tb-01:xlsx-tables",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "tb-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.004:edges=0.005)",
+      "name": "tb-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "tb-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "tb-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "tb-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "tb-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "tb-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "12x3 cells vs 5x3",
+      "name": "tb-02:xlsx-tables",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "tb-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.005; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "tb-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "tb-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "tb-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "tb-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "tb-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "tb-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "18x3 cells vs 5x3",
+      "name": "tb-03:xlsx-tables",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "tb-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.005)",
+      "name": "tb-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "tb-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "tb-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "tb-04:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "tb-04:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-04:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-04:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "tb-04:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-04:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "24x3 cells vs 5x3",
+      "name": "tb-04:xlsx-tables",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-04:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "tb-04:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-04:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.006)",
+      "name": "tb-04:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "tb-04:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['49492a00', '49492a00'] exit=0",
+      "name": "tb-04:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "tb-05:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "tb-05:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-05:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-05:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "tb-05:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-05:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "30x3 cells vs 5x3",
+      "name": "tb-05:xlsx-tables",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-05:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "tb-05:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "tb-05:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.004:edges=0.005; page-page-002.png:935x1210:res=1.00:ink=0.004:edges=0.005)",
+      "name": "tb-05:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "tb-05:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=5 headers=['49492a00', '49492a00'] exit=0",
+      "name": "tb-05:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "im-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "im-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "im-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "im-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.033:edges=0.006)",
+      "name": "im-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "im-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "im-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "im-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "im-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "im-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "im-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.033:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.033:edges=0.006)",
+      "name": "im-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "im-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "im-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "im-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "im-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "im-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "im-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.033:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.033:edges=0.006)",
+      "name": "im-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "im-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "im-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "im-04:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "im-04:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-04:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-04:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "im-04:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-04:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-04:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "im-04:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "im-04:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.033:edges=0.006; page-page-002.png:935x1210:res=1.00:ink=0.033:edges=0.006)",
+      "name": "im-04:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "im-04:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=4 headers=['49492a00', '49492a00'] exit=0",
+      "name": "im-04:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "scan-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "scan-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "scan-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "scan-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.002:edges=0.002)",
+      "name": "scan-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "scan-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "scan-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "scan-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "scan-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "scan-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "scan-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.002:edges=0.002)",
+      "name": "scan-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "scan-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "scan-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "scan-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "scan-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "scan-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "scan-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "scan-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.002:edges=0.002)",
+      "name": "scan-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "scan-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "scan-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "wa-01:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "wa-01:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-01:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-01:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "wa-01:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-01:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-01:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "wa-01:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-01:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "7 phrases x 6 targets; missing=[]",
+      "name": "wa-01:winansi-exact",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page.png:935x1210:res=1.00:ink=0.002:edges=0.003)",
+      "name": "wa-01:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['ffd8ffe0'] exit=0",
+      "name": "wa-01:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=1 headers=['49492a00'] exit=0",
+      "name": "wa-01:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "wa-02:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "wa-02:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-02:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-02:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "wa-02:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-02:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-02:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "wa-02:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-02:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "7 phrases x 6 targets; missing=[]",
+      "name": "wa-02:winansi-exact",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.002:edges=0.003; page-page-002.png:935x1210:res=1.00:ink=0.002:edges=0.003)",
+      "name": "wa-02:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "wa-02:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=2 headers=['49492a00', '49492a00'] exit=0",
+      "name": "wa-02:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 page_order=True exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\AppData\\\\Local\\\\Temp\\\\opencode\\\\conversion",
+      "name": "wa-03:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "external URLs: 0",
+      "name": "wa-03:html-urls",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-03:html:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-03:rtf:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "ListParagraph style is declared and related (resolves instead of Normal)",
+      "name": "wa-03:docx:styles",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-03:docx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-03:xlsx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "slides encode page order",
+      "name": "wa-03:pptx-pages",
+      "status": "PASS"
+    },
+    {
+      "detail": "word recall 1.000",
+      "name": "wa-03:pptx:recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "7 phrases x 6 targets; missing=[]",
+      "name": "wa-03:winansi-exact",
+      "status": "PASS"
+    },
+    {
+      "detail": "rubric 5.00/5 (page-page-001.png:935x1210:res=1.00:ink=0.002:edges=0.003; page-page-002.png:935x1210:res=1.00:ink=0.002:edges=0.003)",
+      "name": "wa-03:png:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['ffd8ffe0', 'ffd8ffe0'] exit=0",
+      "name": "wa-03:jpg:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "files=3 headers=['49492a00', '49492a00'] exit=0",
+      "name": "wa-03:tiff:valid",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=1.000",
+      "name": "aggregate:html:word-recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=1.000",
+      "name": "aggregate:rtf:word-recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=1.000",
+      "name": "aggregate:docx:word-recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=1.000",
+      "name": "aggregate:xlsx:word-recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=1.000",
+      "name": "aggregate:pptx:word-recall",
+      "status": "PASS"
+    },
+    {
+      "detail": "35 documents, min=5.00/5",
+      "name": "aggregate:image:rubric",
+      "status": "PASS"
+    },
+    {
+      "detail": "flags={'pdf_header': True, 'header_version': True, 'no_xref_stream': True, 'trailer_id': True, 'output_intent': True, 'xmp_part': True, 'xmp_conformance': True, 'metadata': True} exit=0",
+      "name": "pdfa:pdfa-2b:structure",
+      "status": "PASS"
+    },
+    {
+      "data": {
+        "available": true,
+        "compliant": true,
+        "exceptions": 0,
+        "exit": 0,
+        "failed_checks": 0,
+        "failed_clauses": [],
+        "failed_jobs": 0,
+        "failed_parsing": 0,
+        "job_end": "normal",
+        "parsed": true,
+        "profile": "PDF/A-2b validation profile",
+        "report": "verapdf-pdfa-2b.json",
+        "version": "1.30.4",
+        "violations": 0
+      },
+      "detail": "version=1.30.4 compliant=True violations=0 failed_checks=0 exit=0 clauses=[]",
+      "name": "pdfa:pdfa-2b:independent-checker",
+      "status": "PASS"
+    },
+    {
+      "detail": "flags={'pdf_header': True, 'header_version': True, 'no_xref_stream': True, 'trailer_id': True, 'output_intent': True, 'xmp_part': True, 'xmp_conformance': True, 'metadata': True} exit=0",
+      "name": "pdfa:pdfa-1b:structure",
+      "status": "PASS"
+    },
+    {
+      "data": {
+        "available": true,
+        "compliant": true,
+        "exceptions": 0,
+        "exit": 0,
+        "failed_checks": 0,
+        "failed_clauses": [],
+        "failed_jobs": 0,
+        "failed_parsing": 0,
+        "job_end": "normal",
+        "parsed": true,
+        "profile": "PDF/A-1b validation profile",
+        "report": "verapdf-pdfa-1b.json",
+        "version": "1.30.4",
+        "violations": 0
+      },
+      "detail": "version=1.30.4 compliant=True violations=0 failed_checks=0 exit=0 clauses=[]",
+      "name": "pdfa:pdfa-1b:independent-checker",
+      "status": "PASS"
+    },
+    {
+      "detail": "flags={'pdf_header': True, 'header_version': True, 'no_xref_stream': True, 'trailer_id': True, 'output_intent': True, 'xmp_part': True, 'xmp_conformance': True, 'metadata': True} exit=0",
+      "name": "pdfa:pdfa-3b:structure",
+      "status": "PASS"
+    },
+    {
+      "data": {
+        "available": true,
+        "compliant": true,
+        "exceptions": 0,
+        "exit": 0,
+        "failed_checks": 0,
+        "failed_clauses": [],
+        "failed_jobs": 0,
+        "failed_parsing": 0,
+        "job_end": "normal",
+        "parsed": true,
+        "profile": "PDF/A-3b validation profile",
+        "report": "verapdf-pdfa-3b.json",
+        "version": "1.30.4",
+        "violations": 0
+      },
+      "detail": "version=1.30.4 compliant=True violations=0 failed_checks=0 exit=0 clauses=[]",
+      "name": "pdfa:pdfa-3b:independent-checker",
+      "status": "PASS"
+    },
+    {
+      "data": {
+        "versions": {
+          "pdfa-1b": "1.30.4",
+          "pdfa-2b": "1.30.4",
+          "pdfa-3b": "1.30.4"
+        }
+      },
+      "detail": "profiles=pdfa-1b:pass, pdfa-2b:pass, pdfa-3b:pass",
+      "name": "pdfa:independent-checker",
+      "status": "PASS"
+    },
+    {
+      "detail": "wrote=False schema_errors=[]",
+      "name": "cli:dry-run",
+      "status": "PASS"
+    },
+    {
+      "detail": "exit=6",
+      "name": "cli:collision",
+      "status": "PASS"
+    },
+    {
+      "detail": "exit=0",
+      "name": "cli:overwrite",
+      "status": "PASS"
+    },
+    {
+      "detail": "exit=2 input_intact=True",
+      "name": "cli:output-equals-input",
+      "status": "PASS"
+    },
+    {
+      "detail": "exit=0",
+      "name": "cli:page-range",
+      "status": "PASS"
+    },
+    {
+      "detail": "20 items in mixed ranges: A[pages=1,items=7,outputs=7,content=True] B[pages=2,items=7,outputs=7,content=True] C[pages=1-2,items=6,outputs=6,content=True]",
+      "name": "cli:batch-20-mixed",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 gate=0.95 output='PAGE1MARK\\nHELLO\\nSCAN\\nPAGE\\nLOCAL\\nOCR\\nTEST\\n' {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\Ap",
+      "name": "scanned:ocr:txt",
+      "status": "PASS"
+    },
+    {
+      "detail": "recall=1.000 gate=0.95 output='PAGE1MARK HELLO SCAN PAGE LOCAL OCR TEST' exit=0 {\n  \"schema_version\": 1,\n  \"ok\": true,\n  \"command\": \"convert\",\n  \"exit_code\": 0,\n  \"inputs\": [\n    \"C:\\\\Users\\\\pindr\\\\Ap",
+      "name": "scanned:ocr:docx",
+      "status": "PASS"
+    }
+  ],
+  "metadata": {
+    "corpus": "tools/verify/convert/corpus.py",
+    "documents": 35,
+    "evidence": "convert-results.json, convert-fidelity.csv"
+  },
+  "summary": {
+    "ADVISORY": 0,
+    "FAIL": 0,
+    "PASS": 457,
+    "PENDING": 0
+  },
+  "tool": "convert-fidelity"
+}

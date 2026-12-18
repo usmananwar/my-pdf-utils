@@ -1,0 +1,63 @@
+{"report":{"buildInformation":{"releaseDetails":[{
+  "id" : "core",
+  "version" : "1.30.4",
+  "buildDate" : 1794247680000
+},{
+  "id" : "validation-model",
+  "version" : "1.30.4",
+  "buildDate" : 1794247860000
+},{
+  "id" : "apps",
+  "version" : "1.30.4",
+  "buildDate" : 1794249600000
+}]},"jobs":[{"itemDetails":{
+  "name" : "C:\\Users\\pindr\\AppData\\Local\\Temp\\opencode\\conversion-23-full\\outputs\\archive-pdfa-3b.pdf",
+  "size" : 71564
+},"validationResult":[ {
+  "details" : {
+    "passedRules" : 146,
+    "failedRules" : 0,
+    "passedChecks" : 573,
+    "failedChecks" : 0,
+    "ruleSummaries" : [ ]
+  },
+  "jobEndStatus" : "normal",
+  "profileName" : "PDF/A-3b validation profile",
+  "statement" : "PDF file is compliant with Validation Profile requirements.",
+  "compliant" : true
+} ],"processingTime":{
+  "start" : 1797591033711,
+  "finish" : 1797591034178,
+  "duration" : "00:00:00.467",
+  "difference" : 467
+}}],"batchSummary":{
+  "duration" : {
+    "start" : 1797591033604,
+    "finish" : 1797591034201,
+    "duration" : "00:00:00.597",
+    "difference" : 597
+  },
+  "totalJobs" : 1,
+  "outOfMemory" : 0,
+  "veraExceptions" : 0,
+  "failedEncryptedJobs" : 0,
+  "failedParsingJobs" : 0,
+  "validationSummary" : {
+    "nonCompliantPdfaCount" : 0,
+    "totalJobCount" : 1,
+    "compliantPdfaCount" : 1,
+    "failedJobCount" : 0,
+    "successfulJobCount" : 1
+  },
+  "featuresSummary" : {
+    "totalJobCount" : 0,
+    "failedJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "repairSummary" : {
+    "totalJobCount" : 0,
+    "failedJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "multiJob" : false
+}}}
