@@ -199,7 +199,7 @@ fn show_document_controls(
         }
         ui.separator();
         ui.label(t(TextId::DOC_MODE));
-        egui::ComboBox::from_id_salt("document_mode")
+        let response = egui::ComboBox::from_id_salt("document_mode")
             .selected_text(t(mode_text(tab.mode())))
             .show_ui(ui, |ui| {
                 for mode in ViewMode::all() {
@@ -211,6 +211,7 @@ fn show_document_controls(
                     }
                 }
             });
+        crate::a11y::name_combo(&response.response, t(TextId::DOC_MODE));
     });
 }
 

@@ -191,7 +191,8 @@ fn read_path_list(path: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Progress observer that writes human lines to stderr at most once a second.
+/// Progress observer that writes human lines to stderr roughly every 0.8 s,
+/// leaving scheduling headroom inside the issue #24 1 s cadence budget.
 #[derive(Debug)]
 struct CliObserver {
     quiet: bool,
@@ -227,7 +228,7 @@ impl BatchObserver for CliObserver {
     fn tick(&mut self, done: usize, total: usize) {
         let now = Instant::now();
         let due = self.last_tick.is_none_or(|previous| {
-            now.duration_since(previous) >= std::time::Duration::from_secs(1)
+            now.duration_since(previous) >= std::time::Duration::from_millis(800)
         });
         if !due {
             return;

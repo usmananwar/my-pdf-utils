@@ -339,6 +339,7 @@ mod tests {
     use crate::DOMAINS;
     use crate::a11y::test_support::render_frames;
     use crate::locale::Locale;
+    use crate::model::tabs::{TabId, TabTitle, ViewMode};
     use eframe::egui;
     use mpdfu_runtime::{DomainRegistration, ScreenSpec};
 
@@ -470,6 +471,15 @@ mod tests {
         let registry = default_registry();
         let ids: Vec<String> = registry.ids().map(str::to_owned).collect();
         assert!(!ids.is_empty());
+        let document = super::DocumentSummary {
+            id: TabId::from_raw_for_test(1),
+            title: TabTitle::File("fixture.pdf".to_owned()),
+            path: None,
+            page: 1,
+            page_count: 2,
+            mode: ViewMode::Read,
+            modified: false,
+        };
         for id in ids {
             let mut host = ScreenHost::new();
             let mut actions = Vec::new();
@@ -478,14 +488,30 @@ mod tests {
                 if let Some(screen) = host.screen_mut(&registry, &id) {
                     let mut screen_ctx = ScreenContext {
                         locale: &locale,
-                        active_document: None,
+                        active_document: Some(document.clone()),
                         actions: &mut actions,
                     };
                     screen.render(ui, &mut screen_ctx);
                 }
             });
+            // Static labels are not enough: require a named control whose
+            // AccessKit role is interactive. Removing a widget's name from any
+            // registered screen therefore fails this floor test, even if its
+            // neighbouring static label is still present.
+            let interactive = snapshot
+                .controls()
+                .into_iter()
+                .filter(|control| {
+                    !matches!(
+                        control.role,
+                        egui::accesskit::Role::Label
+                            | egui::accesskit::Role::TextRun
+                            | egui::accesskit::Role::Window
+                    )
+                })
+                .collect::<Vec<_>>();
             assert!(
-                !snapshot.controls().is_empty(),
+                !interactive.is_empty(),
                 "screen {id} exposed no named interactive control; labels: {:?}",
                 snapshot.labels()
             );

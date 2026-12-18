@@ -475,6 +475,56 @@ impl Document {
         }
     }
 
+    /// Estimated standalone byte weight of one page (1-based), used for
+    /// size-based splitting.
+    ///
+    /// The estimate is the page's own content-stream bytes plus a small fixed
+    /// per-page object/xref allowance and a nominal allowance for annotations.
+    /// It deliberately excludes large shared objects (for example an embedded
+    /// file stream): cloning and serialising the whole document once per page
+    /// made a 500 MB split quadratic in file size. This estimate is linear in
+    /// page count and keeps the documented "size mode is approximate" contract.
+    ///
+    /// # Errors
+    /// Usage error when `page_number` is out of range or the page dictionary
+    /// cannot be resolved.
+    pub fn page_weight_bytes(&self, page_number: u32) -> Result<u64> {
+        let pages = self.inner.get_pages();
+        let page_id = pages.get(&page_number).ok_or_else(|| {
+            usage(format!(
+                "page {page_number} is out of range; the document has {} page(s)",
+                self.page_count()
+            ))
+        })?;
+        let dict = self
+            .inner
+            .get_dictionary(*page_id)
+            .map_err(|err| usage(format!("cannot resolve page {page_number}: {err}")))?;
+        // Conservative per-page allowance: page dictionary, inherited
+        // resources, shared font/resource references and xref entry. Measured
+        // against the small-document size-split contract.
+        let mut bytes = 1024_u64;
+        if let Ok(contents) = dict.get(b"Contents") {
+            match contents {
+                Object::Array(items) => {
+                    for item in items {
+                        bytes = bytes.saturating_add(stream_weight(&self.inner, item));
+                    }
+                }
+                other => bytes = bytes.saturating_add(stream_weight(&self.inner, other)),
+            }
+        }
+        if let Ok(annots) = dict.get(b"Annots") {
+            let count = match annots {
+                Object::Array(items) => items.len(),
+                _ => 1,
+            };
+            bytes = bytes
+                .saturating_add(128_u64.saturating_mul(u64::try_from(count).unwrap_or(u64::MAX)));
+        }
+        Ok(bytes)
+    }
+
     /// Serialise the document to PDF bytes in memory.
     ///
     /// The output is a freshly written file image: page order, outlines,
@@ -792,6 +842,14 @@ pub(crate) fn dict_of_object(object: &Object) -> Option<&Dictionary> {
 }
 
 /// Resolve references (bounded) to the underlying object.
+/// Byte weight of one content-stream object, resolved through indirect refs.
+fn stream_weight(doc: &Ldoc, object: &Object) -> u64 {
+    match resolve(doc, object) {
+        Some(Object::Stream(stream)) => u64::try_from(stream.content.len()).unwrap_or(u64::MAX),
+        _ => 0,
+    }
+}
+
 pub(crate) fn resolve<'a>(doc: &'a Ldoc, object: &'a Object) -> Option<&'a Object> {
     match doc.dereference(object) {
         Ok((_, resolved)) => Some(resolved),

@@ -26,15 +26,29 @@ previews.
   and PDF/A-style output, with a GUI workspace, local OCR routing and a
   corpus-tested fidelity harness.
 - Headless AccessKit name/role/state/focus tests for every GUI screen and
-  workspace, a shared accessibility test harness, and archived audit and
+  workspace, the shell menu/navigation/tabs, command palette, file picker and
+  modal dialogs, a shared accessibility test harness, and archived audit and
   benchmark evidence (`tools/verify/`).
+- CPU-pinned hardening benchmark harness with on-demand 500 MB / 2,000-page /
+  4,000-page / scanned envelopes, measured v1.0 budget ledger, engine
+  first-page/search hooks and working-set sampling.
 
 ### Fixed
 
-- Primary text, combo and password fields in the pages, conversion, forms,
-  security and batch workspaces now expose programmatic accessible names while
-  keeping their AccessKit role, value and placeholder; previously empty fields
-  were nameless to assistive technology.
+- Every interactive control in the GUI now exposes a programmatic accessible
+  name (including row-unique names for repeated inputs, combos, spins, sliders
+  and dialog controls) while keeping its AccessKit role, value and placeholder;
+  previously empty text fields were nameless to assistive technology.
+- Accessibility audit wording corrected: 8 registered screens (not 25) and
+  about 25 workspace/tab/mode states, with shell/palette/picker/dialog test
+  evidence replacing earlier unsupported claims. Denied `Expanded` assertions
+  are no longer claimed (egui 0.32 does not publish that AccessKit state).
+- Size-based page splitting no longer clones and serialises the entire input
+  once per page; weights are estimated from page content streams, which keeps
+  a 500 MB split linear in page count and inside its v1.0 time budget.
+- PDF/A conversion prepares pages concurrently (bounded by available cores)
+  while keeping object numbering, page order and `/ID` deterministic, bringing
+  a 2,000-page conversion inside its v1.0 time budget on the measured host.
 - PDF/A generation now writes a deterministic trailer `/ID` for all profiles
   and uses PDF 1.4 with a classic xref table for PDF/A-1b. The archive keeps
   the raster page image, sRGB output intent and `pdfaid` identifier, with an

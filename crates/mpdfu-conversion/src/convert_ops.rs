@@ -779,6 +779,62 @@ fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
     rgb
 }
 
+/// One page prepared for PDF/A output, independent of object numbering.
+struct PdfaPreparedPage {
+    width_pt: f32,
+    height_pt: f32,
+    image: lopdf::Stream,
+    content: Vec<u8>,
+    id_seed: Vec<u8>,
+}
+
+/// Render and compress one PDF/A page. Independent of the output document so
+/// pages can be prepared in parallel while object numbering stays sequential.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "PDF page-point coordinates are bounded by the render DPI and fit f32"
+)]
+fn prepare_pdfa_page(
+    doc: &Document,
+    page: u32,
+    options: &crate::convert::ConvertOptions,
+) -> Result<PdfaPreparedPage> {
+    let rendered = doc.render_page(page, &RenderOptions::new(f64::from(options.dpi)))?;
+    let width_pt = (f64::from(rendered.width_px) * 72.0 / f64::from(options.dpi)) as f32;
+    let height_pt = (f64::from(rendered.height_px) * 72.0 / f64::from(options.dpi)) as f32;
+    let rgb = rgba_to_rgb(&rendered.rgba8);
+    let mut id_seed = Vec::with_capacity(140);
+    id_seed.extend_from_slice(&rendered.width_px.to_le_bytes());
+    id_seed.extend_from_slice(&rendered.height_px.to_le_bytes());
+    id_seed.extend_from_slice(&rgb[..rgb.len().min(64)]);
+    id_seed.extend_from_slice(&rgb[rgb.len().saturating_sub(64)..]);
+    let mut image = lopdf::Stream::new(
+        lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => i64::from(rendered.width_px), "Height" => i64::from(rendered.height_px), "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8i64, "Length" => len_i64(rgb.len()) },
+        rgb,
+    );
+    let _ = image.compress();
+    let lines = doc.page_text_lines(page).unwrap_or_default();
+    let mut content = format!("q {width_pt} 0 0 {height_pt} 0 0 cm /Im0 Do Q\n");
+    if !lines.is_empty() {
+        content.push_str("BT /F1 1 Tf 3 Tr 0 0 0 rg\n");
+        let page_h_pts = f64::from(rendered.height_px) * 72.0 / f64::from(options.dpi);
+        for line in &lines {
+            let x = line.x as f32;
+            let y = (page_h_pts - line.y) as f32;
+            let escaped = pdf_text_escape(&line.text);
+            let _ = writeln!(content, "1 0 0 1 {x:.2} {y:.2} Tm ({escaped}) Tj");
+        }
+        content.push_str("ET\n");
+    }
+    Ok(PdfaPreparedPage {
+        width_pt,
+        height_pt,
+        image,
+        content: content.into_bytes(),
+        id_seed,
+    })
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     reason = "PDF page-point coordinates are bounded by the render DPI and fit f32"
@@ -820,44 +876,49 @@ fn export_pdfa(
         lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
     );
 
-    for &p in pages {
-        let rendered = doc.render_page(p, &RenderOptions::new(f64::from(options.dpi)))?;
-        let width_pt = (f64::from(rendered.width_px) * 72.0 / f64::from(options.dpi)) as f32;
-        let height_pt = (f64::from(rendered.height_px) * 72.0 / f64::from(options.dpi)) as f32;
-        let rgb = rgba_to_rgb(&rendered.rgba8);
-        // Mix a bounded sample of the rasterised page into the deterministic
-        // file identifier so identical inputs always produce the same /ID.
-        id_seed.extend_from_slice(&rendered.width_px.to_le_bytes());
-        id_seed.extend_from_slice(&rendered.height_px.to_le_bytes());
-        id_seed.extend_from_slice(&rgb[..rgb.len().min(64)]);
-        id_seed.extend_from_slice(&rgb[rgb.len().saturating_sub(64)..]);
-        let mut img_stream = lopdf::Stream::new(
-            lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => i64::from(rendered.width_px), "Height" => i64::from(rendered.height_px), "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8i64, "Length" => len_i64(rgb.len()) },
-            rgb,
-        );
-        let _ = img_stream.compress();
-        let img_id = out.add_object(img_stream);
-        let lines = doc.page_text_lines(p).unwrap_or_default();
-        let mut content = format!("q {width_pt} 0 0 {height_pt} 0 0 cm /Im0 Do Q\n");
-        if !lines.is_empty() {
-            content.push_str("BT /F1 1 Tf 3 Tr 0 0 0 rg\n");
-            let page_h_pts = f64::from(rendered.height_px) * 72.0 / f64::from(options.dpi);
-            for line in &lines {
-                let x = line.x as f32;
-                let y = (page_h_pts - line.y) as f32;
-                let escaped = pdf_text_escape(&line.text);
-                let _ = writeln!(content, "1 0 0 1 {x:.2} {y:.2} Tm ({escaped}) Tj");
-            }
-            content.push_str("ET\n");
+    // Rasterising and compressing pages dominates a large PDF/A conversion.
+    // Prepare pages concurrently (bounded by the available cores), then add
+    // their objects sequentially so numbering, page order and the /ID seed
+    // stay byte-for-byte deterministic.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(4);
+    let chunk_size = pages.len().div_ceil(workers).max(1);
+    let prepared = std::thread::scope(|scope| -> Result<Vec<PdfaPreparedPage>> {
+        let mut handles = Vec::new();
+        for chunk in pages.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|&page| prepare_pdfa_page(doc, page, options))
+                    .collect::<Result<Vec<_>>>()
+            }));
         }
+        let mut all = Vec::with_capacity(pages.len());
+        for handle in handles {
+            let part = handle
+                .join()
+                .map_err(|_| MpdfuError::internal("PDF/A page worker panicked"))??;
+            all.extend(part);
+        }
+        Ok(all)
+    })?;
+    if prepared.len() != pages.len() {
+        return Err(MpdfuError::internal("PDF/A page worker count mismatch"));
+    }
+    for page in prepared {
+        // Mix a bounded sample of each rasterised page into the deterministic
+        // file identifier so identical inputs always produce the same /ID.
+        id_seed.extend_from_slice(&page.id_seed);
+        let img_id = out.add_object(page.image);
         let content_id = out.add_object(lopdf::Stream::new(
-            lopdf::dictionary! { "Length" => len_i64(content.len()) },
-            content.into_bytes(),
+            lopdf::dictionary! { "Length" => len_i64(page.content.len()) },
+            page.content,
         ));
         let resources = lopdf::dictionary! { "XObject" => lopdf::dictionary! { "Im0" => img_id }, "Font" => lopdf::dictionary! { "F1" => font_id } };
         let page_id = out.add_object(lopdf::dictionary! {
             "Type" => "Page", "Parent" => pages_root_id,
-            "MediaBox" => vec![0i64.into(), 0i64.into(), lopdf::Object::Real(width_pt), lopdf::Object::Real(height_pt)],
+            "MediaBox" => vec![0i64.into(), 0i64.into(), lopdf::Object::Real(page.width_pt), lopdf::Object::Real(page.height_pt)],
             "Resources" => resources, "Contents" => content_id,
         });
         kids.push(lopdf::Object::Reference(page_id));

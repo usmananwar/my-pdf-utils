@@ -208,16 +208,24 @@ impl PagesScreen {
         for index in 0..count {
             ui.push_id(index, |ui| {
                 ui.horizontal(|ui| {
+                    let number = (index + 1).to_string();
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.form.inputs[index].path)
                             .hint_text(t(TextId::PAGES_INPUT_PATH)),
                     );
-                    crate::a11y::name_text(&response, t(TextId::PAGES_INPUT_PATH));
+                    crate::a11y::name_text(
+                        &response,
+                        &t_args(TextId::PAGES_INPUT_PATH_ROW, &[("number", &number)]),
+                    );
                     if per_input_pages {
-                        ui.add(
+                        let response = ui.add(
                             egui::TextEdit::singleline(&mut self.form.inputs[index].pages)
                                 .desired_width(110.0)
                                 .hint_text(t(TextId::PAGES_INPUT_PAGES_HINT)),
+                        );
+                        crate::a11y::name_text(
+                            &response,
+                            &t_args(TextId::PAGES_INPUT_PAGES_ROW, &[("number", &number)]),
                         );
                     }
                     if ui.button(t(TextId::PAGES_MOVE_UP)).clicked() {
@@ -273,7 +281,7 @@ impl PagesScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::PAGES_MERGE_OUTLINES));
-                egui::ComboBox::from_id_salt("pages_merge_outlines")
+                let response = egui::ComboBox::from_id_salt("pages_merge_outlines")
                     .selected_text(match self.form.merge_outlines {
                         OutlinePolicy::Keep => t(TextId::PAGES_OUTLINES_KEEP),
                         OutlinePolicy::Drop => t(TextId::PAGES_OUTLINES_DROP),
@@ -296,10 +304,11 @@ impl PagesScreen {
                             t(TextId::PAGES_OUTLINES_PREFIX),
                         );
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::PAGES_MERGE_OUTLINES));
                 ui.end_row();
 
                 ui.label(t(TextId::PAGES_MERGE_FORMS));
-                egui::ComboBox::from_id_salt("pages_merge_forms")
+                let response = egui::ComboBox::from_id_salt("pages_merge_forms")
                     .selected_text(match self.form.merge_forms {
                         FormCollisionPolicy::Rename => t(TextId::PAGES_FORMS_RENAME),
                         FormCollisionPolicy::Drop => t(TextId::PAGES_FORMS_DROP),
@@ -322,21 +331,25 @@ impl PagesScreen {
                             t(TextId::PAGES_FORMS_FAIL),
                         );
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::PAGES_MERGE_FORMS));
                 ui.end_row();
 
                 ui.label(t(TextId::PAGES_BLANK_PAGES));
-                ui.add(egui::DragValue::new(&mut self.form.blank_pages).range(0..=1000));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.form.blank_pages).range(0..=1000));
+                crate::a11y::name_spin(&response, t(TextId::PAGES_BLANK_PAGES));
                 ui.end_row();
 
                 ui.label(t(TextId::PAGES_BLANK_AFTER));
-                ui.add(
+                let response = ui.add(
                     egui::DragValue::new(&mut self.form.blank_after_input)
                         .range(0..=self.form.inputs.len()),
                 );
+                crate::a11y::name_spin(&response, t(TextId::PAGES_BLANK_AFTER));
                 ui.end_row();
 
                 ui.label(t(TextId::PAGES_BLANK_SIZE));
-                egui::ComboBox::from_id_salt("pages_blank_size")
+                let response = egui::ComboBox::from_id_salt("pages_blank_size")
                     .selected_text(match self.form.blank_size {
                         Some(size) if size == mpdfu_engine::PageSize::A4 => {
                             t(TextId::PAGES_SIZE_A4)
@@ -355,6 +368,7 @@ impl PagesScreen {
                             t(TextId::PAGES_SIZE_A4),
                         );
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::PAGES_BLANK_SIZE));
                 ui.end_row();
             });
     }
@@ -364,7 +378,7 @@ impl PagesScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::PAGES_SPLIT_MODE));
-                egui::ComboBox::from_id_salt("pages_split_mode")
+                let response = egui::ComboBox::from_id_salt("pages_split_mode")
                     .selected_text(split_mode_label(self.form.split_mode))
                     .show_ui(ui, |ui| {
                         for mode in [
@@ -380,36 +394,46 @@ impl PagesScreen {
                             );
                         }
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::PAGES_SPLIT_MODE));
                 ui.end_row();
 
                 match self.form.split_mode {
                     SplitFormMode::At => {
                         ui.label(t(TextId::PAGES_SPLIT_AT));
                         // i18n-exempt: page-range syntax example, not copy.
-                        ui.add(
+                        let response = ui.add(
                             egui::TextEdit::singleline(&mut self.form.split_at).hint_text("1-3,5"),
                         );
+                        crate::a11y::name_text(&response, t(TextId::PAGES_SPLIT_AT));
                         ui.end_row();
                     }
                     SplitFormMode::Every => {
                         ui.label(t(TextId::PAGES_SPLIT_EVERY));
-                        ui.add(egui::DragValue::new(&mut self.form.split_every).range(1..=100_000));
+                        let response = ui.add(
+                            egui::DragValue::new(&mut self.form.split_every).range(1..=100_000),
+                        );
+                        crate::a11y::name_spin(&response, t(TextId::PAGES_SPLIT_EVERY));
                         ui.end_row();
                     }
                     SplitFormMode::TargetSize => {
                         ui.label(t(TextId::PAGES_SPLIT_TARGET));
-                        ui.add(
+                        let response = ui.add(
                             egui::DragValue::new(&mut self.form.split_target_bytes)
                                 .range(1..=u64::from(u32::MAX)),
                         );
+                        crate::a11y::name_spin(&response, t(TextId::PAGES_SPLIT_TARGET));
                         ui.end_row();
                     }
                     SplitFormMode::Bookmarks => {
                         ui.label(t(TextId::PAGES_BOOKMARK_LEVEL));
-                        ui.add(egui::DragValue::new(&mut self.form.bookmark_level).range(1..=32));
+                        let response = ui
+                            .add(egui::DragValue::new(&mut self.form.bookmark_level).range(1..=32));
+                        crate::a11y::name_spin(&response, t(TextId::PAGES_BOOKMARK_LEVEL));
                         ui.end_row();
                         ui.label(t(TextId::PAGES_BOOKMARK_REGEX));
-                        ui.add(egui::TextEdit::singleline(&mut self.form.bookmark_regex));
+                        let response =
+                            ui.add(egui::TextEdit::singleline(&mut self.form.bookmark_regex));
+                        crate::a11y::name_text(&response, t(TextId::PAGES_BOOKMARK_REGEX));
                         ui.end_row();
                     }
                 }
@@ -422,10 +446,11 @@ impl PagesScreen {
             .show(ui, |ui| {
                 ui.label(t(TextId::PAGES_EXTRACT_PAGES));
                 // i18n-exempt: page-range syntax example, not copy.
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.extract_pages)
                         .hint_text("1-3,7,9-11"),
                 );
+                crate::a11y::name_text(&response, t(TextId::PAGES_EXTRACT_PAGES));
                 ui.end_row();
                 ui.checkbox(
                     &mut self.form.extract_separate,
@@ -440,7 +465,7 @@ impl PagesScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::PAGES_ROTATE_ANGLE));
-                egui::ComboBox::from_id_salt("pages_rotate_angle")
+                let response = egui::ComboBox::from_id_salt("pages_rotate_angle")
                     .selected_text(format!("{}", self.form.rotate_angle))
                     .show_ui(ui, |ui| {
                         for angle in [0_i32, 90, 180, 270] {
@@ -451,6 +476,7 @@ impl PagesScreen {
                             );
                         }
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::PAGES_ROTATE_ANGLE));
                 ui.end_row();
                 ui.label(t(TextId::PAGES_ROTATE_MODE));
                 ui.horizontal(|ui| {
@@ -642,7 +668,7 @@ impl PagesScreen {
 mod tests {
     use super::PagesScreen;
     use crate::a11y::test_support::{
-        assert_named_role, assert_reached, assert_toggled, render_frames,
+        assert_named_role, assert_reached, assert_toggled, assert_value, render_frames,
     };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
@@ -780,13 +806,16 @@ mod tests {
         ] {
             assert_named_role(&snapshot, label, button);
         }
-        // Primary text fields now carry programmatic names (previously only
-        // their value/placeholder was published, so empty fields were nameless).
-        for id in [
-            TextId::PAGES_INPUT_PATH,
-            TextId::PAGES_OUT_STEM,
-            TextId::PAGES_OUT_DIR,
-        ] {
+        // Every input row has a distinct programmatic name, so a repeated
+        // "Input path" can never be ambiguous to a screen reader.
+        for number in ["1", "2"] {
+            for id in [TextId::PAGES_INPUT_PATH_ROW, TextId::PAGES_INPUT_PAGES_ROW] {
+                let name = crate::i18n::t_args(id, &[("number", number)]);
+                assert_named_role(&snapshot, &name, egui::accesskit::Role::TextInput);
+                assert_value(&snapshot, &name, "");
+            }
+        }
+        for id in [TextId::PAGES_OUT_STEM, TextId::PAGES_OUT_DIR] {
             assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
         }
         assert_named_role(

@@ -62,6 +62,8 @@ pub mod test_support {
         pub toggled: Option<egui::accesskit::Toggled>,
         /// Text/numeric value, when the control exposes one.
         pub value: Option<String>,
+        /// Expanded/collapsed state, when the control exposes one.
+        pub expanded: Option<bool>,
     }
 
     /// A complete AccessKit tree plus the ordered names that held focus.
@@ -129,6 +131,7 @@ pub mod test_support {
                         role: node.role(),
                         toggled: node.toggled(),
                         value: node.value().map(str::to_owned),
+                        expanded: node.is_expanded(),
                     })
                 })
                 .collect()
@@ -205,6 +208,52 @@ pub mod test_support {
         Snapshot { nodes, focused }
     }
 
+    /// Render `steps` headless frames of a whole-shell `ctx` closure with
+    /// AccessKit enabled. Presses Tab on every frame after the first and
+    /// returns the final tree plus the focus trail. Used by shell-level tests
+    /// that draw surfaces (menu, palette, picker, modals) through
+    /// `egui::Context` rather than through a single `Ui`.
+    #[must_use]
+    pub fn render_context_frames<F>(steps: usize, mut render: F) -> Snapshot
+    where
+        F: FnMut(&egui::Context),
+    {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let mut focused = Vec::new();
+        let mut nodes = Vec::new();
+        for step in 0..steps {
+            let mut events = Vec::new();
+            if step > 0 {
+                events.push(egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = context.run(input, |ctx| render(ctx));
+            if let Some(update) = output.platform_output.accesskit_update {
+                if let Some((_, node)) = update.nodes.iter().find(|(id, _)| *id == update.focus) {
+                    if let Some(name) = node.label().or_else(|| node.value()) {
+                        focused.push(name.to_owned());
+                    }
+                }
+                nodes = update.nodes;
+            }
+        }
+        Snapshot { nodes, focused }
+    }
+
     /// Assert that a control named `name` exposes the expected role.
     ///
     /// # Panics
@@ -242,6 +291,36 @@ pub mod test_support {
             snapshot.reached().contains(name),
             "Tab must reach {name:?}; focused: {:?}",
             snapshot.focused
+        );
+    }
+
+    /// Assert that a named control exposes a specific text/numeric value.
+    ///
+    /// # Panics
+    /// Panics when no control with that name publishes the expected value.
+    pub fn assert_value(snapshot: &Snapshot, name: &str, expected: &str) {
+        assert!(
+            snapshot
+                .controls_named(name)
+                .iter()
+                .any(|control| control.value.as_deref() == Some(expected)),
+            "control {name:?} must expose value {expected:?}; controls: {:?}",
+            snapshot.controls()
+        );
+    }
+
+    /// Assert that a named control publishes an expanded/collapsed state.
+    ///
+    /// # Panics
+    /// Panics when no control with that name exposes the expected state.
+    pub fn assert_expanded(snapshot: &Snapshot, name: &str, expanded: bool) {
+        assert!(
+            snapshot
+                .controls_named(name)
+                .iter()
+                .any(|control| control.expanded == Some(expanded)),
+            "control {name:?} must expose expanded={expanded}; controls: {:?}",
+            snapshot.controls()
         );
     }
 }

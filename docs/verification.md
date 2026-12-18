@@ -228,10 +228,15 @@ measures inspect on an on-demand document of up to 2000 pages / 500 MB. Peak
 resident memory is reported where a standard-library child-process RSS API is
 available (Unix `getrusage`), otherwise `N/A` — never a guessed number.
 
-An archived, honest run against the issue #24 budget ledger is in
+`bench_hardening.py` is the issue #24 envelope harness. It generates 500 MB,
+2,000-page, 4,000-page and 100-page scanned PDFs on demand, restricts children
+to four logical CPUs where the OS permits, records the machine/cache state, and
+measures the E-1…E-10 budgets, engine open/first-page/search, cold headless
+start, memory working sets and real batch cancellation. An archived, honest run
+against the issue #24 budget ledger is in
 [`tools/verify/bench_reports/hardening-2026-12-18.md`](../tools/verify/bench_reports/hardening-2026-12-18.md).
 It records the actual host (not the reference class), corpus, repetitions,
-measured numbers, and every issue budget as PASS or PENDING with a reason.
+measured numbers, and every issue budget as PASS/FAIL/PENDING with a reason.
 
 Reference-class machine for the published budgets: **4 cores, 16 GB RAM, SSD,
 1080p**. Quick mode (CI) is labelled `ADVISORY`: it uses relaxed 120 s budgets
@@ -243,20 +248,24 @@ The Markdown report has an explicit Status column and advisory annotations, and
 is written to `<OUTPUT_DIR>/benchmark-report.md`, with structured data in
 `<OUTPUT_DIR>/benchmark-summary.json`.
 
-These operations are explicitly PENDING, never fabricated: GUI first-page
-render, cancel acknowledgement/termination, UI-thread stall, the 100-page 300
-dpi OCR gate, the 2000-page conversion gates, batch progress cadence, 2000-page
-whole-document search, peak-RSS/no-OOM memory gates, and 10-tab session restore
-timing. Session persistence and restore are implemented and GUI-tested; only
-their timing is pending.
+Gates needing a display, the reference-class machine or a human remain
+explicitly PENDING, never fabricated: interactive first-page visibility,
+UI-thread stall under a 500 MB conversion, high-contrast/scaling visual review,
+reference-hardware sign-off, and 10-tab interactive session restore. Engine
+first-page render, whole-document search, cancel/termination, peak working
+sets, and the envelope/conversion/OCR budgets are measured by `bench_hardening.py`
+on this host and reported as non-reference evidence. Session persistence and
+restore are implemented and GUI-tested; only interactive timing is pending.
 
 ## Accessibility
 
 `accessibility.py` runs the GUI string-bundle lint, checks that the i18n bundle
 parses and has no empty values, and runs the GUI crate tests. Those tests now
 include headless AccessKit tree/keyboard assertions for every registered screen
-and workspace (`crates/mpdfu-gui/src/a11y.rs`), not just theme/contrast and
-bundle completeness. Automated results are reported as PASS/FAIL.
+and workspace, the shell menu/navigation/tabs, command palette, file picker and
+modal dialogs (`crates/mpdfu-gui/src/a11y.rs` and
+`crates/mpdfu-gui/src/app/a11y_tests.rs`), not just theme/contrast and bundle
+completeness. Automated results are reported as PASS/FAIL.
 
 The archived audit is
 [`tools/verify/accessibility-audit-2026-12-18.md`](../tools/verify/accessibility-audit-2026-12-18.md):
