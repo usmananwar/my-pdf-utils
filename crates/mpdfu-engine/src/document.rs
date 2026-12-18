@@ -595,8 +595,32 @@ impl Document {
         path: &Path,
         options: &WriteOptions,
     ) -> Result<crate::model::OperationSummary> {
+        self.save_as_with_check(path, options, || Ok(()))
+    }
+
+    /// Save atomically, invoking `before_commit` after serialization and
+    /// immediately before the atomic writer starts committing output.
+    ///
+    /// A callback error leaves the destination and document unchanged.
+    ///
+    /// # Errors
+    ///
+    /// - Any error returned by `before_commit`.
+    /// - Output-collision category when the target exists and overwrite
+    ///   was not requested.
+    /// - I/O category when the staged write fails.
+    pub fn save_as_with_check<F>(
+        &mut self,
+        path: &Path,
+        options: &WriteOptions,
+        before_commit: F,
+    ) -> Result<crate::model::OperationSummary>
+    where
+        F: FnOnce() -> Result<()>,
+    {
         let pages_before = self.page_count();
         let bytes = self.to_bytes()?;
+        before_commit()?;
         write_atomic_with(path, &bytes, options)?;
         let mut warnings = Vec::new();
         if self.was_encrypted() {
@@ -654,14 +678,27 @@ impl Document {
         &mut self,
         retained_ids: &[ObjectId],
     ) -> Result<crate::model::OperationSummary> {
+        self.retain_pages_with_check(retained_ids, || Ok(()))
+    }
+
+    pub(crate) fn retain_pages_with_check<F>(
+        &mut self,
+        retained_ids: &[ObjectId],
+        mut check: F,
+    ) -> Result<crate::model::OperationSummary>
+    where
+        F: FnMut() -> Result<()>,
+    {
         let pages_before = self.page_count();
         let mut warnings = Vec::new();
         let captured_outlines = capture_outlines_by_id(&self.inner);
         let fields_before = collect_form_fields(&self.inner, &self.inner.get_pages()).len();
 
         for page_id in retained_ids {
+            check()?;
             materialize_page(&mut self.inner, *page_id)?;
         }
+        check()?;
         let root_id = root_pages_id(&self.inner)?;
         set_root_kids(&mut self.inner, root_id, retained_ids)?;
         for page_id in retained_ids {

@@ -103,6 +103,16 @@ pub struct EditableObject {
     pub font_name: Option<String>,
     /// Font size in points for text objects, when readable.
     pub font_size: Option<f64>,
+    /// False when the source object's encoding or operators are not safely editable.
+    #[serde(default = "default_editable")]
+    pub editable: bool,
+    /// Explanation shown when an object is read-only.
+    #[serde(default)]
+    pub editability_issue: Option<String>,
+}
+
+const fn default_editable() -> bool {
+    true
 }
 
 /// Why a page has no editable text layer.
@@ -205,19 +215,34 @@ pub struct FontResolution {
     pub substituted_from: Option<String>,
     /// Whether the font program was embedded as a TrueType `FontFile2`.
     pub embedded: bool,
+    /// True when italic was synthesized from a regular face using a shear.
+    #[serde(default)]
+    pub synthetic_italic: bool,
 }
 
 impl FontResolution {
     /// A stable, human-readable notice for the user, when substituted.
     #[must_use]
     pub fn notice(&self) -> Option<String> {
-        self.substituted_from.as_ref().map(|requested| {
-            format!(
+        match (&self.substituted_from, self.synthetic_italic) {
+            (Some(requested), true) => Some(
+                format!(
+                    "Font '{requested}' is unavailable; '{0}' ({1}) was used instead",
+                    self.family,
+                    self.style.as_str()
+                ) + "; italic was synthesized from the regular face",
+            ),
+            (Some(requested), false) => Some(format!(
                 "Font '{requested}' is unavailable; '{0}' ({1}) was used instead",
                 self.family,
                 self.style.as_str()
-            )
-        })
+            )),
+            (None, true) => Some(format!(
+                "Font '{}' has no italic face; italic was synthesized from its regular face",
+                self.family
+            )),
+            (None, false) => None,
+        }
     }
 }
 
@@ -294,6 +319,93 @@ impl FontCatalog {
             .iter()
             .find(|font| font.family.to_ascii_lowercase() == wanted)
     }
+
+    fn find_style(&self, family: &str, style: FontStyle) -> Option<(&SystemFont, bool)> {
+        let wanted = font_face(family);
+        let candidates: Vec<_> = self
+            .fonts
+            .iter()
+            .filter_map(|font| {
+                let (mut base, mut bold, mut italic) = font_face(&font.family);
+                if base != wanted.0 {
+                    let normalized: String = font
+                        .family
+                        .chars()
+                        .filter(char::is_ascii_alphanumeric)
+                        .flat_map(char::to_lowercase)
+                        .collect();
+                    if normalized.strip_suffix('i') == Some(wanted.0.as_str()) {
+                        base.clone_from(&wanted.0);
+                        italic = true;
+                        bold = false;
+                    }
+                }
+                (base == wanted.0).then_some((font, bold, italic))
+            })
+            .collect();
+        let requested = match style {
+            FontStyle::Regular => (false, false),
+            FontStyle::Bold => (true, false),
+            FontStyle::Italic => (false, true),
+            FontStyle::BoldItalic => (true, true),
+        };
+        if let Some((font, _, _)) = candidates
+            .iter()
+            .find(|(_, bold, italic)| (*bold, *italic) == requested)
+        {
+            return Some((font, false));
+        }
+        // Italic may be synthesized with a documented shear when the family
+        // has no italic face. Bold is never claimed for a regular face.
+        if requested.1
+            && !requested.0
+            && let Some((font, false, false)) =
+                candidates.iter().find(|(_, bold, italic)| !bold && !italic)
+        {
+            return Some((font, true));
+        }
+        None
+    }
+}
+
+fn font_face(name: &str) -> (String, bool, bool) {
+    let normalized: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(char::to_lowercase)
+        .collect();
+    for (suffix, bold, italic) in [
+        ("bolditalicmt", true, true),
+        ("boldobliquemt", true, true),
+        ("boldmt", true, false),
+        ("italicmt", false, true),
+        ("obliquemt", false, true),
+        ("regularmt", false, false),
+        ("bolditalic", true, true),
+        ("boldoblique", true, true),
+        ("demibolditalic", true, true),
+        ("semibolditalic", true, true),
+        ("bold", true, false),
+        ("demibold", true, false),
+        ("semibold", true, false),
+        ("black", true, false),
+        ("italic", false, true),
+        ("oblique", false, true),
+        ("regular", false, false),
+        ("normal", false, false),
+        ("book", false, false),
+        ("mt", false, false),
+        ("bd", true, false),
+        ("bi", true, true),
+        ("it", false, true),
+    ] {
+        if let Some(base) = normalized.strip_suffix(suffix)
+            && !base.is_empty()
+        {
+            return (base.to_owned(), bold, italic);
+        }
+    }
+    (normalized, false, false)
 }
 
 /// File format of an extracted embedded image.
@@ -823,10 +935,7 @@ fn read_hex(content: &[u8], start: usize) -> (Vec<u8>, usize) {
 fn decode_text(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for byte in bytes {
-        match *byte {
-            0x80..=0x9f => out.push('\u{fffd}'),
-            other => out.push(char::from(other)),
-        }
+        out.push(char::from_u32(u32::from(win_ansi_unicode(*byte))).unwrap_or('\u{fffd}'));
     }
     out
 }
@@ -864,8 +973,17 @@ fn win_ansi(text: &str) -> (Vec<u8>, usize) {
             '\u{20}'..='\u{7e}' | '\u{a0}'..='\u{ff}' => Some(u32::from(ch)),
             '\u{20ac}' => Some(0x80),
             '\u{201a}' => Some(0x82),
+            '\u{0192}' => Some(0x83),
             '\u{201e}' => Some(0x84),
             '\u{2026}' => Some(0x85),
+            '\u{2020}' => Some(0x86),
+            '\u{2021}' => Some(0x87),
+            '\u{02c6}' => Some(0x88),
+            '\u{2030}' => Some(0x89),
+            '\u{0160}' => Some(0x8a),
+            '\u{2039}' => Some(0x8b),
+            '\u{0152}' => Some(0x8c),
+            '\u{017d}' => Some(0x8e),
             '\u{2018}' => Some(0x91),
             '\u{2019}' => Some(0x92),
             '\u{201c}' => Some(0x93),
@@ -873,7 +991,13 @@ fn win_ansi(text: &str) -> (Vec<u8>, usize) {
             '\u{2022}' => Some(0x95),
             '\u{2013}' => Some(0x96),
             '\u{2014}' => Some(0x97),
+            '\u{02dc}' => Some(0x98),
             '\u{2122}' => Some(0x99),
+            '\u{0161}' => Some(0x9a),
+            '\u{203a}' => Some(0x9b),
+            '\u{0153}' => Some(0x9c),
+            '\u{017e}' => Some(0x9e),
+            '\u{0178}' => Some(0x9f),
             _ => None,
         };
         if let Some(byte) = code.and_then(|value| u8::try_from(value).ok()) {
@@ -896,6 +1020,9 @@ struct TextBlock {
     tf: Vec<((usize, usize), (usize, usize))>,
     size: f64,
     font: Option<String>,
+    editable: bool,
+    editability_issue: Option<String>,
+    winansi: bool,
     anchor: Option<Matrix>,
     seen_strings: HashSet<usize>,
 }
@@ -903,6 +1030,7 @@ struct TextBlock {
 struct PathGroup {
     start: usize,
     points: Vec<(f64, f64)>,
+    curve_count: usize,
 }
 
 #[derive(Clone)]
@@ -924,7 +1052,18 @@ struct Found {
     text: Option<String>,
     font_name: Option<String>,
     font_size: Option<f64>,
+    editable: bool,
+    editability_issue: Option<String>,
+    winansi: bool,
     extra: Extra,
+}
+
+#[derive(Clone)]
+struct FontDescriptor {
+    base_name: String,
+    editable: bool,
+    winansi: bool,
+    issue: Option<String>,
 }
 
 fn numbers(tokens: &[Token], operands: &[usize]) -> Vec<f64> {
@@ -935,6 +1074,19 @@ fn numbers(tokens: &[Token], operands: &[usize]) -> Vec<f64> {
             _ => None,
         })
         .collect()
+}
+
+fn start_of_last_numbers(tokens: &[Token], operands: &[usize], count: usize) -> Option<usize> {
+    let starts: Vec<usize> = operands
+        .iter()
+        .rev()
+        .filter_map(|index| match tokens.get(*index) {
+            Some(Token::Number { start, .. }) => Some(*start),
+            _ => None,
+        })
+        .take(count)
+        .collect();
+    (starts.len() == count).then(|| *starts.iter().min().unwrap_or(&0))
 }
 
 fn names(tokens: &[Token], operands: &[usize]) -> Vec<String> {
@@ -972,7 +1124,7 @@ fn points_box(points: &[(f64, f64)]) -> Option<PageBox> {
 fn font_base_names(
     doc: &lopdf::Document,
     page_id: ObjectId,
-) -> std::collections::HashMap<String, String> {
+) -> std::collections::HashMap<String, FontDescriptor> {
     let Some(resources) = inherited_raw(doc, page_id, b"Resources") else {
         return std::collections::HashMap::new();
     };
@@ -990,7 +1142,46 @@ fn font_base_names(
     for (name, value) in &fonts {
         if let Some(dictionary) = resolved_dict_owned(doc, value) {
             if let Some(base) = crate::document::dict_name(doc, &dictionary, b"BaseFont") {
-                out.insert(crate::document::decode_pdf_name(name), base);
+                let subtype = crate::document::dict_name(doc, &dictionary, b"Subtype");
+                let encoding_object = dictionary
+                    .get(b"Encoding")
+                    .ok()
+                    .and_then(|value| crate::document::resolve(doc, value));
+                let encoding = encoding_object
+                    .and_then(|value| value.as_name().ok())
+                    .map(crate::document::decode_pdf_name);
+                let encoding_is_dictionary =
+                    encoding_object.is_some_and(|value| value.as_dict().is_ok());
+                let encoding_is_unknown =
+                    dictionary.has(b"Encoding") && encoding.is_none() && !encoding_is_dictionary;
+                let issue = if subtype.as_deref() == Some("Type0") {
+                    Some(
+                        "Type 0/CID fonts use encoded character codes and are read-only".to_owned(),
+                    )
+                } else if encoding_is_dictionary
+                    || encoding_is_unknown
+                    || encoding
+                        .as_deref()
+                        .is_some_and(|name| name != "WinAnsiEncoding")
+                {
+                    Some("custom or non-WinAnsi font encoding is read-only".to_owned())
+                } else if subtype
+                    .as_deref()
+                    .is_none_or(|name| !matches!(name, "Type1" | "TrueType" | "MMType1"))
+                {
+                    Some("font type is not supported for safe text editing".to_owned())
+                } else {
+                    None
+                };
+                out.insert(
+                    crate::document::decode_pdf_name(name),
+                    FontDescriptor {
+                        base_name: base,
+                        editable: issue.is_none(),
+                        winansi: encoding.as_deref() == Some("WinAnsiEncoding"),
+                        issue,
+                    },
+                );
             }
         }
     }
@@ -1047,6 +1238,7 @@ fn find_objects(
     let mut path: Option<PathGroup> = None;
     let mut text_ops = 0_usize;
     let mut path_ops = 0_usize;
+    let mut small_curved_paths = 0_usize;
 
     for (index, token) in tokens.iter().enumerate() {
         let Token::Op { name, .. } = token else {
@@ -1082,7 +1274,9 @@ fn find_objects(
                         values[values.len() - 2],
                         values[values.len() - 1],
                     ];
-                    let (start, _) = token.span();
+                    let (operator_start, _) = token.span();
+                    let start =
+                        start_of_last_numbers(&tokens, &operands, 6).unwrap_or(operator_start);
                     last_cm = Some((start, ctm));
                     ctm = mul(matrix, ctm);
                 }
@@ -1094,6 +1288,9 @@ fn find_objects(
                     tf: Vec::new(),
                     size: 12.0,
                     font: None,
+                    editable: true,
+                    editability_issue: None,
+                    winansi: false,
                     anchor: None,
                     seen_strings: HashSet::new(),
                 });
@@ -1125,9 +1322,12 @@ fn find_objects(
                             base: ctm,
                             bounds,
                             kind: EditableKind::Text,
-                            text: Some(text_value),
+                            text: block.editable.then_some(text_value),
                             font_name: block.font.clone(),
                             font_size: Some(block.size),
+                            editable: block.editable,
+                            editability_issue: block.editability_issue,
+                            winansi: block.winansi,
                             extra: Extra::Text {
                                 strings: block.strings,
                                 tf: block.tf,
@@ -1155,12 +1355,26 @@ fn find_objects(
                         }
                     }
                     if let Some(name) = font_names.last() {
-                        block.font = Some(
-                            font_bases
-                                .get(name)
-                                .cloned()
-                                .unwrap_or_else(|| name.clone()),
-                        );
+                        if let Some(descriptor) = font_bases.get(name) {
+                            block.font = Some(descriptor.base_name.clone());
+                            block.winansi = descriptor.winansi;
+                            if !descriptor.editable {
+                                block.editable = false;
+                                block.editability_issue.clone_from(&descriptor.issue);
+                                if let Some(issue) = &descriptor.issue {
+                                    warnings
+                                        .push(format!("text using /{name} is read-only: {issue}"));
+                                }
+                            }
+                        } else {
+                            block.font = Some(name.clone());
+                            block.editable = false;
+                            block.editability_issue =
+                                Some("font resource could not be resolved safely".to_owned());
+                            warnings.push(format!(
+                                "text using /{name} is read-only: font resource could not be resolved safely"
+                            ));
+                        }
                     }
                 }
             }
@@ -1203,6 +1417,34 @@ fn find_objects(
                             start, end, bytes, ..
                         }) = tokens.get(*operand)
                         {
+                            if !block.winansi
+                                && bytes.iter().any(|byte| *byte >= 0x80)
+                                && block.editable
+                            {
+                                block.editable = false;
+                                block.editability_issue = Some(
+                                    "text bytes require a non-WinAnsi font encoding or Unicode mapping"
+                                        .to_owned(),
+                                );
+                                warnings.push(
+                                    "text using the font's default encoding contains non-ASCII bytes and is read-only without a Unicode mapping"
+                                        .to_owned(),
+                                );
+                            }
+                            if block.winansi
+                                && bytes.iter().any(|byte| !winansi_defined(*byte))
+                                && block.editable
+                            {
+                                block.editable = false;
+                                block.editability_issue = Some(
+                                    "text contains undefined WinAnsi codes without a Unicode mapping"
+                                        .to_owned(),
+                                );
+                                warnings.push(
+                                    "text contains undefined WinAnsi codes and is read-only without a Unicode mapping"
+                                        .to_owned(),
+                                );
+                            }
                             if block.seen_strings.insert(*start) {
                                 block.strings.push((*start, *end, bytes.clone()));
                             }
@@ -1225,8 +1467,10 @@ fn find_objects(
                         (x + width, y + height),
                     ];
                     let group = path.get_or_insert(PathGroup {
-                        start: token.span().0,
+                        start: start_of_last_numbers(&tokens, &operands, 4)
+                            .unwrap_or(token.span().0),
                         points: Vec::new(),
+                        curve_count: 0,
                     });
                     for point in corners {
                         group.points.push(transform(ctm, point.0, point.1));
@@ -1239,8 +1483,10 @@ fn find_objects(
                 if values.len() >= 2 {
                     let (x, y) = transform(ctm, values[values.len() - 2], values[values.len() - 1]);
                     path.get_or_insert(PathGroup {
-                        start: token.span().0,
+                        start: start_of_last_numbers(&tokens, &operands, 2)
+                            .unwrap_or(token.span().0),
                         points: Vec::new(),
+                        curve_count: 0,
                     })
                     .points
                     .push((x, y));
@@ -1251,17 +1497,25 @@ fn find_objects(
                 let values = numbers(&tokens, &operands);
                 if values.len() >= 6 {
                     let (x, y) = transform(ctm, values[values.len() - 2], values[values.len() - 1]);
-                    path.get_or_insert(PathGroup {
-                        start: token.span().0,
+                    let group = path.get_or_insert(PathGroup {
+                        start: start_of_last_numbers(&tokens, &operands, 6)
+                            .unwrap_or(token.span().0),
                         points: Vec::new(),
-                    })
-                    .points
-                    .push((x, y));
+                        curve_count: 0,
+                    });
+                    group.points.push((x, y));
+                    group.curve_count += 1;
                 }
             }
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                 if let Some(group) = path.take() {
                     if let Some(bounds) = points_box(&group.points) {
+                        if group.curve_count > 0
+                            && bounds.width() <= 120.0
+                            && bounds.height() <= 120.0
+                        {
+                            small_curved_paths += 1;
+                        }
                         found.push(Found {
                             span: (group.start, token.span().1),
                             base: ctm,
@@ -1270,6 +1524,9 @@ fn find_objects(
                             text: None,
                             font_name: None,
                             font_size: None,
+                            editable: true,
+                            editability_issue: None,
+                            winansi: false,
                             extra: Extra::Shape,
                         });
                     }
@@ -1297,6 +1554,9 @@ fn find_objects(
                                 text: None,
                                 font_name: None,
                                 font_size: None,
+                                editable: true,
+                                editability_issue: None,
+                                winansi: false,
                                 extra: Extra::Image,
                             });
                         }
@@ -1310,7 +1570,12 @@ fn find_objects(
     if text_ops == 0 {
         warnings.push("no editable text operators were found on this page".to_owned());
     }
-    (found, warnings, text_ops == 0, path_ops >= 24)
+    (
+        found,
+        warnings,
+        text_ops == 0,
+        small_curved_paths >= 8 && path_ops >= 24,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1655,6 +1920,7 @@ fn embed_true_type(
     family: &str,
     style: FontStyle,
     catalog_name: &str,
+    synthesize_italic: bool,
 ) -> Result<ResourceName> {
     let bytes = std::fs::read(font_path)
         .map_err(|err| MpdfuError::input_unavailable(font_path, err.to_string()))?;
@@ -1735,12 +2001,9 @@ fn embed_true_type(
             style,
             substituted_from: None,
             embedded: true,
+            synthetic_italic: synthesize_italic,
         },
-        shear: if matches!(style, FontStyle::Italic | FontStyle::BoldItalic) {
-            0.21
-        } else {
-            0.0
-        },
+        shear: if synthesize_italic { 0.21 } else { 0.0 },
     })
 }
 
@@ -1766,6 +2029,7 @@ fn resolve_font(
                             style: request.style,
                             substituted_from: None,
                             embedded: false,
+                            synthetic_italic: false,
                         },
                         shear: 0.0,
                     });
@@ -1788,12 +2052,13 @@ fn resolve_font(
                 style: request.style,
                 substituted_from: None,
                 embedded: false,
+                synthetic_italic: false,
             },
             shear: 0.0,
         });
     }
 
-    if let Some(system) = catalog.find(&request.family) {
+    if let Some((system, synthesize_italic)) = catalog.find_style(&request.family, request.style) {
         if system
             .path
             .extension()
@@ -1807,6 +2072,7 @@ fn resolve_font(
                 &request.family,
                 request.style,
                 &system.family,
+                synthesize_italic,
             );
         }
     }
@@ -1831,6 +2097,7 @@ fn resolve_font(
             style: request.style,
             substituted_from: Some(request.family.clone()),
             embedded: false,
+            synthetic_italic: false,
         },
         shear: 0.0,
     })
@@ -1964,6 +2231,18 @@ fn safe_file_name(name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 impl Document {
+    fn staged_copy(&self) -> Document {
+        Document {
+            inner: self.inner.clone(),
+            source_path: self.source_path.clone(),
+            source_bytes: self.source_bytes.clone(),
+            generation: self.generation,
+            serialized: std::sync::Mutex::new(None),
+            render_cache: std::sync::Mutex::new(None),
+            linearized_hint: self.linearized_hint,
+        }
+    }
+
     /// Reopen this document from its current serialised bytes, preserving the
     /// original source path and the "was encrypted" hint. Used by the domain
     /// layer for whole-document checkpoints.
@@ -2020,6 +2299,8 @@ impl Document {
                 text: item.text,
                 font_name: item.font_name,
                 font_size: item.font_size,
+                editable: item.editable,
+                editability_issue: item.editability_issue,
             });
         }
         let non_editable = if no_text {
@@ -2034,8 +2315,14 @@ impl Document {
             None
         };
         if let Some(reason) = non_editable {
+            let guidance = match reason {
+                NonEditableReason::ImageOnly => "it may be a scan; consider OCR or image tools",
+                NonEditableReason::OutlinedText => {
+                    "curved paths may be lettering; if so, rasterize before OCR, as dense vector artwork can trigger this heuristic"
+                }
+            };
             warnings.push(format!(
-                "page {page} has no editable text layer ({}); use the OCR or image tools",
+                "page {page} has no editable text layer ({}); {guidance}",
                 reason.as_str()
             ));
         }
@@ -2071,6 +2358,9 @@ impl Document {
         for change in &transaction.geometry {
             self.write_geometry(change, false)?;
         }
+        if !transaction.geometry.is_empty() {
+            self.touch();
+        }
         Ok(())
     }
 
@@ -2085,6 +2375,9 @@ impl Document {
         }
         for change in transaction.geometry.iter().rev() {
             self.write_geometry(change, true)?;
+        }
+        if !transaction.geometry.is_empty() {
+            self.touch();
         }
         Ok(())
     }
@@ -2110,10 +2403,32 @@ impl Document {
         size: Option<f64>,
         color: Option<[f64; 3]>,
     ) -> Result<EditTransaction> {
+        if let Some(size) = size
+            && (!size.is_finite() || !(1.0..=1000.0).contains(&size))
+        {
+            return Err(usage("font size must be between 1 and 1000 points"));
+        }
+        if let Some(color) = color {
+            for component in color {
+                if !component.is_finite() || !(0.0..=1.0).contains(&component) {
+                    return Err(usage("colour components must be between 0 and 1"));
+                }
+            }
+        }
         let page_object = page_id(self, page)?;
         let content = page_content(self, page_object)?;
         let found = self.locate_object(page, page_object, &content, id, EditableKind::Text)?;
         let (encoded, replaced) = win_ansi(text);
+        if replaced > 0 {
+            return Err(usage(
+                "text contains characters that cannot be represented in WinAnsi; no edit was applied",
+            ));
+        }
+        if font.is_none() && !found.winansi && encoded.iter().any(|byte| *byte >= 0x80) {
+            return Err(usage(
+                "the selected font has no verified WinAnsi mapping for non-ASCII text",
+            ));
+        }
         let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
         let (strings, tf) = match &found.extra {
             Extra::Text { strings, tf } => (strings.clone(), tf.clone()),
@@ -2141,19 +2456,11 @@ impl Document {
             resolution = Some(resource.resolution);
         }
         if let Some(size) = size {
-            if !size.is_finite() || !(1.0..=1000.0).contains(&size) {
-                return Err(usage("font size must be between 1 and 1000 points"));
-            }
             for (_, (size_start, size_end)) in &tf {
                 edits.push((*size_start, *size_end, number_text(size).into_bytes()));
             }
         }
         if let Some(color) = color {
-            for component in color {
-                if !component.is_finite() || !(0.0..=1.0).contains(&component) {
-                    return Err(usage("colour components must be between 0 and 1"));
-                }
-            }
             // The leading newline separates the injected operator from the
             // `BT` token (which ends exactly at `span.0 + 2`).
             let snippet = format!(
@@ -2327,6 +2634,12 @@ impl Document {
         if text.is_empty() {
             return Err(usage("inserted text must not be empty"));
         }
+        let (_, replaced) = win_ansi(text);
+        if replaced > 0 {
+            return Err(usage(
+                "inserted text contains characters that cannot be represented in WinAnsi",
+            ));
+        }
         if !size.is_finite() || !(1.0..=1000.0).contains(&size) {
             return Err(usage("font size must be between 1 and 1000 points"));
         }
@@ -2477,11 +2790,21 @@ impl Document {
         geometry: &PageGeometry,
     ) -> Result<EditTransaction> {
         self.require_in_range(&[page], "set_page_geometry")?;
+        // Validate every requested component before materialising or changing
+        // the page dictionary. A bad later field must never leave an earlier
+        // field applied without a transaction.
+        let media_box = geometry
+            .media_box
+            .map(|value| finite_box(value, "media box"))
+            .transpose()?;
+        let crop_box = geometry
+            .crop_box
+            .map(|value| finite_box(value, "crop box"))
+            .transpose()?;
         let id = page_id(self, page)?;
         materialize_page(&mut self.inner, id)?;
         let mut transaction = EditTransaction::default();
-        if let Some(value) = geometry.media_box {
-            let value = finite_box(value, "media box")?;
+        if let Some(value) = media_box {
             transaction.geometry.push(self.write_box(
                 page,
                 id,
@@ -2489,8 +2812,7 @@ impl Document {
                 Some(value),
             )?);
         }
-        if let Some(value) = geometry.crop_box {
-            let value = finite_box(value, "crop box")?;
+        if let Some(value) = crop_box {
             transaction.geometry.push(self.write_box(
                 page,
                 id,
@@ -2515,6 +2837,48 @@ impl Document {
         }
         self.touch();
         Ok(transaction)
+    }
+
+    /// Apply one geometry update to several pages as one atomic edit.
+    ///
+    /// The operation is staged on a copy of the parsed document and committed
+    /// only after every selected page succeeds.
+    ///
+    /// # Errors
+    /// Usage error for an empty, duplicate, or out-of-range page selection or
+    /// invalid geometry; unsupported-input error when a page dictionary
+    /// cannot be updated.
+    pub fn set_pages_geometry(
+        &mut self,
+        pages: &[u32],
+        geometry: &PageGeometry,
+    ) -> Result<EditTransaction> {
+        if pages.is_empty() {
+            return Err(usage("no pages are selected for the geometry change"));
+        }
+        self.require_in_range(pages, "set_pages_geometry")?;
+        let unique: HashSet<u32> = pages.iter().copied().collect();
+        if unique.len() != pages.len() {
+            return Err(usage("page numbers must not repeat"));
+        }
+        if let Some(value) = geometry.media_box {
+            finite_box(value, "media box")?;
+        }
+        if let Some(value) = geometry.crop_box {
+            finite_box(value, "crop box")?;
+        }
+
+        let mut staged = self.staged_copy();
+        let mut combined = EditTransaction::default();
+        for page in pages {
+            let transaction = staged.set_page_geometry(*page, geometry)?;
+            combined.geometry.extend(transaction.geometry);
+            combined.pages.extend(transaction.pages);
+            combined.fonts.extend(transaction.fonts);
+            combined.warnings.extend(transaction.warnings);
+        }
+        *self = staged;
+        Ok(combined)
     }
 
     fn write_box(
@@ -2614,8 +2978,22 @@ impl Document {
     /// # Errors
     /// Unsupported-input category when a resource dictionary cannot be read.
     pub fn embedded_images(&self) -> Result<Vec<EmbeddedImage>> {
+        self.embedded_images_with_check(|| Ok(()))
+    }
+
+    /// List embedded images while checking cancellation or policy before each
+    /// page's resource dictionary is inspected.
+    ///
+    /// # Errors
+    /// Unsupported-input category when a resource dictionary cannot be read,
+    /// or any error returned by `check`.
+    pub fn embedded_images_with_check<F>(&self, mut check: F) -> Result<Vec<EmbeddedImage>>
+    where
+        F: FnMut() -> Result<()>,
+    {
         let mut out = Vec::new();
         for page in 1..=self.page_count() {
+            check()?;
             for (name, id, dict) in image_xobjects(self, page)? {
                 let (width, height) = image_dimensions(self, &dict);
                 if width == 0 || height == 0 {
@@ -2689,10 +3067,16 @@ impl Document {
             .iter()
             .position(|object| object.id == id)
             .ok_or_else(|| usage(format!("no object '{id}' exists on page {page}")))?;
-        found
+        let object = found
             .get(position)
             .cloned()
-            .ok_or_else(|| unsupported("the object index does not match the page snapshot"))
+            .ok_or_else(|| unsupported("the object index does not match the page snapshot"))?;
+        if !object.editable {
+            return Err(unsupported(object.editability_issue.as_deref().unwrap_or(
+                "the selected object's encoding or operators are not safely editable",
+            )));
+        }
+        Ok(object)
     }
 }
 
@@ -2918,6 +3302,10 @@ fn win_ansi_unicode(code: u8) -> u16 {
     }
 }
 
+const fn winansi_defined(code: u8) -> bool {
+    !matches!(code, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d)
+}
+
 fn parse_true_type(data: &[u8]) -> Option<TtfMetrics> {
     if data.get(0..4)? != [0, 1, 0, 0] && data.get(0..4)? != [b't', b't', b'c', b'f'] {
         return None;
@@ -2956,4 +3344,72 @@ fn parse_true_type(data: &[u8]) -> Option<TtfMetrics> {
         advances,
         cmap,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FontCatalog, FontResolution, FontStyle, SystemFont};
+    use std::path::PathBuf;
+
+    #[test]
+    fn system_font_style_resolution_selects_real_variants_or_only_synthesizes_italic()
+    -> Result<(), String> {
+        let catalog = FontCatalog {
+            fonts: [
+                ("ExampleSans", "ExampleSans.ttf"),
+                ("ExampleSans-Bold", "ExampleSans-Bold.ttf"),
+                ("ExampleSans-Italic", "ExampleSans-Italic.ttf"),
+                ("ExampleSans-BoldItalic", "ExampleSans-BoldItalic.ttf"),
+            ]
+            .into_iter()
+            .map(|(family, path)| SystemFont {
+                family: family.to_owned(),
+                path: PathBuf::from(path),
+            })
+            .collect(),
+        };
+        for (style, expected) in [
+            (FontStyle::Regular, "ExampleSans"),
+            (FontStyle::Bold, "ExampleSans-Bold"),
+            (FontStyle::Italic, "ExampleSans-Italic"),
+            (FontStyle::BoldItalic, "ExampleSans-BoldItalic"),
+        ] {
+            let Some((font, synthesized_italic)) = catalog.find_style("ExampleSans", style) else {
+                return Err("matching font face was not selected".to_owned());
+            };
+            assert_eq!(font.family, expected);
+            assert!(!synthesized_italic);
+        }
+
+        let regular_only = FontCatalog {
+            fonts: vec![SystemFont {
+                family: "ExampleSans".to_owned(),
+                path: PathBuf::from("ExampleSans.ttf"),
+            }],
+        };
+        assert!(
+            regular_only
+                .find_style("ExampleSans", FontStyle::Bold)
+                .is_none()
+        );
+        assert_eq!(
+            regular_only
+                .find_style("ExampleSans", FontStyle::Italic)
+                .map(|(font, synthesize)| (font.family.as_str(), synthesize)),
+            Some(("ExampleSans", true))
+        );
+        let synthesized = FontResolution {
+            family: "ExampleSans".to_owned(),
+            style: FontStyle::Italic,
+            substituted_from: None,
+            embedded: true,
+            synthetic_italic: true,
+        };
+        assert!(
+            synthesized
+                .notice()
+                .is_some_and(|notice| notice.contains("synthesized"))
+        );
+        Ok(())
+    }
 }
