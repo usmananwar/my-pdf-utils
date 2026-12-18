@@ -20,21 +20,6 @@ impl EditOutcome {
             warnings: transaction.warnings.clone(),
         }
     }
-
-    fn merge(&mut self, other: &EditTransaction) {
-        let next = Self::from_transaction(other);
-        self.changed_objects += next.changed_objects;
-        for notice in next.substitutions {
-            if !self.substitutions.contains(&notice) {
-                self.substitutions.push(notice);
-            }
-        }
-        for warning in next.warnings {
-            if !self.warnings.contains(&warning) {
-                self.warnings.push(warning);
-            }
-        }
-    }
 }
 
 /// Apply one command to `document`, returning the outcome and the exact
@@ -115,17 +100,8 @@ pub fn apply_command(
             if selection.is_empty() {
                 return Err(usage("no pages are selected for the geometry change"));
             }
-            let mut outcome = EditOutcome::default();
-            let mut merged = EditTransaction::default();
-            for page in selection {
-                let transaction = document.set_page_geometry(page, geometry)?;
-                outcome.merge(&transaction);
-                merged.geometry.extend(transaction.geometry);
-                merged.pages.extend(transaction.pages);
-                merged.fonts.extend(transaction.fonts);
-                merged.warnings.extend(transaction.warnings);
-            }
-            Ok((outcome, merged))
+            let transaction = document.set_pages_geometry(&selection, geometry)?;
+            Ok((EditOutcome::from_transaction(&transaction), transaction))
         }
     }
 }

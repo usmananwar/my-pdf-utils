@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use mpdfu_editing::{
     EditCommand, EditSession, GeometryScope, ImageSource, PageSelection, TextStyle,
 };
-use mpdfu_engine::{Document, FontRequest, FontStyle, PageBox, PageGeometry};
-use mpdfu_runtime::atomic_io::WriteOptions;
+use mpdfu_engine::{
+    Document, EncryptionWriteOptions, FontRequest, FontStyle, PageBox, PageGeometry,
+};
+use mpdfu_runtime::atomic_io::{FaultPoint, WriteOptions};
+use mpdfu_runtime::key_store::Secret;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -265,6 +268,17 @@ fn geometry_scope_applies_to_selection_or_all_pages() -> TestResult<()> {
     assert_eq!(session.document().page_info(1)?.rotation_degrees, 180);
     assert_eq!(session.document().page_info(2)?.rotation_degrees, 180);
     assert_eq!(GeometryScope::All, GeometryScope::All);
+    let output = dir.path().join("geometry-reopened.pdf");
+    session.save_as(&output, false)?;
+    let reopened = Document::open(&output, None)?;
+    assert_eq!(reopened.page_info(1)?.rotation_degrees, 180);
+    let second = reopened.page_info(2)?;
+    assert_eq!(second.rotation_degrees, 180);
+    assert_eq!((second.width_points, second.height_points), (100.0, 20.0));
+    let media = second.media_box.ok_or("reopened page has no media box")?;
+    assert_eq!((media.width(), media.height()), (100.0, 20.0));
+    let crop = second.crop_box.ok_or("reopened page has no crop box")?;
+    assert_eq!((crop.width(), crop.height()), (100.0, 20.0));
     Ok(())
 }
 
@@ -352,6 +366,23 @@ fn invalid_commands_leave_the_session_untouched() -> TestResult<()> {
             })
             .is_err()
     );
+    assert!(
+        session
+            .apply(&EditCommand::SetGeometry {
+                pages: PageSelection::All,
+                geometry: PageGeometry {
+                    media_box: Some(rect(0.0, 0.0)),
+                    crop_box: Some(PageBox {
+                        x1: 0.0,
+                        y1: 0.0,
+                        x2: 0.0,
+                        y2: 20.0,
+                    }),
+                    rotation: Some(90),
+                },
+            })
+            .is_err()
+    );
     assert!(session.undo().is_err());
     assert!(session.redo().is_err());
     assert_eq!(session.undo_depth(), 0);
@@ -431,14 +462,79 @@ fn insert_image_and_extract_pages_images_through_the_session() -> TestResult<()>
 
 #[test]
 fn encrypted_inputs_are_saved_unencrypted_with_a_warning() -> TestResult<()> {
-    // The engine already reports encrypted sources on save; the session must
-    // preserve that warning even if an undo replay rebuilds the document.
     let dir = tempfile::tempdir()?;
-    let input = write_fixture(dir.path(), "plain.pdf")?;
-    let mut session = EditSession::open(&input, None)?;
-    assert!(!session.was_encrypted());
-    let out = dir.path().join("plain-out.pdf");
+    let plain = write_fixture(dir.path(), "plain.pdf")?;
+    let input = dir.path().join("encrypted.pdf");
+    let mut document = Document::open(&plain, None)?;
+    document.save_encrypted_as(
+        &input,
+        &EncryptionWriteOptions::new(
+            Secret::from_text("editing-user"),
+            Secret::from_text("editing-owner"),
+        ),
+        &WriteOptions::new(),
+    )?;
+
+    let password_error = EditSession::open(&input, Some("incorrect"))
+        .err()
+        .ok_or("an incorrect encrypted-input password unexpectedly succeeded")?;
+    assert_eq!(
+        password_error.category(),
+        mpdfu_runtime::error::ErrorCategory::Password
+    );
+    let mut session = EditSession::open(&input, Some("editing-user"))?;
+    assert!(session.was_encrypted());
+    let out = dir.path().join("encrypted-out.pdf");
     let saved = session.save_as(&out, false)?;
-    assert!(!saved.warnings.iter().any(|w| w.contains("encrypted")));
+    assert!(saved.warnings.iter().any(|w| w.contains("encrypted")));
+    assert!(!Document::open(&out, None)?.was_encrypted());
+    Ok(())
+}
+
+#[test]
+fn atomic_save_failure_keeps_target_input_and_dirty_state() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_fixture(dir.path(), "atomic-input.pdf")?;
+    let input_before = std::fs::read(&input)?;
+    let mut session = EditSession::open(&input, None)?;
+    session.apply(&EditCommand::Move {
+        page: 1,
+        ids: vec!["t0".to_owned()],
+        dx: 4.0,
+        dy: 0.0,
+    })?;
+    assert!(session.is_dirty());
+    let target = dir.path().join("existing-output.pdf");
+    let previous_target = b"previous target bytes";
+    std::fs::write(&target, previous_target)?;
+
+    let result = session.save_as_with_options(
+        &target,
+        &WriteOptions::new()
+            .overwrite()
+            .with_fault(FaultPoint::FailBeforePersist),
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&target)?, previous_target);
+    assert_eq!(std::fs::read(&input)?, input_before);
+    assert!(session.is_dirty());
+    assert_eq!(
+        std::fs::read_dir(dir.path())?.count(),
+        2,
+        "failed atomic save must remove its staged temporary file"
+    );
+    let cancelled =
+        session.save_as_with_options_and_check(&target, &WriteOptions::new().overwrite(), || {
+            Err(mpdfu_runtime::MpdfuError::cancelled("test save"))
+        });
+    assert!(
+        cancelled
+            .as_ref()
+            .is_err_and(|error| error.category() == mpdfu_runtime::error::ErrorCategory::Cancelled)
+    );
+    assert_eq!(std::fs::read(&target)?, previous_target);
+    assert_eq!(std::fs::read(&input)?, input_before);
+    assert!(session.is_dirty());
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
     Ok(())
 }

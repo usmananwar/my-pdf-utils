@@ -56,16 +56,18 @@ hit testing; it is not a substitute for exact font metrics.
   moves another run or changes its font. Each run keeps its own recorded font
   and size until explicitly edited.
 - Text inside form `XObject`s and inline images are left untouched. Text using
-  Type 0/CID or mapped encodings that cannot be decoded to plain text is listed
-  as an object only when a simple text-showing operator is present; otherwise
-  the page is reported as having no editable text layer.
+  Type 0/CID fonts, custom encodings (including encoding dictionaries with
+  `Differences`), unresolved fonts, or non-ASCII bytes without a verified
+  WinAnsi/Unicode mapping is shown as read-only with a reason. Edit attempts are
+  refused before the content stream or font resources are changed. Simple
+  WinAnsi-compatible Type 1 and TrueType runs remain editable.
 - Existing vector editing is limited to the simple path operators above.
   Complex clipping paths, shading, patterns, transparency groups, and
   appearance streams are preserved but not editable through this workspace.
 - Text is written with `WinAnsi` escaping. Characters outside that repertoire
-  become `?`, are counted, and shown as a notice. Non-Latin scripts therefore
-  are not supported for inserted or edited text; use a tool that embeds a full
-  Unicode font if you need them.
+  are rejected without changing the document; non-ASCII text also requires a
+  verified WinAnsi mapping on the selected font. Non-Latin scripts therefore
+  are not supported by this editor.
 - Restyling a text block keeps its position and replaces its font/size/colour
   operands. A block that combines several text-showing operators is treated as
   one run: editing its text collapses it to the first operator, which is
@@ -93,9 +95,14 @@ Inserted or restyled text uses one of three sources, in this order:
    need no embedding and are always available.
 2. **System TTF fonts** — discovered at runtime from the operating system font
    directories (and the current user's font folders). A readable TrueType file
-   is embedded as a simple TrueType font with a `FontFile2` stream, a WinAnsi
-   encoding, and real advance widths read from the font. Family labels are the
-   font file stems, so they are best-effort names.
+   is embedded in full as a simple TrueType font with a `FontFile2` stream, a
+   WinAnsi encoding, and real advance widths read from the font. Family labels
+   are the font file stems, so they are best-effort names. A matching bold or
+   italic face is selected from installed variants when available. Italic may
+   use a documented shear when no italic face exists, and the notice reports
+   this synthesis; bold is never claimed
+   when only a regular face is available and falls back to a deterministic
+   base-14 styled font with a visible substitution notice.
 3. **OpenType/CFF (`.otf`) or an unknown family** — substituted with a
    deterministic base-14 family, selected from a stable sum of the requested
    family name. The same request always maps to the same substitute on every
@@ -103,22 +110,28 @@ Inserted or restyled text uses one of three sources, in this order:
 
 Substitution is never silent. The transaction reports the requested family,
 the family actually used, and the style; the GUI shows it in **Notices and
-warnings**, and it is also included in the save summary. A visible notice also
-appears when requested glyphs must be replaced with `?`. No font asset is
-bundled with the application: only installed system fonts and the base-14
-fonts are used.
+warnings**, and it is also included in the save summary. Text that cannot be
+encoded is rejected rather than silently replaced. No font asset is bundled
+with the application: only installed system fonts and the base-14 fonts are
+used.
 
 ## Scanned pages and outlined text
 
 A page with no text operators is inspected before it is offered for text
-editing:
+editing. Detection is deliberately conservative:
 
 - if a single image covers most of the visible page, it is marked **image-only**
   and the workspace shows: *"This page has no text layer. It looks like a scan
   or image; use the OCR or image tools instead of editing text here."*
-- if the page is drawn from many path segments and curves instead of text, it
-  is marked **outlined text** and the workspace says the lettering cannot be
-  edited as text and points to the image/OCR tools.
+- if the page contains many small, separately painted curved paths, it may be
+  marked **outlined text**. A high count of rectangles/straight vector paths
+  alone is not enough. This heuristic can miss unusual outlines and may still
+  flag dense curved artwork; it does not prove that the paths are text.
+
+Outlined paths have no editable text layer. If the paths are lettering,
+rasterizing the page and then using OCR may recover text; ordinary vector
+graphics should instead be edited with a vector tool. Scanned image pages
+continue to point to OCR/image tools.
 
 Such pages are never rewritten by a text edit, so a missing text layer cannot
 corrupt the file. The message is a plain-language notice, not an exception.
@@ -133,7 +146,10 @@ The geometry panel changes page structure, not content:
 - **Portrait/Landscape** swap the width/height fields before applying.
 - **Apply to** selects the current page or every page.
 
-All changes are structural and reversible. After saving, the boxes and
+All changes are structural and reversible. Every requested box is validated
+before any page mutation, so an invalid CropBox cannot leave a partial
+MediaBox change. Applying geometry to multiple pages is staged and committed
+as one command. After saving, the boxes and
 rotation reopen exactly as set; a 90/270-degree rotation swaps the effective
 display width and height reported by inspection.
 
@@ -166,6 +182,13 @@ stores changed spans, not a copy of the whole document.
   input stays untouched.
 - Saves are staged to a temporary file in the target folder and atomically
   renamed, so a failed write leaves the previous target intact.
+- A background save uses the detached document revision captured when the job
+  starts. If the user edits again before completion, only that snapshot is
+  saved; the newer active revision remains dirty. Saves check for cancellation
+  after serialization and before the atomic commit. Image extraction stages
+  its outputs, checking between pages and image writes and before committing
+  them. Page extraction checks cancellation while preparing retained pages and
+  immediately before the atomic output commit.
 - The save summary reports unavoidable losses by comparing the feature
   inventory (outlines, annotations, form fields, attachments, title) with the
   one captured at open. Unchanged features are preserved by the engine.
@@ -174,12 +197,13 @@ stores changed spans, not a copy of the whole document.
 
 ## Keyboard and accessibility workflow
 
-The object list, page list, and every numeric field are normal focusable
-widgets with accessible names from the English bundle. A complete edit can be
-done without the mouse: select an object from the list, type its text or
-placement values, and use the movement buttons; `Ctrl+Z`/`Ctrl+Shift+Z` undo
-and redo. Clicking the preview canvas selects the object under the pointer as
-a convenience. Preview and difference/image widgets carry AccessKit names.
+The object list, page-thumbnail strip, and every numeric field are normal
+focusable widgets with accessible names from the English bundle. A complete
+edit can be done without the mouse: select an object from the list, type its
+text or placement values, and use the movement buttons; `Ctrl+Z`/`Ctrl+Shift+Z`
+undo and redo. Clicking the preview canvas selects the object under the pointer
+as a convenience; selected objects also expose a draggable corner resize
+handle. Preview and difference/image widgets carry AccessKit names.
 
 ## Offline and privacy
 

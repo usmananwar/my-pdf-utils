@@ -228,6 +228,25 @@ impl Document {
         &self,
         page_numbers: &[u32],
     ) -> Result<(Document, OperationSummary)> {
+        self.extract_to_document_with_check(page_numbers, || Ok(()))
+    }
+
+    /// Build a selected-page document, invoking `check` before materializing
+    /// each retained page.
+    ///
+    /// The source document is untouched if validation or the callback fails.
+    ///
+    /// # Errors
+    /// Usage error for an empty, duplicate, or out-of-range selection, or any
+    /// error returned by `check`.
+    pub fn extract_to_document_with_check<F>(
+        &self,
+        page_numbers: &[u32],
+        check: F,
+    ) -> Result<(Document, OperationSummary)>
+    where
+        F: FnMut() -> Result<()>,
+    {
         if page_numbers.is_empty() {
             return Err(usage("extract_pages: no pages were selected".to_owned()));
         }
@@ -252,7 +271,7 @@ impl Document {
             render_cache: std::sync::Mutex::new(None),
             linearized_hint: self.linearized_hint,
         };
-        let summary = extracted.retain_pages(&retained)?;
+        let summary = extracted.retain_pages_with_check(&retained, check)?;
         Ok((extracted, summary))
     }
 
