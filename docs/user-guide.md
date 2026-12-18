@@ -132,6 +132,16 @@ installed from local packs. See [ocr.md](ocr.md).
   manually, not in CI. See [create.md](create.md) and
   [printing-scanning.md](printing-scanning.md).
 
+## Convert documents
+
+The Convert workspace turns a local PDF into an editable document
+(`docx`, `xlsx`, `pptx`), `html`, `rtf`, plain `txt`, one image per page
+(`png`, `jpg`, `tiff`) or an archival-style PDF/A file. It can add OCR for
+scanned pages when a local helper is available. Conversion is best-effort
+extraction and re-creation, not a visual copy: complex layout, charts, forms and
+annotations are not preserved, and PDF/A conformance is not certified. See
+[convert.md](convert.md).
+
 ## Printing to PDF
 
 The virtual printer turns any application's print dialog into a PDF in your

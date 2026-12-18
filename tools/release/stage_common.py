@@ -44,6 +44,7 @@ REFERENCE_FILES = (
     "tools/ocr/README.md",
     "tools/print/README.md",
     "tools/verify/redaction/README.md",
+    "tools/verify/convert/README.md",
     "tools/verify/templates/manual-accessibility-audit.md",
     ".github/workflows/release.yml",
 )

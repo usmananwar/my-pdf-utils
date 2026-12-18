@@ -43,9 +43,9 @@ System Settings → Privacy & Security. Linux packages are not repository-signed
 
 ## Known limitations in this preview
 
-- The PDF conversion suite is **not implemented**: the `convert` verb remains a
-  registered stub that exits with status 2. Create flows (`image2pdf`, `scan`)
-  are implemented.
+- Conversion is best-effort extraction and re-creation, not a visual copy:
+  complex layout, charts, equations, forms and annotations are not preserved,
+  and PDF/A output is rasterized and not certified. See `docs/convert.md`.
 - CBR comics need a local bsdtar/libarchive helper (system tar on Windows and
   macOS, bundled bsdtar in the Linux packages); protected comic archives are
   refused.
