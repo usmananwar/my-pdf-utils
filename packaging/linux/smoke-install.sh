@@ -74,6 +74,9 @@ mpdfu --help | grep -q "batch"
 my-pdf-utils --version
 my-pdf-utils --smoke-exit
 ocr_check deb mpdfu
+MPDFU_PRINTER_BIN=/usr/lib/my-pdf-utils/bin/mpdfu-printer \
+    sh /usr/share/my-pdf-utils/print/cups/install.sh --dry-run >/dev/null
+pass "CUPS printer install dry-run"
 sudo dpkg -i "$deb" >/dev/null
 mpdfu --version
 pass "deb reinstall over an existing package works"

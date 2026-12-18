@@ -63,7 +63,7 @@ transitive license inventory remains a release follow-up
 
 Prerequisites: Rust 1.88 (workspace pin), Python 3.11+, plus the platform tools
 (Inno Setup 6/7-Zip on Windows; Xcode CLT/Homebrew on macOS; tesseract, bsdtar
-(libarchive-tools), rpm, fpm, squashfs-tools, librsvg on Linux).
+(libarchive-tools), cups-client, rpm, fpm, squashfs-tools, librsvg on Linux).
 
 ```sh
 # Windows (release builds set RUSTFLAGS="-C target-feature=+crt-static")
