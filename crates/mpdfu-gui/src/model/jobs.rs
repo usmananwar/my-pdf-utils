@@ -697,4 +697,69 @@ mod tests {
         assert_eq!(manager.active_count(), 0);
         assert_eq!(manager.jobs().count(), 2);
     }
+
+    /// Headless UI-stall instrumentation, ignored during normal CI. The
+    /// harness sets `MPDFU_BENCH_PDF` (500 MB fixture) and `MPDFU_BENCH_CLI`
+    /// (release CLI); a real conversion runs on a `JobManager` worker while this
+    /// thread drives egui frames and drains job events. The maximum poll and
+    /// frame times are printed as `BENCH_UI_*` for the harness to parse.
+    /// Interactive display composition remains a separate manual gate.
+    #[test]
+    #[ignore = "benchmark: drive headless UI frames during a real 500 MB conversion"]
+    fn bench_ui_stall_during_conversion() {
+        let Ok(pdf) = std::env::var("MPDFU_BENCH_PDF") else {
+            return;
+        };
+        let cli = std::env::var("MPDFU_BENCH_CLI").unwrap_or_default();
+        let out = std::env::temp_dir().join(format!("mpdfu-ui-stall-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out);
+        let mut manager = JobManager::new();
+        let pdf_path = pdf.clone();
+        let out_path = out.clone();
+        manager.spawn("500mb conversion", move |ctx| {
+            if cli.is_empty() {
+                ctx.fail("MPDFU_BENCH_CLI not set");
+                return;
+            }
+            let status = std::process::Command::new(&cli)
+                .args(["convert", "pdfa"])
+                .arg(&pdf_path)
+                .args(["--pdfa-profile", "2b", "--out", "ui-stall.pdf", "--out-dir"])
+                .arg(&out_path)
+                .args(["--overwrite", "--json"])
+                .current_dir(&out_path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            match status {
+                Ok(state) if state.success() => ctx.succeed(),
+                Ok(state) => ctx.fail(format!("conversion exit {state}")),
+                Err(error) => ctx.fail(error.to_string()),
+            }
+        });
+
+        let context = eframe::egui::Context::default();
+        let mut max_poll_ms = 0.0_f64;
+        let mut max_frame_ms = 0.0_f64;
+        let mut frames = 0_u64;
+        let started = Instant::now();
+        while manager.active_count() > 0 && started.elapsed() < Duration::from_secs(240) {
+            let poll_start = Instant::now();
+            manager.poll();
+            max_poll_ms = max_poll_ms.max(poll_start.elapsed().as_secs_f64() * 1000.0);
+            let frame_start = Instant::now();
+            let _ = context.run(eframe::egui::RawInput::default(), |ctx| {
+                eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.label("headless UI frame during conversion");
+                });
+            });
+            max_frame_ms = max_frame_ms.max(frame_start.elapsed().as_secs_f64() * 1000.0);
+            frames += 1;
+            std::thread::yield_now();
+        }
+        let _ = std::fs::remove_dir_all(&out);
+        println!("BENCH_UI_STALL_MAX_MS={max_poll_ms:.3}");
+        println!("BENCH_UI_FRAME_MAX_MS={max_frame_ms:.3}");
+        println!("BENCH_UI_FRAMES={frames}");
+    }
 }

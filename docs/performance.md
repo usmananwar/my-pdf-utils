@@ -25,9 +25,18 @@ Heavy measurements live in
 [`tools/verify/bench_hardening.py`](../tools/verify/bench_hardening.py) and the
 archived report in
 [`tools/verify/bench_reports/hardening-2026-12-18.md`](../tools/verify/bench_reports/hardening-2026-12-18.md).
-The standard-CI smoke benchmark (`tools/verify/benchmark.py --mode quick`) is
-unchanged and deliberately advisory: Ubuntu land CI is already close to its
-time budget, so envelope runs must stay local/nightly.
+The harness generates the 500 MB / 2,000-page / 4,000-page envelopes, a
+content-heavy 2,000-page fixture for multi-part by-size splitting, and 100
+realistically rendered 300 dpi English scan pages with word-level ground truth
+(on demand; no large assets committed). E-1 now sums open and first-page render
+in one timed section for both large fixtures. Headless instrumentation times UI
+poll/frame stall during a real 500 MB conversion, reader-session peak working
+set, and 10-tab model restore, and asserts cancel integrity. Interactive
+display composition, cold-cache window start, first-page visibility and the
+reference-class re-run remain PENDING. The standard-CI smoke benchmark
+(`tools/verify/benchmark.py --mode quick`) is unchanged and deliberately
+advisory: Ubuntu land CI is already close to its time budget, so envelope runs
+must stay local/nightly.
 
 ## Memory model
 
@@ -79,11 +88,13 @@ block ≤ 100 ms during a 500 MB conversion, batch cadence ≤ 1 s, and the
 **E-1 through E-10** envelope budgets on generated 500 MB / 2,000-page corpora
 (E-8 covers TXT/HTML, E-9 DOCX/XLSX, E-10 PDF/A-2b).
 
-The hardening harness generates 500 MB, 2,000-page, 4,000-page and 100-page
-scanned envelopes on demand and reports measured maxima against every budget.
-It also times engine open, first-page render and whole-document search through
-an ignored release-mode reader test hook, samples child working sets, and
-measures a real cooperative CLI batch cancellation. Gates that need an
+The hardening harness generates 500 MB, 2,000-page, 4,000-page, content-heavy
+2,000-page and 100-page realistic scanned envelopes on demand and reports
+measured maxima against every budget. It sums open plus first-page render
+through an ignored release-mode reader hook, times whole-document search,
+samples child working sets, drives headless UI frames during a real 500 MB
+conversion, times 10-tab model restore, and measures a real cooperative CLI
+batch cancellation with output-integrity checks. Gates that need an
 interactive window, a reference-class machine or a human reviewer stay PENDING
 with reasons; no number is fabricated.
 

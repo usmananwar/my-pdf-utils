@@ -543,9 +543,11 @@ impl BatchScreen {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.form.new_input)
                     .desired_width(360.0)
-                    .hint_text(t(TextId::BATCH_INPUT_PATH)),
+                    .hint_text(t(TextId::BATCH_NEW_INPUT)),
             );
-            crate::a11y::name_text(&response, t(TextId::BATCH_ADD_INPUT));
+            // Keep the accessible name identical to the visible hint so the
+            // label-in-name rule holds (WCAG 2.5.3).
+            crate::a11y::name_text(&response, t(TextId::BATCH_NEW_INPUT));
             if ui.button(t(TextId::BATCH_ADD_INPUT)).clicked() && !self.form.new_input.is_empty() {
                 let path = std::mem::take(&mut self.form.new_input);
                 self.form.add_input(path);
@@ -919,6 +921,14 @@ mod tests {
             &t_args(TextId::BATCH_INPUT_PATH, &[("index", "1")]),
             egui::accesskit::Role::TextInput,
         );
+        // The new-input field's accessible name equals its visible hint, so a
+        // speech-input user can say exactly what is printed on screen.
+        assert_named_role(
+            &snapshot,
+            t(TextId::BATCH_NEW_INPUT),
+            egui::accesskit::Role::TextInput,
+        );
+        assert!(t(TextId::BATCH_NEW_INPUT).contains("input path"));
         assert_named_role(
             &snapshot,
             t(TextId::BATCH_OUTPUT_DIR),

@@ -1329,6 +1329,46 @@ mod tests {
             for id in *buttons {
                 assert_named_role(&snapshot, t(*id), button);
             }
+            // Signing and verification share the document path fields; assert
+            // their names/roles instead of relying on button-only coverage.
+            for id in [
+                TextId::SECURITY_INPUT,
+                TextId::SECURITY_OUTPUT,
+                TextId::SECURITY_OUT_DIR,
+            ] {
+                assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+            }
+            assert_named_role(
+                &snapshot,
+                t(TextId::SECURITY_CURRENT_PASSWORD),
+                egui::accesskit::Role::PasswordInput,
+            );
+            assert_toggled(&snapshot, t(TextId::SECURITY_OVERWRITE), unchecked);
+            assert_toggled(&snapshot, t(TextId::SECURITY_DRY_RUN), unchecked);
+            if *mode == WorkspaceMode::Sign {
+                for id in [
+                    TextId::SIGNING_KEYSTORE,
+                    TextId::SIGNING_CERT_LABEL,
+                    TextId::SIGNING_IMPORT_P12,
+                    TextId::SIGNING_REASON,
+                ] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+                }
+                for id in [
+                    TextId::SIGNING_KEYSTORE_PASSPHRASE,
+                    TextId::SIGNING_IMPORT_PASSWORD,
+                ] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::PasswordInput);
+                }
+            }
+            if *mode == WorkspaceMode::Verify {
+                // `SIGNING_CLEAR_SELECTED` is conditional (hidden while
+                // "clear all" is checked), so the always-present trust and
+                // revocation fields are the representative Verify assertions.
+                for id in [TextId::SIGNING_TRUST, TextId::SIGNING_REVOCATION] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+                }
+            }
             if *mode == WorkspaceMode::Protection {
                 for permission in Permission::ALL {
                     assert_toggled(
