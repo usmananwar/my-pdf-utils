@@ -28,6 +28,7 @@ pub struct EditSession {
     undo: Vec<EditTransaction>,
     redo: Vec<EditTransaction>,
     dirty: bool,
+    revision: u64,
     notices: Vec<String>,
 }
 
@@ -56,6 +57,7 @@ impl EditSession {
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: false,
+            revision: 0,
             notices: Vec::new(),
         }
     }
@@ -71,6 +73,7 @@ impl EditSession {
         let mut forked = Self::from_document(document, &self.source);
         forked.was_encrypted = self.was_encrypted;
         forked.baseline = self.baseline.clone();
+        forked.revision = self.revision;
         forked.notices.clone_from(&self.notices);
         Ok(forked)
     }
@@ -113,6 +116,15 @@ impl EditSession {
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// Monotonically changing identifier for the in-memory document state.
+    ///
+    /// Background saves capture this value and may clear the dirty marker
+    /// only if the active session still has the same revision on completion.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Serialise the current working document for checkpoint verification or
@@ -167,6 +179,7 @@ impl EditSession {
         let (outcome, transaction) = apply_command(&mut self.document, command)?;
         self.push_undo(transaction);
         self.dirty = true;
+        self.revision = self.revision.saturating_add(1);
         for notice in outcome.notices() {
             if !self.notices.contains(&notice) {
                 self.notices.push(notice);
@@ -199,6 +212,7 @@ impl EditSession {
         self.document.revert_transaction(&transaction)?;
         self.redo.push(transaction);
         self.dirty = true;
+        self.revision = self.revision.saturating_add(1);
         Ok(())
     }
 
@@ -218,6 +232,7 @@ impl EditSession {
             self.undo.remove(0);
         }
         self.dirty = true;
+        self.revision = self.revision.saturating_add(1);
         Ok(())
     }
 
@@ -228,17 +243,55 @@ impl EditSession {
     /// Usage error when `path` is the source but overwrite was not explicitly
     /// requested; output-collision or I/O error from the atomic writer.
     pub fn save_as(&mut self, path: &Path, overwrite: bool) -> Result<SaveOutcome> {
-        if same_path(path, &self.source) && !overwrite {
-            return Err(usage(
-                "saving over the input requires explicit overwrite confirmation",
-            ));
-        }
         let options = if overwrite {
             WriteOptions::new().overwrite()
         } else {
             WriteOptions::new()
         };
-        let summary = self.document.save_as(path, &options)?;
+        self.save_as_with_options(path, &options)
+    }
+
+    /// Save using explicit atomic-writer options.
+    ///
+    /// This is also useful to frontends that need to propagate write policy
+    /// or cancellation/fault-injection settings without bypassing the
+    /// session's dirty-state and warning handling.
+    ///
+    /// # Errors
+    /// Usage error when `path` is the source but overwrite was not explicitly
+    /// requested; output-collision or I/O error from the atomic writer.
+    pub fn save_as_with_options(
+        &mut self,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<SaveOutcome> {
+        self.save_as_with_options_and_check(path, options, || Ok(()))
+    }
+
+    /// Save using explicit atomic-writer options and a final pre-commit
+    /// cancellation or policy check.
+    ///
+    /// # Errors
+    /// Usage error when `path` is the source but overwrite was not explicitly
+    /// requested; an error returned by `before_commit`; or an output/I/O error
+    /// from the atomic writer.
+    pub fn save_as_with_options_and_check<F>(
+        &mut self,
+        path: &Path,
+        options: &WriteOptions,
+        before_commit: F,
+    ) -> Result<SaveOutcome>
+    where
+        F: FnOnce() -> Result<()>,
+    {
+        if same_path(path, &self.source) && !options.overwrite {
+            return Err(usage(
+                "saving over the input requires explicit overwrite confirmation",
+            ));
+        }
+        let summary = self
+            .document
+            .save_as_with_check(path, options, before_commit)?;
         let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         self.finish_save(path, bytes, summary.warnings)
     }
