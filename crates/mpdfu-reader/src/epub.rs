@@ -950,10 +950,7 @@ mod tests {
             ("OEBPS/Text/one.xhtml", one.as_bytes()),
             ("OEBPS/Text/two.xhtml", two.as_bytes()),
         ];
-        crate::test_support::zip_bytes_with(
-            &files,
-            crate::test_support::FixtureCompression::Deflated,
-        )
+        crate::test_support::zip_bytes(&files)
     }
 
     #[test]
