@@ -775,7 +775,7 @@ impl ScreenView for BatchScreen {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(t(TextId::BATCH_OPERATION));
-                    egui::ComboBox::from_id_salt("batch_operation")
+                    let response = egui::ComboBox::from_id_salt("batch_operation")
                         .selected_text(self.form.operation.as_str())
                         .show_ui(ui, |ui| {
                             for verb in BATCH_OPERATIONS {
@@ -786,6 +786,7 @@ impl ScreenView for BatchScreen {
                                 );
                             }
                         });
+                    crate::a11y::name_combo(&response.response, t(TextId::BATCH_OPERATION));
                 });
                 ui.separator();
                 self.render_inputs(ui);

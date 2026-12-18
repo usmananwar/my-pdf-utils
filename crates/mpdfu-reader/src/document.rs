@@ -278,6 +278,7 @@ mod tests {
     use crate::format::ReaderFormat;
     use crate::search::SearchOptions;
     use std::path::Path;
+    use std::time::Instant;
 
     type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -310,6 +311,36 @@ mod tests {
         assert!(!document.outline().is_empty());
         assert!(document.render_page(1, 72.0).is_ok());
         assert!(document.chapter_text(0).is_none());
+        Ok(())
+    }
+
+    /// Benchmark hook, ignored during normal CI. The hardening harness sets
+    /// `MPDFU_BENCH_PDF` and runs this test in release mode to time engine open,
+    /// first-page render and whole-document search on a generated envelope.
+    /// All timings are printed as `BENCH_*` lines for the harness to parse.
+    #[test]
+    #[ignore = "benchmark: run explicitly with MPDFU_BENCH_PDF set"]
+    fn bench_envelope_open_render_and_search() -> TestResult<()> {
+        let path = std::env::var("MPDFU_BENCH_PDF")?;
+        let path = Path::new(&path);
+        let started = Instant::now();
+        let document = ReaderDocument::open(path, None)?;
+        let open_s = started.elapsed().as_secs_f64();
+        let started = Instant::now();
+        let rendered = document.render_page(1, 150.0)?;
+        let first_page_s = started.elapsed().as_secs_f64();
+        let started = Instant::now();
+        let results = document.search("Envelope page", &SearchOptions::default(), 1);
+        let search_s = started.elapsed().as_secs_f64();
+        println!("BENCH_OPEN_SECONDS={open_s:.6}");
+        println!("BENCH_FIRST_PAGE_SECONDS={first_page_s:.6}");
+        println!("BENCH_SEARCH_SECONDS={search_s:.6}");
+        println!("BENCH_SEARCH_HITS={}", results.len());
+        println!("BENCH_PAGES={}", document.page_count());
+        println!(
+            "BENCH_FIRST_PAGE_PX={}x{}",
+            rendered.width_px, rendered.height_px
+        );
         Ok(())
     }
 

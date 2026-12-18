@@ -49,6 +49,7 @@ fn shell_menu_navigation_and_status_expose_named_controls() -> TestResult<()> {
         assert_named_role(&snap, t(id), egui::accesskit::Role::Button);
     }
     for spec in screens() {
+        // i18n-exempt: test-only assertion diagnostics, not GUI copy.
         assert!(
             snap.labels().iter().any(|label| label == spec.title),
             "screen {:?} is missing from shell navigation: {:?}",
@@ -74,6 +75,7 @@ fn command_palette_exposes_a_named_query_field_and_commands() -> TestResult<()> 
         egui::accesskit::Role::TextInput,
     );
     assert_value(&snap, t(TextId::A11Y_PALETTE_QUERY), "page");
+    // i18n-exempt: expected domain label in a test assertion, not GUI copy.
     assert!(
         snap.labels().iter().any(|label| label == "Page Tools"),
         "filter commands must remain accessible: {:?}",
@@ -115,10 +117,12 @@ fn modal_dialogs_expose_named_buttons_and_default_focus() -> TestResult<()> {
     for id in [TextId::COMMON_DISCARD, TextId::COMMON_CANCEL] {
         assert_named_role(&snap, t(id), egui::accesskit::Role::Button);
     }
+    // i18n-exempt: test-only assertion diagnostic, not GUI copy.
     assert!(
         snap.focused
             .iter()
             .any(|name| name == t(TextId::COMMON_CANCEL)),
+        // i18n-exempt: test-only assertion diagnostic.
         "the safe cancel action must hold focus: {:?}",
         snap.focused
     );
@@ -135,10 +139,12 @@ fn shell_document_tabs_expose_named_close_controls() -> TestResult<()> {
     shell.open_files(std::slice::from_ref(&document));
     assert!(matches!(shell.workspace.view(), MainView::Document(_)));
     let snap = snapshot(&mut shell);
+    // i18n-exempt: test-only assertion diagnostic, not GUI copy.
     assert!(
         snap.labels()
             .iter()
             .any(|label| { label == &t_args(TextId::A11Y_CLOSE_TAB, &[("name", "a11y.pdf")]) }),
+        // i18n-exempt: test-only assertion diagnostic.
         "tab close controls must be named: {:?}",
         snap.labels()
     );

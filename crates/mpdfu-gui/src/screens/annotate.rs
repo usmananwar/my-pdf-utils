@@ -1058,14 +1058,16 @@ impl AnnotateWorkspace {
         ui.heading(t(TextId::ANNOT_INPUTS));
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_INPUT));
-            ui.text_edit_singleline(&mut self.form.input);
+            let response = ui.text_edit_singleline(&mut self.form.input);
+            crate::a11y::name_text(&response, t(TextId::ANNOT_INPUT));
             if ui.button(t(TextId::COMMON_OPEN)).clicked() {
                 self.open();
             }
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_PASSWORD));
-            ui.text_edit_singleline(&mut self.form.password);
+            let response = ui.text_edit_singleline(&mut self.form.password);
+            crate::a11y::name_text(&response, t(TextId::ANNOT_PASSWORD));
         });
 
         ui.separator();
@@ -1718,7 +1720,8 @@ impl AnnotateWorkspace {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_OUTPUT));
-            ui.text_edit_singleline(&mut self.form.output);
+            let response = ui.text_edit_singleline(&mut self.form.output);
+            crate::a11y::name_text(&response, t(TextId::ANNOT_OUTPUT));
         });
         ui.checkbox(&mut self.form.overwrite, t(TextId::ANNOT_OVERWRITE));
         ui.checkbox(&mut self.form.dry_run, t(TextId::ANNOT_DRY_RUN));
@@ -1727,7 +1730,8 @@ impl AnnotateWorkspace {
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::ANNOT_EXPORT_PATH));
-            ui.text_edit_singleline(&mut self.form.export_path);
+            let response = ui.text_edit_singleline(&mut self.form.export_path);
+            crate::a11y::name_text(&response, t(TextId::ANNOT_EXPORT_PATH));
             if ui.button(t(TextId::ANNOT_EXPORT)).clicked() {
                 self.export();
             }

@@ -1067,6 +1067,10 @@ impl ConversionScreen {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one_coherent_scanner_form_with_accessible_names"
+    )]
     fn render_scan_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading(t(TextId::CREATE_SCAN_TAB));
         ui.label(t(TextId::A11Y_CREATE_SCAN_SETTINGS));
