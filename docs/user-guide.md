@@ -30,12 +30,12 @@ safe action focused.
 
 ## Reading documents
 
-The reader workspace opens PDF, ePub and CBZ documents offline. It offers
+The reader workspace opens PDF, ePub, CBZ and CBR documents offline. It offers
 page navigation, zoom/rotation, search with highlights, links, thumbnails and
-session restore. CBR comics are recognised but refused (no permissively
-licensed RAR decoder is available); protected ePub/comic containers are
-rejected without decryption attempts. Printing from the reader is covered in
-[reader.md](reader.md).
+session restore. CBR comics are read through a local bsdtar/libarchive helper
+(system tar on Windows/macOS, bundled bsdtar in the Linux packages); protected
+ePub/comic containers are rejected without decryption attempts. Printing from
+the reader is covered in [reader.md](reader.md).
 
 ## Pages and documents
 

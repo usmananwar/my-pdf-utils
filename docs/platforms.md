@@ -29,7 +29,10 @@
 
 - 32-bit Windows, 32-bit Linux, and ARM Linux packages are not built.
 - Mobile and web platforms are not supported.
-- CBR comic reading is unsupported on every platform.
+
+CBR comics are supported through a local bsdtar/libarchive helper (system tar
+on Windows/macOS, bundled bsdtar in the Linux packages); see
+[reader.md](reader.md).
 
 See [install.md](install.md) for package instructions and
 [limitations.md](limitations.md) for feature limits.

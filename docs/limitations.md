@@ -9,7 +9,7 @@ the known limits; each feature guide has the details.
 | Area | Status |
 | --- | --- |
 | PDF conversion suite (`convert`) | Not implemented. The verb is registered and exits `2` with "not implemented yet". Image-to-PDF creation (`image2pdf`) and scanning (`scan`) are implemented. |
-| CBR comic reading | Unsupported. PDF, ePub and CBZ open; CBR is refused with an explanation because no permissively licensed RAR decoder is available to this project. |
+| CBR comic reading | Supported for unprotected RAR4/RAR5 comics through a local bsdtar/libarchive helper. Windows/macOS use the system tar; Linux packages bundle bsdtar. Protected/encrypted archives are refused. |
 | PostScript input to the virtual printer | Rejected with a diagnostic. There is no PostScript interpreter; print to PDF from the application instead. |
 | OCR languages beyond English | Not bundled. English and orientation data ship with the packages; other languages must be installed from local packs (`mpdfu langpack install`). |
 | Hardware scanner/printer validation | Manual gate. Adapters and scripts are implemented and dry-run tested, but real devices are not part of CI. Run the checklists in [tools/print/README.md](../tools/print/README.md) and [tools/create/README.md](../tools/create/README.md). |
@@ -50,8 +50,8 @@ the known limits; each feature guide has the details.
   revocation checking or long-term validation (LTV). Trust is decided by the
   anchors you supply.
 - **Reader** ([reader.md](reader.md)): fixed-layout PDF and comic pages,
-  reflowed ePub text. CBR is unsupported; protected containers are rejected.
-  Printing comics is not supported.
+  reflowed ePub text. CBR comics use a local bsdtar/libarchive helper;
+  protected containers are rejected. Printing comics is not supported.
 - **Batch** ([batch.md](batch.md)): one operation per queue; unsupported
   operations are reported per item (exit `7`). Explicit `--out`/`--data-out`
   tokens are refused inside templates so writes stay in the staging area.

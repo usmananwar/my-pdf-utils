@@ -46,8 +46,9 @@ System Settings → Privacy & Security. Linux packages are not repository-signed
 - The PDF conversion suite is **not implemented**: the `convert` verb remains a
   registered stub that exits with status 2. Create flows (`image2pdf`, `scan`)
   are implemented.
-- CBR (RAR-based comic) reading is **not supported**; PDF, ePub and CBZ are.
-  No permissive RAR decoder is available for this project.
+- CBR comics need a local bsdtar/libarchive helper (system tar on Windows and
+  macOS, bundled bsdtar in the Linux packages); protected comic archives are
+  refused.
 - Scanner and printer hardware paths are implemented but require the manual
   hardware validation matrix; no physical device is part of CI.
 - Code signing and macOS notarization are optional hooks, not enabled for

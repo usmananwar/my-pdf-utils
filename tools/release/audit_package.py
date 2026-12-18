@@ -99,6 +99,7 @@ LAYOUTS: dict[str, dict] = {
             "usr/lib/my-pdf-utils/bin/mpdfu",
             "usr/lib/my-pdf-utils/bin/my-pdf-utils",
             "usr/lib/my-pdf-utils/bin/mpdfu-printer",
+            "usr/lib/my-pdf-utils/bin/bsdtar",
             "usr/lib/my-pdf-utils/ocr/tesseract",
             "usr/share/my-pdf-utils/print/cups/install.sh",
         ],
@@ -108,6 +109,7 @@ LAYOUTS: dict[str, dict] = {
             "usr/lib/my-pdf-utils/bin/mpdfu",
             "usr/lib/my-pdf-utils/bin/my-pdf-utils",
             "usr/lib/my-pdf-utils/bin/mpdfu-printer",
+            "usr/lib/my-pdf-utils/bin/bsdtar",
             "usr/lib/my-pdf-utils/ocr/tesseract",
             "usr/lib/my-pdf-utils/ocr/tessdata/eng.traineddata",
             "usr/lib/my-pdf-utils/ocr/tessdata/osd.traineddata",
@@ -120,7 +122,7 @@ LAYOUTS: dict[str, dict] = {
     },
     "linux-appdir": {
         "prefix": "",
-        "executables": ["AppRun"],
+        "executables": ["AppRun", "usr/lib/my-pdf-utils/bin/bsdtar"],
         "required": [
             "AppRun",
             "my-pdf-utils.desktop",
@@ -130,6 +132,7 @@ LAYOUTS: dict[str, dict] = {
             "usr/lib/my-pdf-utils/bin/mpdfu",
             "usr/lib/my-pdf-utils/bin/my-pdf-utils",
             "usr/lib/my-pdf-utils/bin/mpdfu-printer",
+            "usr/lib/my-pdf-utils/bin/bsdtar",
             "usr/lib/my-pdf-utils/ocr/tesseract",
             "usr/lib/my-pdf-utils/ocr/tessdata/eng.traineddata",
             "usr/lib/my-pdf-utils/ocr/tessdata/osd.traineddata",

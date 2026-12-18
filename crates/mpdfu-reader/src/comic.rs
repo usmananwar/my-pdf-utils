@@ -1,13 +1,15 @@
-//! Comic archive reader for CBZ (ZIP) files.
+//! Comic archive reader for CBZ (ZIP) and CBR (RAR) files.
 //!
 //! Pages are image entries in natural file-name order (`page2` before
 //! `page10`). Images are decoded by the GUI; this crate only reads the bytes
 //! on demand, so a large comic does not load into memory at once.
 //!
-//! CBR (RAR) is recognised and refused with an explanation: no permissively
-//! licensed RAR decoder is available to this workspace, and a restricted or
-//! copyleft decoder cannot be linked under the dependency policy. The file
-//! is never treated as a ZIP just because the user hoped it would be.
+//! CBZ stays a self-contained ZIP reader. CBR is read through a separate
+//! bsdtar/libarchive executable (BSD-2-Clause) that lists entries and writes
+//! one image page at a time to stdout: no archive entry is ever extracted to
+//! the filesystem, so path traversal and link entries cannot affect the
+//! product. A naming mismatch (`.cbr` containing ZIP, `.cbz` containing RAR)
+//! is reported instead of silently changing formats.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -15,15 +17,14 @@ use std::path::Path;
 use mpdfu_runtime::{MpdfuError, Result};
 
 use crate::archive::{Archive, protected_archive_message, unsupported};
-use crate::format::{ReaderFormat, detect_format, is_zip};
+use crate::cbr::{CbrArchive, discover_helper};
+use crate::format::{ReaderFormat, detect_format, is_rar, is_zip};
 
 /// Image extensions the comic reader exposes (decodable by the GUI).
-pub const COMIC_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
+pub const COMIC_IMAGE_EXTENSIONS: &[&str] =
+    &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 /// Largest number of comic pages considered.
 pub const MAX_COMIC_PAGES: usize = 5000;
-
-/// Message for RAR-based comics, explaining the exact blocker.
-pub const CBR_UNSUPPORTED_MESSAGE: &str = "CBR comics are RAR archives, and this build has no RAR decoder: no permissively licensed RAR implementation is available, and restricted or copyleft ones cannot be linked. The file was not modified. Convert it to CBZ (ZIP) to read it here.";
 
 /// Whether a file name looks like a comic page image.
 #[must_use]
@@ -79,9 +80,39 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     (left_bytes.len() - i).cmp(&(right_bytes.len() - j))
 }
 
-/// An opened comic archive.
+/// How the comic's image pages are stored.
+#[derive(Debug)]
+enum ComicSource {
+    /// CBZ: a bounded, in-memory ZIP archive.
+    Zip(Archive),
+    /// CBR: a RAR archive read on demand through the local helper.
+    Rar(CbrArchive),
+}
+
+impl ComicSource {
+    fn format(&self) -> ReaderFormat {
+        match self {
+            Self::Zip(_) => ReaderFormat::ComicZip,
+            Self::Rar(_) => ReaderFormat::ComicRar,
+        }
+    }
+
+    fn page_bytes(&mut self, index: usize, name: Option<&str>) -> Result<Vec<u8>> {
+        match self {
+            Self::Rar(archive) => archive.page_bytes(index),
+            Self::Zip(archive) => {
+                let Some(name) = name else {
+                    return Err(MpdfuError::usage("comic page name is missing"));
+                };
+                archive.read(name)
+            }
+        }
+    }
+}
+
+/// An opened comic archive (CBZ or CBR).
 pub struct ComicReader {
-    archive: Archive,
+    source: ComicSource,
     pages: Vec<String>,
     title: String,
 }
@@ -89,7 +120,8 @@ pub struct ComicReader {
 impl std::fmt::Debug for ComicReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ComicReader")
-            .field("archive", &self.archive)
+            .field("format", &self.source.format())
+            .field("source", &self.source)
             .field("pages", &self.pages.len())
             .field("title", &self.title)
             .finish()
@@ -97,24 +129,69 @@ impl std::fmt::Debug for ComicReader {
 }
 
 impl ComicReader {
-    /// Open a comic file. `.cbr` inputs are refused with an explanation.
+    /// Open a comic file by content. ZIP content opens as CBZ; RAR content
+    /// opens as CBR through the local helper.
     ///
     /// # Errors
     /// Missing/unreadable input (exit 3); protected archive or unsupported
     /// RAR content (exit 5).
     pub fn open(path: &Path) -> Result<Self> {
-        let bytes = std::fs::read(path).map_err(|err| MpdfuError::input_io(path, &err))?;
+        // Only the leading bytes are needed for detection: RAR stays on disk
+        // and is read by the helper, one page at a time.
+        let mut file = std::fs::File::open(path).map_err(|err| MpdfuError::input_io(path, &err))?;
+        let mut head = [0_u8; 16];
+        let mut read = 0_usize;
+        while read < head.len() {
+            match std::io::Read::read(&mut file, &mut head[read..]) {
+                Ok(0) => break,
+                Ok(count) => read += count,
+                Err(err) => return Err(MpdfuError::input_io(path, &err)),
+            }
+        }
+        let head = &head[..read];
         let title = path.file_stem().map_or_else(
             || "Comic".to_owned(),
             |stem| stem.to_string_lossy().into_owned(),
         );
-        Self::from_bytes(bytes, &title, path)
+        match detect_format(path, head) {
+            Some(ReaderFormat::ComicRar) => {
+                if is_zip(head) {
+                    return Err(unsupported(
+                        "this file has a .cbr extension but contains a ZIP archive; rename it to .cbz to open it. It is not read as CBR.",
+                    ));
+                }
+                if !is_rar(head) {
+                    return Err(unsupported(
+                        "this file has a .cbr extension but no RAR signature; it is not a readable comic archive",
+                    ));
+                }
+                if format_from_extension_is_cbz(path) {
+                    return Err(unsupported(
+                        "this file has a .cbz extension but contains a RAR archive; rename it to .cbr to open it. It is not read as CBZ.",
+                    ));
+                }
+                let helper = discover_helper()?;
+                let archive = CbrArchive::open(path, Box::new(helper))?;
+                let pages = archive.pages().to_vec();
+                Ok(Self {
+                    source: ComicSource::Rar(archive),
+                    pages,
+                    title,
+                })
+            }
+            Some(ReaderFormat::ComicZip) => {
+                let bytes = std::fs::read(path).map_err(|err| MpdfuError::input_io(path, &err))?;
+                Self::from_bytes(bytes, &title, path)
+            }
+            _ => Err(unsupported("this file is not a comic archive")),
+        }
     }
 
-    /// Open a comic from memory, with the source path used for detection.
+    /// Open a comic from memory (ZIP content only). CBR needs a file path so
+    /// the separate helper can read the archive without copying it.
     ///
     /// # Errors
-    /// Protected archive or unsupported RAR content (exit 5).
+    /// Protected archive, unsupported RAR content, or invalid ZIP.
     pub fn from_bytes(bytes: Vec<u8>, title: &str, path: &Path) -> Result<Self> {
         let head = bytes.get(..16).unwrap_or(&bytes);
         match detect_format(path, head) {
@@ -125,11 +202,18 @@ impl ComicReader {
                         "this file has a .cbr extension but contains a ZIP archive; rename it to .cbz to open it. It is not read as CBR.",
                     ));
                 }
-                return Err(unsupported(CBR_UNSUPPORTED_MESSAGE));
+                if format_from_extension_is_cbz(path) {
+                    return Err(unsupported(
+                        "this file has a .cbz extension but contains a RAR archive; rename it to .cbr to open it. It is not read as CBZ.",
+                    ));
+                }
+                return Err(unsupported(
+                    "CBR archives must be opened from a file path so the local archive helper can read them without copying",
+                ));
             }
             _ => {
                 return Err(unsupported(
-                    "this file is not a comic archive (expected a CBZ/ZIP archive)",
+                    "this file is not a comic archive (expected a CBZ/ZIP or CBR/RAR archive)",
                 ));
             }
         }
@@ -151,14 +235,20 @@ impl ComicReader {
         }
         if names.is_empty() {
             return Err(unsupported(
-                "this comic archive contains no page images (PNG, JPEG, WebP, BMP, or TIFF)",
+                "this comic archive contains no page images (PNG, JPEG, GIF, WebP, BMP, or TIFF)",
             ));
         }
         Ok(Self {
-            archive,
+            source: ComicSource::Zip(archive),
             pages: names,
             title: title.to_owned(),
         })
+    }
+
+    /// Comic archive format.
+    #[must_use]
+    pub fn format(&self) -> ReaderFormat {
+        self.source.format()
     }
 
     /// Display title (file stem unless the caller passed one).
@@ -185,27 +275,34 @@ impl ComicReader {
         &self.pages
     }
 
-    /// Read the image bytes of one 0-based page (bounded by the archive
-    /// limits).
+    /// Read the image bytes of one 0-based page (bounded by archive limits).
     ///
     /// # Errors
-    /// Usage error for an out-of-range page; protected or oversized entry
-    /// errors otherwise.
+    /// Usage error for an out-of-range page; protected, corrupt, or oversized
+    /// entry errors otherwise.
     pub fn page_bytes(&mut self, index: usize) -> Result<Vec<u8>> {
-        let Some(name) = self.pages.get(index) else {
+        if index >= self.pages.len() {
             return Err(MpdfuError::usage(format!(
                 "comic page {index} is out of range; the archive has {} page(s)",
                 self.pages.len()
             )));
-        };
-        let name = name.clone();
-        self.archive.read(&name)
+        }
+        let name = self.pages.get(index).map(String::as_str);
+        self.source.page_bytes(index, name)
     }
+}
+
+fn format_from_extension_is_cbz(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("cbz"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{ComicReader, is_comic_image, natural_cmp};
+    use crate::format::ReaderFormat;
+    use image::GenericImageView as _;
     use std::path::Path;
 
     type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -223,6 +320,7 @@ mod tests {
     fn pages_are_sorted_naturally_and_non_images_skipped() -> TestResult<()> {
         let mut reader = ComicReader::from_bytes(cbz()?, "Generated", Path::new("comic.cbz"))?;
         assert_eq!(reader.title(), "Generated");
+        assert_eq!(reader.format(), ReaderFormat::ComicZip);
         assert_eq!(reader.page_count(), 3);
         assert_eq!(
             reader.page_names(),
@@ -235,16 +333,19 @@ mod tests {
     }
 
     #[test]
-    fn rar_comics_are_refused_with_the_exact_blocker() {
+    fn rar_signature_without_rar_data_is_rejected() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("broken.cbr");
         let mut bytes = b"Rar!\x1a\x07\x00".to_vec();
-        bytes.extend_from_slice(&[0u8; 32]);
-        let error = ComicReader::from_bytes(bytes, "Generated", Path::new("comic.cbr"))
+        bytes.extend_from_slice(&[0_u8; 32]);
+        std::fs::write(&path, bytes)?;
+        let error = ComicReader::open(&path)
             .map(|_| ())
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+            .ok_or("expected a corrupt RAR error")?
+            .to_string();
         assert!(error.contains("RAR"), "message: {error}");
-        assert!(error.contains("CBZ"), "message: {error}");
+        Ok(())
     }
 
     #[test]
@@ -255,6 +356,20 @@ mod tests {
             .map(|error| error.to_string())
             .unwrap_or_default();
         assert!(error.contains(".cbz"), "message: {error}");
+        Ok(())
+    }
+
+    #[test]
+    fn rar_content_with_cbz_extension_is_not_silently_accepted() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("renamed.cbz");
+        std::fs::write(&path, crate::test_support::rar4_fixture()?)?;
+        let error = ComicReader::open(&path)
+            .map(|_| ())
+            .err()
+            .ok_or("expected a naming mismatch error")?
+            .to_string();
+        assert!(error.contains(".cbr"), "message: {error}");
         Ok(())
     }
 
@@ -328,5 +443,40 @@ mod tests {
         assert!(text.contains("ComicReader"));
         assert!(text.contains('3'));
         Ok(())
+    }
+
+    fn real_cbr_test(version: u8) -> TestResult<()> {
+        let bytes = if version == 4 {
+            crate::test_support::rar4_fixture()?
+        } else {
+            crate::test_support::rar5_fixture()?
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(format!("generated-{version}.cbr"));
+        std::fs::write(&path, bytes)?;
+        let mut reader = ComicReader::open(&path)?;
+        assert_eq!(reader.format(), ReaderFormat::ComicRar);
+        assert_eq!(reader.page_count(), 3);
+        assert_eq!(
+            reader.page_names(),
+            &["page-1.png", "page-2.png", "page-10.png"]
+        );
+        for index in 0..reader.page_count() {
+            let bytes = reader.page_bytes(index)?;
+            let image = image::load_from_memory(&bytes)?;
+            assert_eq!(image.dimensions(), (2, 2));
+        }
+        assert!(reader.page_bytes(9).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rar4_comic_opens_and_pages_navigate_through_bsdtar() -> TestResult<()> {
+        real_cbr_test(4)
+    }
+
+    #[test]
+    fn rar5_comic_opens_and_pages_navigate_through_bsdtar() -> TestResult<()> {
+        real_cbr_test(5)
     }
 }

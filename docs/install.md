@@ -16,6 +16,7 @@ for upgrades.
 | GUI `my-pdf-utils` and CLI `mpdfu` | program directory (Windows), app bundle (macOS), `/usr/bin` + `/usr/lib/my-pdf-utils` (Linux) |
 | Printer helper `mpdfu-printer` | next to the other binaries |
 | OCR helper and `eng`/`osd` data | `ocr/` (Windows), `Resources/ocr/` (macOS), `/usr/lib/my-pdf-utils/ocr/` (Linux) |
+| CBR helper | system `tar`/bsdtar on Windows/macOS; bundled bsdtar on Linux (`/usr/lib/my-pdf-utils/bin/bsdtar`) |
 | Offline docs (this folder) | `docs/` next to the app, `Resources/docs/`, or `/usr/share/doc/my-pdf-utils/docs/` |
 | Licenses, notices, SBOM | `licenses/` and `sbom/` next to the docs |
 | Virtual-printer assets | `print/` (Windows), `Resources/print/cups` (macOS), `/usr/share/my-pdf-utils/print/cups` (Linux) |

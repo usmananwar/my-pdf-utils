@@ -48,6 +48,10 @@ checksums, rendering release notes, and auditing a staged package tree.
   tessdata_fast 4.1.0 with verified SHA-256. Only English ships; other languages
   come from local `mpdfu langpack install`.
 
+The Linux packages additionally bundle `bsdtar` (the CBR comic helper) under
+`/usr/lib/my-pdf-utils/bin` and the launchers set `MPDFU_BSDTAR`; Windows and
+macOS use the system `tar`/bsdtar.
+
 License texts and source attributions are generated into
 `THIRD-PARTY-NOTICES.md` and shipped with `LICENSE-MIT`, `LICENSE-APACHE` and
 `OCR-NOTICE.md`. The notices cover Tesseract and tessdata; the Windows helper
@@ -58,8 +62,8 @@ transitive license inventory remains a release follow-up
 ## Build locally
 
 Prerequisites: Rust 1.88 (workspace pin), Python 3.11+, plus the platform tools
-(Inno Setup 6/7-Zip on Windows; Xcode CLT/Homebrew on macOS; tesseract, rpm, fpm,
-squashfs-tools, librsvg on Linux).
+(Inno Setup 6/7-Zip on Windows; Xcode CLT/Homebrew on macOS; tesseract, bsdtar
+(libarchive-tools), rpm, fpm, squashfs-tools, librsvg on Linux).
 
 ```sh
 # Windows (release builds set RUSTFLAGS="-C target-feature=+crt-static")

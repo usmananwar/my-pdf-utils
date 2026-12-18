@@ -125,6 +125,7 @@ jobs:
             pkg-config libwayland-dev libxkbcommon-dev libx11-dev \
             libgl1-mesa-dev libegl1-mesa-dev \
             tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd \
+            libarchive-tools \
             rpm squashfs-tools librsvg2-bin ruby ruby-dev
           sudo gem install fpm --no-document
       - name: Install pinned Rust toolchain

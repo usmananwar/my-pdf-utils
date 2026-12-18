@@ -40,6 +40,15 @@ helper_version="$("$stage/ocr/tesseract" --version 2>&1 | head -n 1)"
 helper_sha256="$(sha256sum "$stage/ocr/tesseract" | cut -d' ' -f1)"
 echo "helper: $helper_version ($helper_sha256)"
 
+# CBR comics are read through a local bsdtar/libarchive helper. Windows and
+# macOS ship bsdtar as tar(1); on Linux we bundle it so the packaged product
+# keeps the full offline feature set without relying on the host.
+bsdtar_bin="$(command -v bsdtar || true)"
+if [ -z "$bsdtar_bin" ]; then
+    echo "bsdtar not found; install libarchive-tools (CBR helper)" >&2
+    exit 1
+fi
+
 libdir="$stage/ocr/lib"
 mkdir -p "$libdir"
 copy_libs() {
@@ -57,6 +66,7 @@ copy_libs() {
     done
 }
 copy_libs "$stage/ocr/tesseract"
+copy_libs "$bsdtar_bin"
 copy_libs "$release_dir/mpdfu"
 copy_libs "$release_dir/my-pdf-utils"
 copy_libs "$release_dir/mpdfu-printer"
@@ -82,6 +92,7 @@ populate_root() {
     install -m 0755 "$release_dir/mpdfu" "$root/usr/lib/my-pdf-utils/bin/mpdfu"
     install -m 0755 "$release_dir/my-pdf-utils" "$root/usr/lib/my-pdf-utils/bin/my-pdf-utils"
     install -m 0755 "$release_dir/mpdfu-printer" "$root/usr/lib/my-pdf-utils/bin/mpdfu-printer"
+    install -m 0755 "$bsdtar_bin" "$root/usr/lib/my-pdf-utils/bin/bsdtar"
     cp -a "$stage/ocr/." "$root/usr/lib/my-pdf-utils/ocr/"
     install -m 0755 packaging/linux/mpdfu-wrapper "$root/usr/bin/mpdfu"
     install -m 0755 packaging/linux/my-pdf-utils-wrapper "$root/usr/bin/my-pdf-utils"

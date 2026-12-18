@@ -20,6 +20,9 @@ root="$(cd "$bindir/../lib/my-pdf-utils" && pwd)"
 
 export MPDFU_TESSERACT="${MPDFU_TESSERACT:-$root/ocr/tesseract}"
 export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$root/ocr/tessdata}"
+if [ -x "$root/bin/bsdtar" ]; then
+    export MPDFU_BSDTAR="${MPDFU_BSDTAR:-$root/bin/bsdtar}"
+fi
 export LD_LIBRARY_PATH="$root/ocr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 exec "$root/bin/my-pdf-utils" "$@"

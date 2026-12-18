@@ -27,7 +27,6 @@ previews.
 
 - The PDF conversion suite (`convert`) is not implemented; the verb remains a
   stub that exits with status 2.
-- CBR comic reading is unsupported (no permissive RAR decoder).
 - Scanner/printer hardware validation remains manual.
 - Code signing/notarization is optional and not enabled for these builds.
 - The macOS OCR helper is single-architecture while the app binaries are
@@ -39,4 +38,5 @@ Technical preview. First packaged build of the implemented suite: page tools,
 forms, visual compare, compression/redaction, annotations, insert tools,
 AES-256 encryption and permissions, local PAdES signing/verification, batch,
 offline OCR, Create (image-to-PDF, OCR-assisted creation, scanner adapters),
-in-place editing, the Reader (PDF/ePub/CBZ), and the QA toolkit.
+in-place editing, the Reader (PDF/ePub/CBZ/CBR via a local archive helper), and
+the QA toolkit.
