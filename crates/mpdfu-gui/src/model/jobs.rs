@@ -727,6 +727,7 @@ mod tests {
                 .args(["--pdfa-profile", "2b", "--out", "ui-stall.pdf", "--out-dir"])
                 .arg(&out_path)
                 .args(["--overwrite", "--json"])
+                .current_dir(&out_path)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
