@@ -513,7 +513,7 @@ def bench_reader(
     text = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
     values = {
         match.group(1): float(match.group(2))
-        for match in re.finditer(r"BENCH_([A-Z_]+)=([0-9.]+)", text)
+        for match in re.finditer(r"BENCH_([A-Z0-9_]+)=([0-9.]+)", text)
     }
     return {"ok": bool(values), "values": values,
             "returncode": proc.returncode, "tail": text.strip().splitlines()[-16:]}
@@ -595,21 +595,21 @@ def run_e1_combined(
                        f"open+first-page hook failed: {result.get('error', result.get('tail'))}")
         return {"status": "PENDING"}
     values = result["values"]
-    total = values.get("BENCH_E1_SUM_MAX_S")
+    total = values.get("E1_SUM_MAX_S")
     if total is None:
         report.pending(f"budget/{label}", f"no combined timing in hook output: {result['tail']}")
         return {"status": "PENDING"}
     status = PASS if total <= budget else "FAIL"
     detail = (
         f"open+render page 1 max {total:.6f}s vs {budget}s "
-        f"(worst-run components: open {values.get('BENCH_E1_OPEN_S', 0):.6f}s, "
-        f"first page {values.get('BENCH_E1_FIRST_PAGE_S', 0):.6f}s); "
+        f"(worst-run components: open {values.get('E1_OPEN_S', 0):.6f}s, "
+        f"first page {values.get('E1_FIRST_PAGE_S', 0):.6f}s); "
         "3 fresh open+render runs, release engine hook"
     )
     report.add(f"budget/{label}", status, detail, seconds=total, budget_s=budget,
                components={
-                   "open_s": values.get("BENCH_E1_OPEN_S"),
-                   "first_page_s": values.get("BENCH_E1_FIRST_PAGE_S"),
+                   "open_s": values.get("E1_OPEN_S"),
+                   "first_page_s": values.get("E1_FIRST_PAGE_S"),
                })
     return {"status": status, "seconds": total, "budget_s": budget}
 
@@ -705,8 +705,8 @@ def run_ui_stall(
         {"MPDFU_BENCH_PDF": str(paths["mb500"]), "MPDFU_BENCH_CLI": binary},
         max(timeout, 600.0),
     )
-    stall = hook["values"].get("BENCH_UI_STALL_MAX_MS")
-    frame = hook["values"].get("BENCH_UI_FRAME_MAX_MS")
+    stall = hook["values"].get("UI_STALL_MAX_MS")
+    frame = hook["values"].get("UI_FRAME_MAX_MS")
     if stall is None or frame is None:
         report.pending("budget/ui-thread-stall",
                        f"headless UI hook failed: {hook.get('error', hook.get('tail'))}")
@@ -717,7 +717,7 @@ def run_ui_stall(
         "budget/ui-thread-stall", status,
         f"headless UI max poll {stall:.3f} ms, max frame {frame:.3f} ms "
         f"vs {UI_STALL_BUDGET_MS:.0f} ms during a real 500 MB conversion "
-        f"({int(hook['values'].get('BENCH_UI_FRAMES', 0))} frames); "
+        f"({int(hook['values'].get('UI_FRAMES', 0))} frames); "
         "display composition remains a manual gate",
         max_poll_ms=stall, max_frame_ms=frame,
     )
@@ -743,7 +743,7 @@ def run_session_restore(
             {"MPDFU_BENCH_RESTORE_DIR": str(restore_dir)},
             max(timeout, 300.0),
         )
-    seconds = hook["values"].get("BENCH_RESTORE_10_TABS_S")
+    seconds = hook["values"].get("RESTORE_10_TABS_S")
     if seconds is None:
         report.pending("budget/session-restore",
                        f"headless restore hook failed: {hook.get('error', hook.get('tail'))}")
@@ -772,7 +772,7 @@ def run_gui_session_rss(
         {"MPDFU_BENCH_PDF": str(paths["pages2000"])},
         max(timeout, 600.0),
     )
-    rendered = hook["values"].get("BENCH_SESSION_RENDERED", 0)
+    rendered = hook["values"].get("SESSION_RENDERED", 0)
     if rendered < 2:
         report.pending("budget/RSS-2000p-session",
                        f"headless session render hook failed: {hook.get('error', hook.get('tail'))}")
@@ -824,13 +824,20 @@ def verify_ocr_accuracy(
     extracted = measure(
         [binary, "convert", "txt", str(ocr_pdf), "--out", "ocr-text",
          "--out-dir", str(txt_dir), "--overwrite", "--json"],
-        out, timeout, affinity,
+        txt_dir, timeout, affinity, capture_stdout=True,
     )
     if extracted["exit_code"] != 0:
         report.pending("budget/E7-ocr-accuracy", "could not extract OCR text layer")
         return {"status": "PENDING"}
-    text_file = txt_dir / "ocr-text.txt"
-    if not text_file.is_file():
+    try:
+        outputs = json.loads(extracted["stdout"])["outputs"]
+        text_file = txt_dir / outputs[0]
+    except (ValueError, KeyError, IndexError):
+        # Some CLI versions emit the TXT without an extension.
+        text_file = next(
+            (path for path in txt_dir.glob("ocr-text*") if path.is_file()), None
+        )
+    if text_file is None or not pathlib.Path(text_file).is_file():
         report.pending("budget/E7-ocr-accuracy", "no TXT output from the searchable PDF")
         return {"status": "PENDING"}
     from collections import Counter

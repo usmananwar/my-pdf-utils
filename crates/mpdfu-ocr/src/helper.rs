@@ -307,7 +307,11 @@ impl Helper {
             .arg("--psm")
             .arg(psm.to_string())
             .arg("tsv")
-            .env("TESSDATA_PREFIX", &self.tessdata);
+            .env("TESSDATA_PREFIX", &self.tessdata)
+            // One thread per helper process: bounded page-level parallelism
+            // already uses the available cores, so extra OpenMP threads would
+            // only oversubscribe and add scheduling overhead.
+            .env("OMP_THREAD_LIMIT", "1");
         let output = run_helper_bounded(&mut command, cancel)?;
         if !output.status.success() {
             let detail = String::from_utf8_lossy(&output.stderr);
@@ -369,7 +373,8 @@ impl Helper {
             .arg("osd")
             .arg("--psm")
             .arg("0")
-            .env("TESSDATA_PREFIX", &self.tessdata);
+            .env("TESSDATA_PREFIX", &self.tessdata)
+            .env("OMP_THREAD_LIMIT", "1");
         let output = run_helper_bounded(&mut command, cancel)?;
         if !output.status.success() {
             return Ok(0);
