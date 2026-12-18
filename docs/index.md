@@ -40,7 +40,8 @@ page here ships inside the installers; nothing requires a network connection.
 | [Batch processing](batch.md) | Queue one operation over many documents with reports and cancellation |
 | [OCR](ocr.md) | Offline OCR, searchable PDFs, language packs and the word-recall gate |
 | [Create](create.md) | Images to PDF and scanner capture, optionally with OCR |
-| [Reader](reader.md) | PDF, ePub and CBZ viewing, navigation and format limits |
+| [Convert](convert.md) | PDF to editable documents, text, page images or archival-style PDF/A, with fidelity limits |
+| [Reader](reader.md) | PDF, ePub and CBZ/CBR viewing, navigation and format limits |
 | [Automation](automation.md) | Running the CLI from scripts and scheduling |
 | [Architecture](architecture.md) | Crate map, dependency direction and registration seams |
 
