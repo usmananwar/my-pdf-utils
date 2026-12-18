@@ -1271,14 +1271,14 @@ fn show_pdf_page_at(
             );
         }
     }
-    let links: Vec<(usize, Option<mpdfu_engine::PageBox>)> = session
+    let links: Vec<(usize, Option<mpdfu_engine::PageBox>, String)> = session
         .links()
         .iter()
         .enumerate()
-        .map(|(index, link)| (index, link.rect))
+        .map(|(index, link)| (index, link.rect, link.link.display()))
         .collect();
     let mut clicked = None;
-    for (index, link_rect) in links {
+    for (index, link_rect, title) in links {
         let Some(link_rect) = link_rect else {
             continue;
         };
@@ -1291,6 +1291,16 @@ fn show_pdf_page_at(
             screen,
             egui::Id::new(("reader-link", tab, page, index)),
             egui::Sense::click(),
+        );
+        // A raw interact region has no visible widget, so publish a complete
+        // AccessKit identity: a name from the bundle, the Link role and a
+        // description pointing to the keyboard-operable Links panel. egui maps
+        // Enter/Space on this focused, click-sensing region to `clicked()`.
+        crate::a11y::interactive(
+            &response,
+            &t_args(TextId::READER_LINK_OVERLAY, &[("title", &title)]),
+            egui::accesskit::Role::Link,
+            t(TextId::READER_LINK_OVERLAY_HINT),
         );
         if response.hovered() {
             painter.rect_stroke(
@@ -1625,8 +1635,10 @@ impl ReaderScreen {
 #[cfg(test)]
 mod tests {
     use super::{ReaderScreen, TextureCache, TextureKey, rotate_rgba};
-    use crate::a11y::test_support::{assert_named_role, assert_reached, render_frames};
-    use crate::i18n::{TextId, t};
+    use crate::a11y::test_support::{
+        assert_description, assert_named_role, assert_reached, render_frames,
+    };
+    use crate::i18n::{TextId, t, t_args};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -1784,6 +1796,16 @@ mod tests {
 
     /// Minimal original PDF with `pages` pages showing selectable text.
     fn raw_pdf(pages: usize) -> Vec<u8> {
+        raw_pdf_inner(pages, false)
+    }
+
+    /// Same minimal PDF, with a URI link annotation on the first page. Used to
+    /// prove the rendered link hotspots are named and keyboard-operable.
+    fn raw_pdf_with_link(pages: usize) -> Vec<u8> {
+        raw_pdf_inner(pages, true)
+    }
+
+    fn raw_pdf_inner(pages: usize, with_link: bool) -> Vec<u8> {
         let mut objects: Vec<(u32, String)> = Vec::new();
         let page_ids: Vec<u32> = (0..pages)
             .map(|index| 3 + u32::try_from(index).unwrap_or(0) * 3)
@@ -1805,10 +1827,16 @@ mod tests {
                 "BT /F1 12 Tf 50 700 Td (generated page {}) Tj ET",
                 index + 1
             );
+            let annots = if with_link && index == 0 {
+                // i18n-exempt: test fixture PDF object, not UI copy.
+                " /Annots [<< /Type /Annot /Subtype /Link /Rect [50 700 250 720] /A << /S /URI /URI (https://example.invalid/reader-link) >> >>]"
+            } else {
+                ""
+            };
             objects.push((
                 *page_id,
                 format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents {content_id} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >> >>"
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents {content_id} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >>{annots} >>"
                 ),
             ));
             objects.push((
@@ -1907,6 +1935,86 @@ mod tests {
             "Tab must cross the toolbar; focused: {:?}",
             snapshot.focused
         );
+        Ok(())
+    }
+
+    /// Link hotspots drawn over a rendered page are unnamed `ui.interact`
+    /// regions with no visible widget. They must expose a bundle-derived name,
+    /// the `Link` role and a description pointing to the keyboard-operable
+    /// Links panel, and Tab must reach a real button that follows the link.
+    #[test]
+    fn reader_links_are_named_and_keyboard_operable() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("links.pdf");
+        std::fs::write(&path, raw_pdf_with_link(1))?;
+        let mut tabs = crate::model::tabs::TabSet::new();
+        let id = tabs.open_path(&path).tab();
+        let summary = crate::screens::DocumentSummary::from_tab(tabs.get(id).ok_or("tab")?);
+        let mut screen = screen();
+        // i18n-exempt: test-only field access, not GUI copy.
+        screen.show_links = true;
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let active = Some(&summary);
+        let snapshot = render_frames(160, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: active.cloned(),
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+
+        // i18n-exempt: link target comes from the generated PDF, not UI copy.
+        let title = "https://example.invalid/reader-link";
+        let overlay = t_args(TextId::READER_LINK_OVERLAY, &[("title", title)]);
+        assert_named_role(&snapshot, &overlay, egui::accesskit::Role::Link);
+        assert_description(&snapshot, &overlay, t(TextId::READER_LINK_OVERLAY_HINT));
+        // The panel button carries the link's visible label and is keyboard
+        // reachable, so following the link never needs the mouse.
+        assert_named_role(&snapshot, title, egui::accesskit::Role::Button);
+        assert_reached(&snapshot, title);
+        Ok(())
+    }
+
+    /// Headless reader-session memory proxy, ignored during normal CI. Opens a
+    /// 2,000-page document in a real reader session, renders page 1 and a
+    /// bounded thumbnail batch, then holds the session while the harness
+    /// samples the test process's peak working set. Interactive display
+    /// composition remains a separate manual gate.
+    #[test]
+    #[ignore = "benchmark: headless 2000p reader session render"]
+    fn bench_headless_render_session_2000p() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::var("MPDFU_BENCH_PDF")?;
+        let mut tabs = crate::model::tabs::TabSet::new();
+        let id = tabs.open_path(std::path::Path::new(&path)).tab();
+        let summary = crate::screens::DocumentSummary::from_tab(tabs.get(id).ok_or("tab")?);
+        let mut screen = screen();
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let active = Some(&summary);
+        let _ = render_frames(4, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: active.cloned(),
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+        let mut rendered = 0;
+        if let Some(session) = screen.controller.session_mut(id.value()) {
+            if let Some(document) = session.document() {
+                let _ = document.render_page(1, 150.0)?;
+                rendered += 1;
+            }
+            for page in 1..=24 {
+                if session.render_thumbnail(page).is_some() {
+                    rendered += 1;
+                }
+            }
+        }
+        println!("BENCH_SESSION_RENDERED={rendered}");
+        println!("BENCH_SESSION_PAGES={}", summary.page_count);
         Ok(())
     }
 

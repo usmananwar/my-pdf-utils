@@ -12,7 +12,8 @@ use eframe::egui;
 
 use super::{Shell, dialogs::Modal, file_picker::FilePicker};
 use crate::a11y::test_support::{
-    Snapshot, assert_named_role, assert_reached, assert_value, render_context_frames,
+    Snapshot, assert_named_role, assert_reached, assert_value, render_context_focus_frames,
+    render_context_frames,
 };
 use crate::i18n::{TextId, t, t_args};
 use crate::model::workspace::MainView;
@@ -59,6 +60,25 @@ fn shell_menu_navigation_and_status_expose_named_controls() -> TestResult<()> {
     }
     assert_reached(&snap, t(TextId::MENU_FILE));
     assert_reached(&snap, t(TextId::NAV_HOME));
+    // egui 0.32 publishes selectable nav labels as Buttons with no AccessKit
+    // `Toggled`/selected property, so no selected-state assertion is claimed
+    // (the same limitation as `Expanded`). Selection is verified functionally
+    // in `shell_document_tabs_...` via the status text that follows the view.
+    // i18n-exempt: test-only assertion diagnostics, not GUI copy. The status
+    // bar publishes its text to AccessKit (not colour-only state).
+    for id in [
+        TextId::STATUS_OFFLINE,
+        TextId::STATUS_READY,
+        TextId::JOBS_NONE,
+    ] {
+        // i18n-exempt: test-only assertion diagnostic, not GUI copy.
+        assert!(
+            snap.has_text(t(id)),
+            "status text {:?} must be exposed; values: {:?}",
+            t(id),
+            snap.values()
+        );
+    }
     Ok(())
 }
 
@@ -117,14 +137,26 @@ fn modal_dialogs_expose_named_buttons_and_default_focus() -> TestResult<()> {
     for id in [TextId::COMMON_DISCARD, TextId::COMMON_CANCEL] {
         assert_named_role(&snap, t(id), egui::accesskit::Role::Button);
     }
-    // i18n-exempt: test-only assertion diagnostic, not GUI copy.
+    // Tab still reaches the safe cancel action (reachability).
     assert!(
         snap.focused
             .iter()
             .any(|name| name == t(TextId::COMMON_CANCEL)),
         // i18n-exempt: test-only assertion diagnostic.
-        "the safe cancel action must hold focus: {:?}",
+        "Tab must reach the cancel action: {:?}",
         snap.focused
+    );
+    // Default focus is a stronger claim: with no Tab pressed, the very first
+    // focused AccessKit node must be Cancel. egui applies a request_focus one
+    // frame after it is issued, so render a few frames without Tab and assert
+    // the earliest recorded focus (not merely that Cancel appears sometime).
+    let focus = render_context_focus_frames(3, |ctx| shell.update_ui(ctx));
+    assert_eq!(
+        focus.focused.first().map(String::as_str),
+        Some(t(TextId::COMMON_CANCEL)),
+        // i18n-exempt: test-only assertion diagnostic.
+        "Cancel must hold the default focus: {:?}",
+        focus.focused
     );
     Ok(())
 }
@@ -148,5 +180,56 @@ fn shell_document_tabs_expose_named_close_controls() -> TestResult<()> {
         "tab close controls must be named: {:?}",
         snap.labels()
     );
+    // Selection/status semantics follow the active document: the status bar
+    // exposes the document name and page position to AccessKit. This is a
+    // functional state check, not an (unavailable) AccessKit selected property
+    // on egui selectable labels.
+    // i18n-exempt: test-only assertion diagnostic, not GUI copy.
+    assert!(
+        snap.has_text(&t_args(TextId::STATUS_DOCUMENT, &[("name", "a11y.pdf")])),
+        "the active document must be reflected in status: {:?}",
+        snap.values()
+    );
+    // i18n-exempt: test-only assertion fragment, not GUI copy.
+    assert!(
+        snap.values().iter().any(|value| value.starts_with("Page ")),
+        "the page position must be reflected in status: {:?}",
+        snap.values()
+    );
+    Ok(())
+}
+
+/// Headless session-restore timing, ignored during normal CI. The harness
+/// creates ten typical documents in `MPDFU_BENCH_RESTORE_DIR` and times the
+/// shell's real `open_files` path that restores them into tabs, validating the
+/// resulting tab count. Interactive painting after restore remains a manual
+/// gate; this is the model/JobManager restore budget.
+/// i18n-exempt: benchmark-only literals, not GUI copy.
+#[test]
+#[ignore = "benchmark: time headless restore of ten document tabs"]
+fn bench_restore_ten_tabs() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::var("MPDFU_BENCH_RESTORE_DIR")?;
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "pdf"))
+        .collect();
+    paths.sort();
+    // i18n-exempt: benchmark-only diagnostic, not GUI copy.
+    if paths.len() != 10 {
+        return Err(format!("expected 10 PDFs in {dir}, found {}", paths.len()).into());
+    }
+    let config = tempfile::tempdir()?;
+    let mut worst = 0.0_f64;
+    for _ in 0..3 {
+        let mut shell = headless_shell(config.path());
+        let started = std::time::Instant::now();
+        shell.open_files(&paths);
+        worst = worst.max(started.elapsed().as_secs_f64());
+        // i18n-exempt: benchmark-only diagnostic, not GUI copy.
+        if shell.workspace.tabs().len() != 10 {
+            return Err("restore did not produce 10 tabs".into());
+        }
+    }
+    println!("BENCH_RESTORE_10_TABS_S={worst:.6}");
     Ok(())
 }

@@ -5,8 +5,11 @@
 //! work reports progress through [`ProgressObserver`] and is cooperatively
 //! cancellable; a cancelled or failed task leaves no output and no temp files.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use image::GenericImageView;
 use mpdfu_engine::{PdfEngine, SearchableWord};
@@ -187,6 +190,22 @@ pub trait ProgressObserver {
     fn is_cancelled(&self) -> bool;
 }
 
+/// Upper bound on concurrent helper invocations (reference class = 4 CPUs).
+const MAX_OCR_WORKERS: usize = 4;
+
+/// Cancellation-only view shared by OCR workers. Progress is reported by the
+/// caller in deterministic page order after recognition completes.
+struct SharedCancel<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl ProgressObserver for SharedCancel<'_> {
+    fn progress(&mut self, _done: u32, _total: u32, _message: &str) {}
+    fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
+}
+
 /// Observer for synchronous callers that do not need progress.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopObserver;
@@ -252,7 +271,7 @@ pub fn execute_task(
     }
 
     let engine = PdfEngine::new();
-    let mut document = open_input(engine, &task.input, context)?;
+    let document = open_input(engine, &task.input, context)?;
     let pages = task.options.pages.resolve(document.page_count());
     if pages.is_empty() {
         return Err(MpdfuError::usage(
@@ -276,6 +295,100 @@ pub fn execute_task(
         max_rotation_applied: 0,
     };
 
+    // Recognition (render + helper invocation) dominates OCR time and is
+    // independent per page, so run it on a bounded pool of worker threads.
+    // Document mutation stays sequential and in page order below, preserving
+    // byte-identical output. The main thread keeps polling the caller's cancel
+    // flag while workers run, so acknowledgement is not blocked by a worker.
+    let mut pending: Vec<(usize, u32)> = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        if document.page_has_text(*page)? {
+            summary.pages_skipped = summary.pages_skipped.saturating_add(1);
+            continue;
+        }
+        pending.push((index, *page));
+    }
+    let workers = pending.len().clamp(1, MAX_OCR_WORKERS);
+    // Shared immutable inputs for recognition; the mutable document is
+    // unwrapped before the sequential text-layer commit below.
+    let document = Arc::new(document);
+    let options = Arc::new(task.options.clone());
+    let helper = Arc::new(helper);
+    let queue = Arc::new(Mutex::new(VecDeque::from(pending)));
+    let results: Arc<Mutex<Vec<Option<OcrPageResult>>>> =
+        Arc::new(Mutex::new(vec![None; pages.len()]));
+    let failure: Arc<Mutex<Option<MpdfuError>>> = Arc::new(Mutex::new(None));
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let queue = Arc::clone(&queue);
+        let results = Arc::clone(&results);
+        let failure = Arc::clone(&failure);
+        let cancel_flag = Arc::clone(&cancel_flag);
+        let options = Arc::clone(&options);
+        let helper = Arc::clone(&helper);
+        let work_dir = work.dir().to_path_buf();
+        let document = Arc::clone(&document);
+        handles.push(std::thread::spawn(move || {
+            loop {
+                if cancel_flag.load(Ordering::Relaxed)
+                    || failure.lock().map_or(true, |guard| guard.is_some())
+                {
+                    break;
+                }
+                let next = queue.lock().map(|mut guard| guard.pop_front());
+                let Some((index, page)) = next.unwrap_or(None) else {
+                    break;
+                };
+                let mut worker_cancel = SharedCancel { flag: &cancel_flag };
+                match recognize_page(
+                    &document,
+                    page,
+                    &options,
+                    &helper,
+                    &work_dir,
+                    index,
+                    &mut worker_cancel,
+                ) {
+                    Ok(result) => {
+                        if let Ok(mut guard) = results.lock() {
+                            guard[index] = Some(result);
+                        }
+                    }
+                    Err(error) => {
+                        if let Ok(mut guard) = failure.lock() {
+                            *guard = Some(error);
+                        }
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+    while handles.iter().any(|handle| !handle.is_finished()) {
+        if observer.is_cancelled() {
+            cancel_flag.store(true, Ordering::Relaxed);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+    if observer.is_cancelled() {
+        return Err(MpdfuError::cancelled("ocr"));
+    }
+    if let Ok(guard) = failure.lock() {
+        if let Some(error) = guard.as_ref() {
+            return Err(MpdfuError::internal(error.to_string()));
+        }
+    }
+
+    let mut document = Arc::try_unwrap(document)
+        .map_err(|_| MpdfuError::internal("OCR worker still held the document"))?;
+    let recognised = results
+        .lock()
+        .map_err(|_| MpdfuError::internal("OCR worker results lock poisoned"))?;
     for (index, page) in pages.iter().enumerate() {
         if observer.is_cancelled() {
             return Err(MpdfuError::cancelled("ocr"));
@@ -285,22 +398,13 @@ pub fn execute_task(
             total,
             &format!("recognizing page {page}"),
         );
-        if document.page_has_text(*page)? {
-            summary.pages_skipped = summary.pages_skipped.saturating_add(1);
+        let Some(page_result) = recognised[index].as_ref() else {
+            // Pages that already had text were skipped before recognition.
             continue;
-        }
-        let page_result = recognize_page(
-            &document,
-            *page,
-            &task.options,
-            &helper,
-            work.dir(),
-            index,
-            observer,
-        )?;
+        };
         let page_info = document.page_info(*page)?;
         let placed = place_words(
-            &page_result,
+            page_result,
             &page_info,
             page_result.width_px,
             page_result.height_px,
@@ -329,6 +433,7 @@ pub fn execute_task(
             &format!("page {page}: {} word(s)", placed.len()),
         );
     }
+    drop(recognised);
     if observer.is_cancelled() {
         return Err(MpdfuError::cancelled("ocr"));
     }

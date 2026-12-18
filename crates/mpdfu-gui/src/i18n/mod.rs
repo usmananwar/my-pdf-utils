@@ -292,7 +292,7 @@ text_ids! {
     PAGES_INPUT_PATH = "pages.input_path", "Input row: file path field.";
     PAGES_INPUT_PAGES = "pages.input_pages", "Input row: page-range field.";
     PAGES_INPUT_PAGES_HINT = "pages.input_pages_hint", "Hint for the page-range field.";
-    PAGES_INPUT_PATH_ROW = "pages.input_path_row", "Input path field for row {number}.";
+    PAGES_INPUT_PATH_ROW = "pages.input_path_row", "File path field for row {number}; contains the visible 'File path' hint plus the row number.";
     PAGES_INPUT_PAGES_ROW = "pages.input_pages_row", "Page range field for input row {number}.";
     PAGES_ADD_INPUT = "pages.add_input", "Add an input row.";
     PAGES_REMOVE_INPUT = "pages.remove_input", "Remove an input row.";
@@ -878,6 +878,7 @@ text_ids! {
     BATCH_OPERATION = "batch.operation", "Operation selector label.";
     BATCH_INPUTS = "batch.inputs", "Input queue heading.";
     BATCH_INPUT_PATH = "batch.input_path", "Input row path field; placeholder {index}.";
+    BATCH_NEW_INPUT = "batch.new_input", "New input path field; used as both its visible hint and accessible name.";
     BATCH_ADD_INPUT = "batch.add_input", "Add an empty input row.";
     BATCH_ADD_FILES = "batch.add_files", "Add files button.";
     BATCH_REMOVE_INPUT = "batch.remove_input", "Remove an input row.";
@@ -1261,6 +1262,8 @@ text_ids! {
     READER_THUMBNAIL_A11Y = "reader.thumbnail_a11y", "Accessible name of a thumbnail; placeholder {page}.";
     READER_LINKS = "reader.links", "Toggle the links panel.";
     READER_LINKS_EMPTY = "reader.links_empty", "Shown when the page has no links.";
+    READER_LINK_OVERLAY = "reader.link_overlay", "Accessible name of a link hotspot on a page; placeholder {title}.";
+    READER_LINK_OVERLAY_HINT = "reader.link_overlay_hint", "Accessible description of a link hotspot, pointing to the keyboard-operable Links panel.";
     READER_LINK_OPEN = "reader.link_open", "Operation name when a link cannot be opened.";
     READER_BACK = "reader.back", "Go back in navigation history.";
     READER_FORWARD = "reader.forward", "Go forward in navigation history.";

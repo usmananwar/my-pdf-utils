@@ -250,22 +250,30 @@ is written to `<OUTPUT_DIR>/benchmark-report.md`, with structured data in
 
 Gates needing a display, the reference-class machine or a human remain
 explicitly PENDING, never fabricated: interactive first-page visibility,
-UI-thread stall under a 500 MB conversion, high-contrast/scaling visual review,
-reference-hardware sign-off, and 10-tab interactive session restore. Engine
-first-page render, whole-document search, cancel/termination, peak working
-sets, and the envelope/conversion/OCR budgets are measured by `bench_hardening.py`
-on this host and reported as non-reference evidence. Session persistence and
-restore are implemented and GUI-tested; only interactive timing is pending.
+interactive cold-cache window start, display composition during a 500 MB
+conversion, high-contrast/scaling visual review and reference-hardware
+sign-off. The harness now measures the headless counterparts: E-1 sums
+open + first-page render for the 500 MB and 2,000-page fixtures, E-4 runs a
+full multi-part by-size split of a content-heavy 2,000-page fixture, E-7 uses
+100 realistically rendered 300 dpi English pages with word-level ground truth,
+headless UI poll/frame stall is timed during a real 500 MB conversion, a
+headless 2,000-page reader session is timed and its peak working set sampled,
+10-tab model restore is timed, and cancel integrity (no partial outputs, inputs
+untouched, completed outputs kept) is asserted. These are diagnostic/headless
+evidence, not interactive or reference-class sign-off.
 
 ## Accessibility
 
 `accessibility.py` runs the GUI string-bundle lint, checks that the i18n bundle
 parses and has no empty values, and runs the GUI crate tests. Those tests now
-include headless AccessKit tree/keyboard assertions for every registered screen
-and workspace, the shell menu/navigation/tabs, command palette, file picker and
-modal dialogs (`crates/mpdfu-gui/src/a11y.rs` and
-`crates/mpdfu-gui/src/app/a11y_tests.rs`), not just theme/contrast and bundle
-completeness. Automated results are reported as PASS/FAIL.
+include headless AccessKit tree/keyboard assertions for representative controls
+on every registered screen, the shell menu/navigation/tabs, command palette,
+file picker and modal dialogs, plus a cross-screen floor requiring a named
+interactive control per screen (`crates/mpdfu-gui/src/a11y.rs`,
+`crates/mpdfu-gui/src/app/a11y_tests.rs` and `crates/mpdfu-gui/src/screens/`).
+They are not an assertion of every widget; the dialog default focus and status
+text exposure are asserted explicitly, while egui 0.32 exposes no selected or
+expanded property. Automated results are reported as PASS/FAIL.
 
 The archived audit is
 [`tools/verify/accessibility-audit-2026-12-18.md`](../tools/verify/accessibility-audit-2026-12-18.md):

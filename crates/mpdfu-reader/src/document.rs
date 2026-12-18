@@ -352,6 +352,37 @@ mod tests {
         Ok(())
     }
 
+    /// E-1 budget hook: measure open + render of the first page as one
+    /// timed section. The hardening harness runs this once per envelope
+    /// fixture (500 MB and 2,000 pages) and reads the `BENCH_E1_*` lines.
+    /// Ignored during normal CI.
+    #[test]
+    #[ignore = "benchmark: run explicitly with MPDFU_BENCH_PDF set"]
+    fn bench_open_plus_first_page() -> TestResult<()> {
+        let path = std::env::var("MPDFU_BENCH_PDF")?;
+        let path = Path::new(&path);
+        let mut samples: Vec<(f64, f64, f64)> = Vec::with_capacity(3);
+        let mut pages = 0;
+        for _ in 0..3 {
+            let started = Instant::now();
+            let document = ReaderDocument::open(path, None)?;
+            let open_s = started.elapsed().as_secs_f64();
+            let started = Instant::now();
+            let _ = document.render_page(1, 150.0)?;
+            let first_page_s = started.elapsed().as_secs_f64();
+            pages = document.page_count();
+            samples.push((open_s, first_page_s, open_s + first_page_s));
+        }
+        samples.sort_by(|left, right| left.2.total_cmp(&right.2));
+        let (open_s, first_page_s, sum_s) = samples[2];
+        println!("BENCH_E1_OPEN_S={open_s:.6}");
+        println!("BENCH_E1_FIRST_PAGE_S={first_page_s:.6}");
+        println!("BENCH_E1_SUM_S={sum_s:.6}");
+        println!("BENCH_E1_SUM_MAX_S={sum_s:.6}");
+        println!("BENCH_E1_PAGES={pages}");
+        Ok(())
+    }
+
     #[test]
     fn password_protected_pdf_asks_for_the_password() -> TestResult<()> {
         let dir = tempfile::tempdir()?;

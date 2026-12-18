@@ -807,13 +807,23 @@ mod tests {
             assert_named_role(&snapshot, label, button);
         }
         // Every input row has a distinct programmatic name, so a repeated
-        // "Input path" can never be ambiguous to a screen reader.
+        // "File path" can never be ambiguous to a screen reader. The row name
+        // contains the visible hint text (label-in-name, WCAG 2.5.3).
         for number in ["1", "2"] {
             for id in [TextId::PAGES_INPUT_PATH_ROW, TextId::PAGES_INPUT_PAGES_ROW] {
                 let name = crate::i18n::t_args(id, &[("number", number)]);
                 assert_named_role(&snapshot, &name, egui::accesskit::Role::TextInput);
                 assert_value(&snapshot, &name, "");
             }
+            let path_name =
+                crate::i18n::t_args(TextId::PAGES_INPUT_PATH_ROW, &[("number", number)]);
+            assert!(
+                path_name
+                    .to_lowercase()
+                    .contains(&t(TextId::PAGES_INPUT_PATH).to_lowercase()),
+                "accessible name {path_name:?} must contain the visible hint {:?}",
+                t(TextId::PAGES_INPUT_PATH)
+            );
         }
         for id in [TextId::PAGES_OUT_STEM, TextId::PAGES_OUT_DIR] {
             assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);

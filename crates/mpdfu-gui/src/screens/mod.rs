@@ -462,10 +462,16 @@ mod tests {
         assert!(actions.is_empty(), "placeholder screens request nothing");
     }
 
-    /// Every registered screen - including domains that only have a shared
-    /// placeholder - must expose at least one named interactive control to
-    /// AccessKit and let Tab move focus. This is the cross-screen floor that
-    /// complements the per-screen name/role/state tests.
+    /// Cross-screen floor: every registered screen (including domains that
+    /// only have a shared placeholder) exposes at least one named interactive
+    /// control to AccessKit and lets Tab move focus; key screens additionally
+    /// expose their bundle-named primary action.
+    ///
+    /// This is a floor, not an exhaustive per-widget assertion: it does NOT
+    /// fail if an arbitrary name is removed from a screen, because other
+    /// named controls remain. The per-screen/workspace tests assert
+    /// representative fields, toggles and values; they are not a claim that
+    /// every widget on every screen has an individual assertion.
     #[test]
     fn every_registered_screen_exposes_named_controls() {
         let registry = default_registry();
@@ -494,10 +500,10 @@ mod tests {
                     screen.render(ui, &mut screen_ctx);
                 }
             });
-            // Static labels are not enough: require a named control whose
-            // AccessKit role is interactive. Removing a widget's name from any
-            // registered screen therefore fails this floor test, even if its
-            // neighbouring static label is still present.
+            // Static labels are not enough: require at least one named control
+            // whose AccessKit role is interactive per screen. This is a floor;
+            // it does not fail if one of several named controls loses its name
+            // (see the key-screen assertions below and the per-screen tests).
             let interactive = snapshot
                 .controls()
                 .into_iter()
@@ -524,6 +530,28 @@ mod tests {
                 !snapshot.focused.is_empty(),
                 "screen {id} never moved focus on Tab"
             );
+
+            // Key screens carry a bundle-named primary action/tab. This is
+            // explicit key-screen coverage on top of the universal floor; it
+            // does not claim to assert every widget on those screens.
+            let key = match id.as_str() {
+                "pages" => Some(crate::i18n::TextId::PAGES_RUN),
+                "batch" => Some(crate::i18n::TextId::BATCH_RUN),
+                "security" => Some(crate::i18n::TextId::SIGNING_TAB_PROTECTION),
+                _ => None,
+            };
+            if let Some(id_text) = key {
+                let required = crate::i18n::t(id_text);
+                assert!(
+                    !snapshot.controls_named(required).is_empty(),
+                    "key screen {id} must expose its named action {required:?}"
+                );
+                assert!(
+                    snapshot.interactive_roles().len() >= 2,
+                    "key screen {id} must expose several interactive roles; got {:?}",
+                    snapshot.interactive_roles()
+                );
+            }
         }
     }
 
