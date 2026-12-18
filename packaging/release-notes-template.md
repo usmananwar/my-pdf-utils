@@ -62,6 +62,13 @@ System Settings → Privacy & Security. Linux packages are not repository-signed
 - The macOS OCR helper comes from Homebrew for the runner architecture; the
   app and CLI binaries are universal, but OCR on the other architecture may
   need Rosetta or a local helper install.
+- Install/uninstall smokes run on the release runners (Windows installer and
+  portable ZIP, macOS DMG, Linux AppImage/`.deb`, and the `.rpm` in a Fedora
+  container), not on full clean VMs. Clean-VM, hardware, desktop-integration
+  and accessibility gates remain manual.
+- Linux offline runtime checks use a network namespace when available and soft
+  isolation (dead-end proxy variables) otherwise; the hard egress block is a
+  manual gate there. Windows and macOS use a firewall block or sandbox profile.
 
 See `docs/limitations.md` in the package for the full list and links to each
 feature guide.

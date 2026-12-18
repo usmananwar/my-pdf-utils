@@ -147,6 +147,10 @@ jobs:
         run: bash packaging/linux/build-linux.sh
       - name: Install/uninstall/offline smoke
         run: bash packaging/linux/smoke-install.sh build/release-linux/dist "${{ needs.resolve.outputs.version }}"
+      # The .rpm is installed, launched, OCR-exercised, reinstalled and removed
+      # inside a clean Fedora container (Docker is preinstalled on the runner).
+      - name: Fedora RPM install/uninstall smoke
+        run: bash packaging/linux/smoke-rpm.sh build/release-linux/dist "${{ needs.resolve.outputs.version }}"
       - name: Check documentation links
         run: python tools/verify/docs_links.py
       - name: Upload Linux artifacts
@@ -194,7 +198,7 @@ jobs:
       - name: Build and audit Windows packages
         shell: pwsh
         run: packaging/windows/build-windows.ps1
-      - name: Install/uninstall/offline smoke
+      - name: Install/uninstall/portable/offline smoke
         shell: pwsh
         run: packaging/windows/smoke-install.ps1 -Dist build/release-windows/dist -Version "$env:MPDFU_VERSION"
       - name: Upload Windows artifacts

@@ -19,11 +19,12 @@ into the packages during the build.
 | `ocr/configs/tsv` | The Tesseract TSV output config the OCR pipeline uses |
 | `windows/mpdfu.iss` | Inno Setup installer definition |
 | `windows/build-windows.ps1` | Stages, audits, zips and compiles the Windows installer |
-| `windows/smoke-install.ps1` | Silent install -> launch -> OCR -> printer dry-run -> reinstall -> uninstall |
+| `windows/smoke-install.ps1` | Silent install -> launch -> OCR -> printer dry-run -> reinstall -> uninstall, then portable ZIP launch/OCR |
 | `linux/build-linux.sh` | Builds the AppDir, AppImage, `.deb` and `.rpm` |
 | `linux/smoke-install.sh` | AppImage run, deb install/OCR/uninstall, rpm metadata |
+| `linux/smoke-rpm.sh` | Fedora container: rpm install -> launch -> OCR -> reinstall -> uninstall |
 | `linux/AppRun`, `*-wrapper` | Launchers that point at the bundled OCR helper/data and private libraries |
-| `linux/my-pdf-utils.desktop`, `.svg`, `.appdata.xml` | Desktop integration and original icon |
+| `linux/my-pdf-utils.desktop`, `.svg`, `io.github.usmananwar.my_pdf_utils.metainfo.xml` | Desktop integration and original icon |
 | `macos/build-dmg.sh` | Universal binaries (`lipo`), dylib-bundled OCR helper, ad-hoc signing, DMG |
 | `macos/smoke-install.sh` | Mount DMG, copy app, launch, OCR under a sandbox network deny |
 | `macos/Info.plist`, `*-wrapper` | App bundle metadata and launchers |
@@ -64,6 +65,8 @@ transitive license inventory remains a release follow-up
 Prerequisites: Rust 1.88 (workspace pin), Python 3.11+, plus the platform tools
 (Inno Setup 6/7-Zip on Windows; Xcode CLT/Homebrew on macOS; tesseract, bsdtar
 (libarchive-tools), cups-client, rpm, fpm, squashfs-tools, librsvg on Linux).
+The Fedora RPM container smoke additionally needs Docker (preinstalled on the
+GitHub Linux runner).
 
 ```sh
 # Windows (release builds set RUSTFLAGS="-C target-feature=+crt-static")
@@ -80,6 +83,7 @@ bash packaging/macos/smoke-install.sh build/release-macos/dist/*.dmg
 cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
 bash packaging/linux/build-linux.sh
 bash packaging/linux/smoke-install.sh build/release-linux/dist
+bash packaging/linux/smoke-rpm.sh build/release-linux/dist
 ```
 
 Set `MPDFU_VERSION`, `MPDFU_TAG`, `MPDFU_COMMIT` and `SOURCE_DATE_EPOCH` to
