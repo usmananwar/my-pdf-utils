@@ -2,22 +2,36 @@
 """Issue #24 hardening benchmark: measured v1.0 budgets on generated corpora.
 
 This harness is deliberately separate from ``benchmark.py`` (the standard-CI
-smoke benchmark). It generates 500 MB / 2,000-page / 4,000-page envelopes on
-demand in a temporary directory, restricts each child to four logical CPUs
-where the OS permits, and records machine/cache/corpus/repetition facts with
-every measurement. All reported numbers are real wall-clock or working-set
-readings from this host; nothing is extrapolated. Budgets that need an
-interactive window, a reference-class machine or a human reviewer are reported
-PENDING with their reason, never as passes.
+smoke benchmark). It generates 500 MB / 2,000-page / 4,000-page envelopes, a
+content-heavy 2,000-page split fixture, and 100 realistically rendered 300 dpi
+English scan pages on demand in a temporary directory. Each child is restricted
+to four logical CPUs where the OS permits, and machine/cache/corpus/repetition
+facts are recorded with every measurement. All reported numbers are real
+wall-clock or working-set readings from this host; nothing is extrapolated.
+Budgets that need an interactive window, a reference-class machine or a human
+reviewer are PENDING with their reason, never as passes.
+
+Methodology notes:
+  * E-1 opens a fresh document and renders page 1 in the SAME timed section for
+    both the 500 MB and 2,000-page fixtures; components and the summed maximum
+    are reported (``BENCH_E1_*`` from ``mpdfu-reader``).
+  * E-4 by-size runs on the content-heavy 2,000-page fixture with a target that
+    materialises several parts; part count, sizes and page coverage are checked.
+  * E-7 uses 2550x3300 rendered English text pages with word-level ground truth
+    (Pillow, generated on demand, no committed assets) and verifies recall.
+  * Headless instrumentation measures UI poll/frame stall during a real 500 MB
+    conversion, reader-session peak working set, 10-tab model restore timing,
+    and cancel integrity (no partial outputs, inputs untouched, outputs kept).
 
 Usage (from the repository root):
 
     python tools/verify/bench_hardening.py --out <TMP> \
         --mpdfu target/release/mpdfu.exe --repetitions 3 [--full]
 
-``--full`` also runs the long OCR and batch/cancel measurements. The default
-run covers the page/conversion envelope and memory gates. Requires Python
-3.11+ and the standard library only.
+``--full`` also runs the long OCR, batch/cancel and headless instrumentation
+gates. Requires Python 3.11+; Pillow and a local OCR helper are needed only for
+the realistic OCR corpus. Release-mode Rust test hooks must be built with
+``cargo test --release --no-run`` first.
 """
 
 from __future__ import annotations
@@ -313,11 +327,12 @@ def build_scan_pdf(
 ) -> dict[str, Any]:
     """Build a realistic 300 dpi scanned PDF with word-level ground truth.
 
-    Each page is a 2550x3300 (8.5x11 in at 300 dpi) greyscale image of clean
-    English text rendered from a system font with Pillow, embedded as a JPEG
-    stream. The returned manifest records page count, pixel geometry, DPI and
-    the exact reference words per page so the harness can verify searchable
-    output and that the OCR quality threshold is unchanged.
+    Each page is a 2550x3300 (8.5x11 in at 300 dpi) RGB image of clean English
+    text rendered from a system font with Pillow and embedded as a FlateDecode
+    image XObject (the same structure the product's image-import path emits).
+    No third-party document is used and no large asset is committed: the PDF and
+    word list live only in the run's temp directory. The manifest records DPI,
+    geometry and reference words per page.
     """
     try:
         from PIL import Image, ImageDraw, ImageFont
@@ -330,15 +345,15 @@ def build_scan_pdf(
     rng = random.Random(20261218)
     width, height = 2550, 3300
     words_per_page: list[list[str]] = []
-    jpeg_pages: list[bytes] = []
-    for _ in range(pages):
-        image = Image.new("L", (width, height), 255)
+    raw_pages: list[bytes] = []
+    for page in range(pages):
+        image = Image.new("RGB", (width, height), "white")
         draw = ImageDraw.Draw(image)
         page_words: list[str] = []
         y = 120
         for _ in range(22):
             sentence = " ".join(rng.choice(OCR_WORDS) for _ in range(8))
-            draw.text((150, y), sentence, fill=0, font=font)
+            draw.text((150, y), sentence, fill="black", font=font)
             page_words.extend(
                 "".join(ch for ch in word.lower() if ch.isalnum())
                 for word in sentence.split()
@@ -347,55 +362,46 @@ def build_scan_pdf(
             if y > height - 100:
                 break
         words_per_page.append(page_words)
-        import io
+        raw_pages.append(image.tobytes())
 
-        buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=88)
-        jpeg_pages.append(buffer.getvalue())
+    import zlib
 
-    # Build the PDF on disk with one DCTDecode image XObject per page.
+    content = b"q 0 0 612 792 re W n q 612 0 0 792 0 0 cm /Im0 Do Q Q\n"
     with open(path, "wb") as handle:
         pdf = StreamingPdf(handle)
-        info_id = pdf.body(
-            b"<< /Title (Generated 300dpi scanned corpus) /Producer (tools/verify fixture builder) >>"
-        )
-        font_id = pdf.body(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+        info_id = pdf.body(b"<< /Title (Generated 300dpi scanned corpus) >>")
         pages_id = pdf.next_id
         pdf.next_id += 1
         page_ids: list[int] = []
-        for jpeg in jpeg_pages:
+        for raw in raw_pages:
+            compressed = zlib.compress(raw, 6)
             image_id = pdf.body(
                 b"<< /Type /XObject /Subtype /Image /Width "
                 + str(width).encode("ascii")
                 + b" /Height "
                 + str(height).encode("ascii")
-                + b" /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode >>\nstream\n"
-                + jpeg
-                + b"\nendstream"
+                + b" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "
+                + str(len(compressed)).encode("ascii")
+                + b" >>\nstream\n" + compressed + b"\nendstream"
             )
-            content = (
-                b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"
-                b"BT /F1 10 Tf 20 20 Td (Generated scan page) Tj ET\n"
+            content_id = pdf.body(
+                b"<< /Length " + str(len(content)).encode("ascii")
+                + b" >>\nstream\n" + content + b"endstream"
             )
-            content_id = pdf.body(stream_obj(content))
             page_id = pdf.body(
                 b"<< /Type /Page /Parent "
                 + str(pages_id).encode("ascii")
-                + b" 0 R /Contents "
-                + str(content_id).encode("ascii")
-                + b" 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 "
+                + b" 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 "
                 + str(image_id).encode("ascii")
-                + b" 0 R >> /Font << /F1 "
-                + str(font_id).encode("ascii")
-                + b" 0 R >> >> >>"
+                + b" 0 R >> >> /Contents " + str(content_id).encode("ascii")
+                + b" 0 R >>"
             )
             page_ids.append(page_id)
         kids = " ".join(f"{pid} 0 R" for pid in page_ids)
         pdf.write_at(
             pages_id,
             b"<< /Type /Pages /Kids [" + kids.encode("ascii") + b"] /Count "
-            + str(pages).encode("ascii") + b" /Resources << /Font << /F1 "
-            + str(font_id).encode("ascii") + b" 0 R >> >> >>",
+            + str(pages).encode("ascii") + b" >>",
         )
         catalog_id = pdf.body(
             b"<< /Type /Catalog /Pages " + str(pages_id).encode("ascii") + b" 0 R >>"
@@ -413,6 +419,7 @@ def build_scan_pdf(
         "page_pixels": [width, height],
         "reference_words": sum(len(words) for words in words_per_page),
         "source": "deterministic locally rendered English text (no third-party document)",
+        "encoding": "FlateDecode 2550x3300 RGB image XObject per page (no text layer)",
     }
 
 
@@ -784,7 +791,7 @@ def run_gui_session_rss(
     env = os.environ.copy()
     env["MPDFU_BENCH_PDF"] = str(paths["pages2000"])
     sample = measure([str(binary), "bench_headless_render_session_2000p",
-                      "--exact", "--ignored", "--nocapture"],
+                      "--ignored", "--nocapture"],
                      REPO_ROOT, max(timeout, 600.0), affinity, env=env)
     peak = sample["peak_rss_bytes"] / (1024**3)
     status = PASS if sample["exit_code"] == 0 and peak <= RSS_BUDGET_GB else "FAIL"
@@ -1186,8 +1193,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--affinity", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--full", action="store_true", help="include OCR and cancel/batch gates")
-    parser.add_argument("--only", choices=("all", "reader", "cancel"), default="all",
-                        help="rerun just the engine hooks or the cancel/batch gate")
+    parser.add_argument("--only", choices=("all", "reader", "cancel", "instrumentation"),
+                        default="all",
+                        help="rerun just the engine hooks, cancel/batch, or headless instrumentation")
     parser.add_argument("--report-json", default=None)
     args = parser.parse_args(argv)
 
@@ -1218,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
                                          args.timeout, args.full))
         if args.only in ("all", "cancel"):
             results.update(run_start_cancel(report, binary, work, args.affinity, args.full))
-        if args.only == "all":
+        if args.only in ("all", "instrumentation"):
             results.update(run_ui_stall(report, corpus, binary, args.timeout))
             results.update(run_gui_session_rss(report, corpus, args.affinity, args.timeout))
             results.update(run_session_restore(report, corpus, args.timeout))

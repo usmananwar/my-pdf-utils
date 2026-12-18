@@ -204,6 +204,7 @@ fn shell_document_tabs_expose_named_close_controls() -> TestResult<()> {
 /// shell's real `open_files` path that restores them into tabs, validating the
 /// resulting tab count. Interactive painting after restore remains a manual
 /// gate; this is the model/JobManager restore budget.
+/// i18n-exempt: benchmark-only literals, not GUI copy.
 #[test]
 #[ignore = "benchmark: time headless restore of ten document tabs"]
 fn bench_restore_ten_tabs() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -213,6 +214,7 @@ fn bench_restore_ten_tabs() -> std::result::Result<(), Box<dyn std::error::Error
         .filter(|path| path.extension().is_some_and(|ext| ext == "pdf"))
         .collect();
     paths.sort();
+    // i18n-exempt: benchmark-only diagnostic, not GUI copy.
     if paths.len() != 10 {
         return Err(format!("expected 10 PDFs in {dir}, found {}", paths.len()).into());
     }
@@ -223,6 +225,7 @@ fn bench_restore_ten_tabs() -> std::result::Result<(), Box<dyn std::error::Error
         let started = std::time::Instant::now();
         shell.open_files(&paths);
         worst = worst.max(started.elapsed().as_secs_f64());
+        // i18n-exempt: benchmark-only diagnostic, not GUI copy.
         if shell.workspace.tabs().len() != 10 {
             return Err("restore did not produce 10 tabs".into());
         }

@@ -25,13 +25,15 @@ previews.
 - PDF conversion (`convert`) to DOCX, XLSX, PPTX, HTML, RTF, TXT, page images
   and PDF/A-style output, with a GUI workspace, local OCR routing and a
   corpus-tested fidelity harness.
-- Headless AccessKit name/role/state/focus tests for every GUI screen and
-  workspace, the shell menu/navigation/tabs, command palette, file picker and
-  modal dialogs, a shared accessibility test harness, and archived audit and
-  benchmark evidence (`tools/verify/`).
+- Headless AccessKit name/role/state/focus tests for representative controls on
+  every GUI screen, the shell menu/navigation/tabs, command palette, file picker
+  and modal dialogs, plus a cross-screen floor, a shared accessibility test
+  harness, and archived audit and benchmark evidence (`tools/verify/`).
 - CPU-pinned hardening benchmark harness with on-demand 500 MB / 2,000-page /
-  4,000-page / scanned envelopes, measured v1.0 budget ledger, engine
-  first-page/search hooks and working-set sampling.
+  4,000-page / scanned and content-heavy envelopes, a combined open+first-page
+  E-1 hook, multi-part by-size E-4, realistic 300 dpi E-7 with word-level
+  ground truth, headless UI-stall/session-RSS/restore/cancel-integrity
+  instrumentation, a measured v1.0 budget ledger and working-set sampling.
 
 ### Fixed
 
@@ -39,10 +41,18 @@ previews.
   name (including row-unique names for repeated inputs, combos, spins, sliders
   and dialog controls) while keeping its AccessKit role, value and placeholder;
   previously empty text fields were nameless to assistive technology.
-- Accessibility audit wording corrected: 8 registered screens (not 25) and
-  about 25 workspace/tab/mode states, with shell/palette/picker/dialog test
-  evidence replacing earlier unsupported claims. Denied `Expanded` assertions
-  are no longer claimed (egui 0.32 does not publish that AccessKit state).
+- Accessibility audit wording corrected: 8 registered screens (not 25),
+  representative (not exhaustive) per-workspace assertions, an honest
+  cross-screen floor, and shell/palette/picker/dialog test evidence replacing
+  earlier unsupported claims. `Expanded` and selectable-label selected-state
+  assertions are no longer claimed (egui 0.32 does not publish them); the modal
+  test now asserts the actual default focused node is Cancel, and status text
+  exposure is asserted explicitly.
+- Rendered reader link hotspots now expose a bundle name, the `Link` role and a
+  description, with a keyboard-reachable link button test; the pages path-row
+  and batch new-input accessible names now contain their visible hint text
+  (label-in-name, WCAG 2.5.3). A source scan found no other unnamed interactive
+  regions.
 - Size-based page splitting no longer clones and serialises the entire input
   once per page; weights are estimated from page content streams, which keeps
   a 500 MB split linear in page count and inside its v1.0 time budget.
