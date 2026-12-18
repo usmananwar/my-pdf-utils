@@ -2476,6 +2476,7 @@ dependencies = [
  "mpdfu-forms",
  "mpdfu-ocr",
  "mpdfu-pages",
+ "mpdfu-reader",
  "mpdfu-runtime",
  "mpdfu-security",
  "serde",
@@ -2508,6 +2509,20 @@ dependencies = [
  "mpdfu-engine",
  "mpdfu-runtime",
  "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "mpdfu-reader"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "lopdf",
+ "mpdfu-engine",
+ "mpdfu-runtime",
+ "quick-xml",
  "serde",
  "serde_json",
  "tempfile",

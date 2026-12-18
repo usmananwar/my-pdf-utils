@@ -1776,6 +1776,118 @@ fn search_text(content: &[u8], needle: &str) -> Option<crate::model::PageBox> {
     search_text_all(content, needle).into_iter().next()
 }
 
+/// Every text line of a content stream as `(text, x, y, font_size)`.
+///
+/// The walk is the same one text search uses: simple content streams only,
+/// strings decoded from the operators, no font `ToUnicode` mapping. Lines
+/// are split where the stream starts a new line (`T*`, a vertical `Td`,
+/// `Tm`, or a new text object) and flushed at the end.
+pub(crate) fn text_lines(content: &[u8]) -> Vec<(String, f64, f64, f64)> {
+    let mut out = Vec::new();
+    let tokens = tokenize_content(content);
+    let mut stack: Vec<ContentToken> = Vec::new();
+    let mut state = TextState {
+        font_size: 12.0,
+        matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        line_matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        ..TextState::default()
+    };
+    let flush = |state: &mut TextState, out: &mut Vec<(String, f64, f64, f64)>| {
+        if !state.line_text.is_empty() {
+            out.push((
+                std::mem::take(&mut state.line_text),
+                state.line_x,
+                state.line_y,
+                state.font_size,
+            ));
+        }
+    };
+    for token in tokens {
+        let ContentToken::Operator(operator) = token else {
+            stack.push(token);
+            continue;
+        };
+        let numbers: Vec<f64> = stack
+            .iter()
+            .filter_map(|item| match item {
+                ContentToken::Number(value) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        match operator.as_str() {
+            "BT" => {
+                flush(&mut state, &mut out);
+                state.matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                state.line_matrix = state.matrix;
+            }
+            "Tf" => {
+                if let Some(size) = numbers.last() {
+                    state.font_size = *size;
+                }
+            }
+            "Tm" if numbers.len() >= 6 => {
+                flush(&mut state, &mut out);
+                let mut matrix = [0.0_f64; 6];
+                for (slot, value) in matrix.iter_mut().zip(numbers[numbers.len() - 6..].iter()) {
+                    *slot = *value;
+                }
+                state.matrix = matrix;
+                state.line_matrix = matrix;
+            }
+            "Td" | "TD" if numbers.len() >= 2 => {
+                let tx = numbers[numbers.len() - 2];
+                let ty = numbers[numbers.len() - 1];
+                if ty != 0.0 {
+                    flush(&mut state, &mut out);
+                }
+                state.line_matrix = multiply_translate(state.line_matrix, tx, ty);
+                state.matrix = state.line_matrix;
+            }
+            "T*" => {
+                flush(&mut state, &mut out);
+                state.line_matrix =
+                    multiply_translate(state.line_matrix, 0.0, -state.font_size * 1.2);
+                state.matrix = state.line_matrix;
+            }
+            "Tj" | "'" | "\"" => {
+                if matches!(operator.as_str(), "'" | "\"") {
+                    flush(&mut state, &mut out);
+                    state.line_matrix =
+                        multiply_translate(state.line_matrix, 0.0, -state.font_size * 1.2);
+                    state.matrix = state.line_matrix;
+                }
+                if let Some(ContentToken::Text(bytes)) = stack.last() {
+                    append_line_text(&mut state, bytes);
+                }
+            }
+            "TJ" => {
+                if let Some(ContentToken::Array(items)) = stack.last() {
+                    let mut combined = Vec::new();
+                    for item in items {
+                        if let ContentToken::Text(bytes) = item {
+                            combined.extend_from_slice(bytes);
+                        }
+                    }
+                    append_line_text(&mut state, &combined);
+                }
+            }
+            _ => {}
+        }
+        stack.clear();
+    }
+    flush(&mut state, &mut out);
+    out
+}
+
+/// Append shown text to the current line, recording the line origin.
+fn append_line_text(state: &mut TextState, bytes: &[u8]) {
+    if state.line_text.is_empty() {
+        state.line_x = state.matrix[4];
+        state.line_y = state.matrix[5];
+    }
+    state.line_text.push_str(&String::from_utf8_lossy(bytes));
+}
+
 /// Append every occurrence contained in the text just shown.
 ///
 /// Searching only the newly appended slice keeps earlier matches from being

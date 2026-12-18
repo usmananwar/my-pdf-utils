@@ -41,6 +41,7 @@ pub mod editing;
 pub mod forms;
 pub mod ocr;
 pub mod pages;
+pub mod reader;
 pub mod security;
 
 /// Snapshot of the active document handed to screens.
@@ -53,6 +54,8 @@ pub struct DocumentSummary {
     pub id: crate::model::tabs::TabId,
     /// Label source for the document.
     pub title: TabTitle,
+    /// Backing file, when the tab was opened from a path.
+    pub path: Option<PathBuf>,
     /// 1-based current page.
     pub page: usize,
     /// Total pages (`0` while placeholder).
@@ -70,6 +73,7 @@ impl DocumentSummary {
         Self {
             id: tab.id(),
             title: tab.title().clone(),
+            path: tab.path().map(std::path::Path::to_path_buf),
             page: tab.page(),
             page_count: tab.page_count(),
             mode: tab.mode(),
@@ -111,6 +115,17 @@ pub trait ScreenView: std::fmt::Debug {
     /// a drop here when the active screen opts in (currently the batch
     /// queue), so no other view needs to handle the new action.
     fn accept_dropped_files(&mut self, _paths: &[PathBuf]) {}
+
+    /// Restore persisted session state (called by the shell with the last
+    /// saved snapshot). Implementations must be idempotent: the shell may
+    /// pass the same snapshot on several frames.
+    fn restore_session(&mut self, _json: &str) {}
+
+    /// Return a fresh session snapshot when it changed since the last call,
+    /// so the shell can persist it. The default has no session.
+    fn take_session_update(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Constructor for a screen, receiving the spec it was registered with.
@@ -227,6 +242,7 @@ pub fn default_registry() -> ScreenRegistry {
     forms::register(&mut registry);
     security::register(&mut registry);
     batch::register(&mut registry);
+    reader::register(&mut registry);
     registry.ensure_domains(crate::DOMAINS);
     registry
 }

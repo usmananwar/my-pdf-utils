@@ -122,6 +122,7 @@ text_ids! {
     DOMAIN_FORMS = "domain.forms", "Display name of the forms domain.";
     DOMAIN_SECURITY = "domain.security", "Display name of the security domain.";
     DOMAIN_BATCH = "domain.batch", "Display name of the batch domain.";
+    DOMAIN_READER = "domain.reader", "Display name of the reader domain.";
 
     TABS_EMPTY = "tabs.empty", "Placeholder when no document is open.";
     TABS_UNTITLED = "tabs.untitled", "Title of a tab without a file; placeholder {number}.";
@@ -1198,6 +1199,75 @@ text_ids! {
     A11Y_CREATE_IMAGE_LIST = "a11y.create_image_list", "Accessible name of the image list.";
     A11Y_CREATE_SCAN_SETTINGS = "a11y.create_scan_settings", "Accessible name of the scan settings group.";
     A11Y_CREATE_PROGRESS = "a11y.create_progress", "Accessible name of the Create progress bar.";
+
+    READER_EMPTY_TITLE = "reader.empty_title", "Shown when no document tab is active.";
+    READER_EMPTY_BODY = "reader.empty_body", "Explains how to start reading.";
+    READER_OPEN = "reader.open", "Open a document from the reader.";
+    READER_NO_DOCUMENT = "reader.no_document", "Placeholder when a tab has no readable document.";
+    READER_RENDER_FAILED = "reader.render_failed", "Shown when a page cannot be rendered.";
+    READER_COMIC_PAGE_FAILED = "reader.comic_page_failed", "Shown when a comic page image cannot be decoded.";
+    READER_PAGE_PREV = "reader.page_prev", "Accessible name of the previous-page button.";
+    READER_PAGE_NEXT = "reader.page_next", "Accessible name of the next-page button.";
+    READER_PAGE_INDICATOR = "reader.page_indicator", "Page position; placeholders {page} and {total}.";
+    READER_ZOOM_FIT_PAGE = "reader.zoom.fit_page", "Zoom to fit the whole page.";
+    READER_ZOOM_FIT_WIDTH = "reader.zoom.fit_width", "Zoom to fit the page width.";
+    READER_ZOOM_FIT_HEIGHT = "reader.zoom.fit_height", "Zoom to fit the page height.";
+    READER_ZOOM_OUT = "reader.zoom.out", "Zoom one step out.";
+    READER_ZOOM_IN = "reader.zoom.in", "Zoom one step in.";
+    READER_ROTATE_CCW = "reader.rotate.ccw", "Rotate the view counter-clockwise.";
+    READER_ROTATE_CW = "reader.rotate.cw", "Rotate the view clockwise.";
+    READER_LAYOUT_SINGLE = "reader.layout.single", "Single-page layout.";
+    READER_LAYOUT_CONTINUOUS = "reader.layout.continuous", "Continuous layout.";
+    READER_LAYOUT_FULLSCREEN = "reader.layout.fullscreen", "Fullscreen layout.";
+    READER_FULLSCREEN_EXIT = "reader.fullscreen.exit", "Leave fullscreen layout.";
+    READER_OUTLINE = "reader.outline", "Toggle the outline panel.";
+    READER_OUTLINE_EMPTY = "reader.outline_empty", "Shown when the document has no outline.";
+    READER_THUMBNAILS = "reader.thumbnails", "Toggle the thumbnail panel.";
+    READER_THUMBNAIL_A11Y = "reader.thumbnail_a11y", "Accessible name of a thumbnail; placeholder {page}.";
+    READER_LINKS = "reader.links", "Toggle the links panel.";
+    READER_LINKS_EMPTY = "reader.links_empty", "Shown when the page has no links.";
+    READER_LINK_OPEN = "reader.link_open", "Operation name when a link cannot be opened.";
+    READER_BACK = "reader.back", "Go back in navigation history.";
+    READER_FORWARD = "reader.forward", "Go forward in navigation history.";
+    READER_SEARCH = "reader.search", "Toggle the search panel.";
+    READER_SEARCH_HINT = "reader.search_hint", "Search field hint.";
+    READER_SEARCH_RUN = "reader.search_run", "Run the search.";
+    READER_SEARCH_CASE = "reader.search_case", "Case-sensitive option.";
+    READER_SEARCH_WHOLE = "reader.search_whole", "Whole-word option.";
+    READER_SEARCH_CURRENT = "reader.search_current", "Current-page-only option.";
+    READER_SEARCH_COUNT = "reader.search_count", "Match count; placeholder {count}.";
+    READER_SEARCH_TRUNCATED = "reader.search_truncated", "Note that not all matches are listed.";
+    READER_SEARCH_PREV = "reader.search_prev", "Previous search match.";
+    READER_SEARCH_NEXT = "reader.search_next", "Next search match.";
+    READER_SEARCH_EMPTY = "reader.search_empty", "Shown when the search has no matches.";
+    READER_PASSWORD_LABEL = "reader.password_label", "Password field label.";
+    READER_PASSWORD_HINT = "reader.password_hint", "Password field hint.";
+    READER_PASSWORD_INCORRECT = "reader.password_incorrect", "Shown after a wrong password.";
+    READER_PASSWORD_UNLOCK = "reader.password_unlock", "Retry opening with the password.";
+    READER_PRINT = "reader.print", "Open the print dialog.";
+    READER_PRINT_TITLE = "reader.print_title", "Print dialog title.";
+    READER_PRINT_PAGES = "reader.print_pages", "Page range label.";
+    READER_PRINT_PAGES_HINT = "reader.print_pages_hint", "Page range hint.";
+    READER_PRINT_COPIES = "reader.print_copies", "Copies label.";
+    READER_PRINT_ORIENTATION = "reader.print_orientation", "Orientation label.";
+    READER_PRINT_ORIENTATION_AUTO = "reader.print_orientation_auto", "Keep the page orientation.";
+    READER_PRINT_ORIENTATION_PORTRAIT = "reader.print_orientation_portrait", "Print portrait.";
+    READER_PRINT_ORIENTATION_LANDSCAPE = "reader.print_orientation_landscape", "Print landscape.";
+    READER_PRINT_PAPER = "reader.print_paper", "Paper size label.";
+    READER_PRINT_PAPER_AUTO = "reader.print_paper_auto", "Printer default paper.";
+    READER_PRINT_PAPER_LETTER = "reader.print_paper_letter", "US Letter paper.";
+    READER_PRINT_PAPER_LEGAL = "reader.print_paper_legal", "US Legal paper.";
+    READER_PRINT_PAPER_A4 = "reader.print_paper_a4", "ISO A4 paper.";
+    READER_PRINT_PAPER_A3 = "reader.print_paper_a3", "ISO A3 paper.";
+    READER_PRINT_PAPER_TABLOID = "reader.print_paper_tabloid", "Tabloid paper.";
+    READER_PRINT_PAPER_EXECUTIVE = "reader.print_paper_executive", "Executive paper.";
+    READER_PRINT_RUN = "reader.print_run", "Send the job to the OS print path.";
+    READER_PRINT_HANDED_OFF = "reader.print_handed_off", "Shown once the print job was handed to the OS.";
+    READER_RESTORE_SESSION = "reader.restore_session", "Restore the last session on start.";
+    READER_CLEAR_SESSION = "reader.clear_session", "Forget the remembered session.";
+    READER_CHAPTER_PREV = "reader.chapter_prev", "Previous ePub chapter.";
+    READER_CHAPTER_NEXT = "reader.chapter_next", "Next ePub chapter.";
+
 }
 
 /// Parsed string bundle.
@@ -1298,6 +1368,7 @@ pub fn domain_title(domain: &str) -> Option<TextId> {
         "forms" => Some(TextId::DOMAIN_FORMS),
         "security" => Some(TextId::DOMAIN_SECURITY),
         "batch" => Some(TextId::DOMAIN_BATCH),
+        "reader" => Some(TextId::DOMAIN_READER),
         _ => None,
     }
 }

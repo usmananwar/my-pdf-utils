@@ -10,6 +10,7 @@ members = [
     "crates/mpdfu-forms",
     "crates/mpdfu-security",
     "crates/mpdfu-batch",
+    "crates/mpdfu-reader",
     "crates/mpdfu-cli",
     "crates/mpdfu-gui",
 ]
@@ -33,6 +34,7 @@ mpdfu-ocr = { version = "0.1.0", path = "crates/mpdfu-ocr" }
 mpdfu-forms = { version = "0.1.0", path = "crates/mpdfu-forms" }
 mpdfu-security = { version = "0.1.0", path = "crates/mpdfu-security" }
 mpdfu-batch = { version = "0.1.0", path = "crates/mpdfu-batch" }
+mpdfu-reader = { version = "0.1.0", path = "crates/mpdfu-reader" }
 mpdfu-cli = { version = "0.1.0", path = "crates/mpdfu-cli" }
 mpdfu-gui = { version = "0.1.0", path = "crates/mpdfu-gui" }
 # GUI toolkit: egui via eframe (pure Rust, no wgpu feature; glow renderer only).
