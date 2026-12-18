@@ -7,9 +7,11 @@
 # performs a real OCR round trip through the bundled helper and English data,
 # dry-runs the virtual-printer install, reinstalls (upgrade path), then
 # uninstalls and asserts the install directory, Start Menu folder and PATH
-# entry are gone. When run elevated, Windows Firewall rules block outbound
-# traffic for the product executables during the OCR run (removed afterwards);
-# otherwise that hard isolation check is skipped and reported.
+# entry are gone. The portable ZIP is extracted and exercised the same way
+# (CLI/GUI launch and bundled-helper OCR). When run elevated, Windows Firewall
+# rules block outbound traffic for the product executables during the OCR run
+# (removed afterwards); otherwise that hard isolation check is skipped and
+# reported.
 
 [CmdletBinding()]
 param(
@@ -126,6 +128,32 @@ try {
         Fail 'uninstall left the Start Menu folder'
     }
     Pass 'uninstall removed files, shortcuts and the PATH entry'
+
+    Write-Host '== portable ZIP =='
+    $zip = Get-ChildItem (Join-Path $Dist '*windows-x64-portable.zip') -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $zip) { Fail "portable ZIP not found in $Dist" }
+    $portable = Join-Path $work 'portable'
+    Expand-Archive -Path $zip.FullName -DestinationPath $portable
+    $pcli = Join-Path $portable 'bin\mpdfu.exe'
+    $pgui = Join-Path $portable 'bin\my-pdf-utils.exe'
+    foreach ($file in @($pcli, $pgui, (Join-Path $portable 'ocr\tesseract.exe'),
+        (Join-Path $portable 'ocr\tessdata\eng.traineddata'), (Join-Path $portable 'docs\index.md'))) {
+        if (-not (Test-Path $file)) { Fail "portable ZIP is missing $file" }
+    }
+    & $pcli --version
+    if ($LASTEXITCODE -ne 0) { Fail 'portable mpdfu --version' }
+    $help = & $pcli --help
+    if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch 'ocr') { Fail 'portable mpdfu --help' }
+    & $pgui --smoke-exit
+    if ($LASTEXITCODE -ne 0) { Fail 'portable GUI --smoke-exit' }
+    $env:MPDFU_TESSERACT = Join-Path $portable 'ocr\tesseract.exe'
+    $env:TESSDATA_PREFIX = Join-Path $portable 'ocr\tessdata'
+    & $pcli ocr $sample --orientation off --out "$work\portable-ocr.pdf" --json > "$work\portable-ocr.json"
+    if ($LASTEXITCODE -ne 0) { Fail "portable OCR exited $LASTEXITCODE" }
+    $pocr = Get-Content "$work\portable-ocr.json" -Raw | ConvertFrom-Json
+    if (-not $pocr.ok -or $pocr.result.words -le 0) { Fail "portable OCR result: $($pocr | ConvertTo-Json -Depth 5)" }
+    Pass "portable ZIP runs and OCR recognized $($pocr.result.words) words"
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

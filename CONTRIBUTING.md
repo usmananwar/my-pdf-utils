@@ -25,9 +25,12 @@ without it are asked to amend (`git commit --amend -s`).
   some QA extras use `pillow`).
 - Linux GUI builds need `pkg-config libwayland-dev libxkbcommon-dev libx11-dev
   libgl1-mesa-dev libegl1-mesa-dev`.
-- For real OCR tests: a local Tesseract helper and English data, e.g.
-  `MPDFU_TESSERACT` and `TESSDATA_PREFIX` (see [docs/ocr.md](docs/ocr.md)).
-  Without them the OCR-dependent tests skip with a diagnostic.
+- For real OCR tests: a local Tesseract helper and English data, exported as
+  `MPDFU_TESSERACT` and `TESSDATA_PREFIX` exactly like CI (see
+  [docs/ocr.md](docs/ocr.md) and [tools/ocr/README.md](tools/ocr/README.md)).
+  OCR-dependent tests fail loudly when either variable is missing; they do not
+  skip, so set both before `cargo test --workspace` (the non-OCR tests still
+  run without them).
 
 ## Build, test, run
 

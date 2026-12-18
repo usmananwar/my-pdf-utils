@@ -166,6 +166,9 @@ fpm "${common_fpm[@]}" -t deb -a amd64 \
     --deb-no-default-config-files \
     -p "$dist/my-pdf-utils_${version}_amd64.deb" usr
 fpm "${common_fpm[@]}" -t rpm -a x86_64 \
+    --directories /usr/lib/my-pdf-utils \
+    --directories /usr/share/doc/my-pdf-utils \
+    --directories /usr/share/my-pdf-utils \
     -p "$dist/my-pdf-utils-${version}-1.x86_64.rpm" usr
 
 cp "$stage/sbom/spdx-inventory.json" "$dist/spdx-inventory.json"
