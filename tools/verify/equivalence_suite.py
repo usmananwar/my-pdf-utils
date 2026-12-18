@@ -12,7 +12,10 @@ What this checks
   * Reports PASS per implemented verb whose controller family is covered by a
     byte-level representative test (see the coverage note below).
   * Reports PENDING for unimplemented verbs and for the explicit coverage gaps
-    where no dedicated per-verb equivalence test exists in the repository.
+    where no dedicated per-verb equivalence test exists in the repository. The
+  security family is covered by the GUI security/encryption test and the real
+  sign/verify/clear workspace test; read-only `inspect` and hardware `scan`
+  remain explicitly PENDING.
 
 Scope: this is controller/model equivalence plus byte-level output equality,
 NOT full OS GUI automation. The GUI forms/screens and the CLI both call the
@@ -141,6 +144,27 @@ TEST_SPECS: list[dict[str, Any]] = [
         "family": "edit",
         "note": "GUI Edit workspace commands and direct EditSession commands produce byte-identical saved PDFs",
     },
+    {
+        "name": "gui_and_cli_paths_produce_equivalent_documents",
+        "package": "mpdfu-gui",
+        "representative": "encrypt",
+        "family": "security",
+        "note": "GUI security form and CLI encrypt dispatch agree on permissions and reopen identically",
+    },
+    {
+        "name": "signing_workspace_signs_verifies_and_clears",
+        "package": "mpdfu-gui",
+        "representative": "sign/verify/clear",
+        "family": "security",
+        "note": "GUI signing workspace signs a real document, verifies it with a local trust anchor and clears it",
+    },
+    {
+        "name": "non_default_languages_are_equivalent_between_cli_and_gui",
+        "package": "mpdfu-ocr",
+        "representative": "ocr-languages",
+        "family": "ocr",
+        "note": "Non-default OCR language options map identically through the CLI parser and GUI form",
+    },
 ]
 
 FAMILY_VERBS: dict[str, set[str]] = {
@@ -152,6 +176,7 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "batch": {"batch"},
     "conversion": {"image2pdf", "convert"},
     "ocr": {"ocr", "langpack"},
+    "security": {"encrypt", "decrypt", "permissions", "sign", "verify", "clear"},
     "global-options": set(),
     # Editing is interactive/GUI-only: no CLI verb claims this family.
     "edit": set(),

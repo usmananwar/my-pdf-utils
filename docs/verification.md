@@ -37,8 +37,15 @@ python tools/verify/benchmark.py --out <OUTPUT_DIR> --mode quick
 python tools/verify/accessibility.py --skip-cargo
 python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test
 python tools/verify/docs_links.py
+python tools/verify/convert/fidelity.py --out <OUTPUT_DIR> --mpdfu target/debug/mpdfu --quick
+python tools/verify/redaction/redaction_scan.py --out <TMP_DIR> --cli target/debug/mpdfu
+python tools/verify/bench_hardening.py --out <TMP_DIR> --mpdfu target/release/mpdfu --full
 python tools/verify/ocr/word_recall.py --out <OCR_OUTPUT_DIR>
 ```
+
+`verify_all.py --fast` also runs the docs-link check, the conversion fidelity
+harness and the offline injection self-test, so one command covers the full
+quick toolchain.
 
 Most scripts print a structured `N pass, M fail, K pending` summary (benchmark
 quick mode adds an `advisory` count), can write a JSON report with
@@ -59,11 +66,14 @@ scripts auto-detect the correct default binary name.
 | `offline_audit.py` | Static network/update import and direct-dependency audit, transitive lockfile context, optional egress-blocked runtime, injection self-test |
 | `contract_suite.py` | Dynamically derived grammar/help snapshot, JSON schema validation, exit-code matrix, password precedence, safety flags |
 | `equivalence_suite.py` | Runs the in-repo controller-vs-CLI equivalence tests, verifies test discovery, reports per-operation PASS and explicit coverage gaps |
-| `security_suite.py` | Malformed-input fuzz runner, fault-injection aggregation, secret sentinel sweep, redaction deep scan, signature matrix helper |
-| `benchmark.py` | Machine/OS/cache/corpus/repetitions/statistics, advisory quick mode vs release budgets, PENDING for unmeasurable operations |
+| `security_suite.py` | Malformed-input fuzz, fault-injection aggregation, secret sentinel sweep, real redaction run + deep scan, sign/verify/clear matrix |
+| `redaction/redaction_scan.py` | Reusable sentinel-fixture builder and real `redact --yes` deep scanner (raw bytes, objects, streams, literal text) |
+| `benchmark.py` | Machine/OS/cache/corpus/repetitions/statistics, advisory quick mode, archived non-reference budget evidence, display/hardware PENDING gates |
+| `bench_hardening.py` | Full on-demand envelope/OCR/cancel/instrumentation harness behind the archived release evidence report |
 | `accessibility.py` | String-bundle lint, bundle structure, GUI theme tests, manual audit template check |
-| `sbom_audit.py` | Deterministic SPDX-style inventory, license policy against `deny.toml`, notices, reproducibility, injection self-test |
-| `docs_links.py` | Relative Markdown link check |
+| `sbom_audit.py` | Deterministic SPDX-style inventory, license policy against `deny.toml`, generated notice-content coverage, reproducibility, injection self-test |
+| `convert/fidelity.py` | Per-document conversion corpus and TXT/HTML/RTF/DOCX/XLSX/PPTX/image/PDF-A fidelity, page ranges, 20-item batch, OCR and checker hooks |
+| `docs_links.py` | Relative Markdown link and README/verification index check |
 | `ocr/word_recall.py` | 50-page clean English 300 dpi corpus, word-recall gate (>=95%) and failing self-test |
 | `verify_all.py` | Aggregate runner for the quick toolchain |
 
@@ -79,11 +89,11 @@ never committed.
 
 | Category | Generated now | Notes |
 | --- | --- | --- |
-| `core` | yes | basic and multi-page; PDF versions 1.4/1.5/1.7/2.0; letter/A4/custom geometry; rotation; outlines; annotations; forms; structural dummy signature objects (no key material; the second has an inconsistent `/ByteRange`); image-only scans; tagged; attachment; RC4-encrypted sample (reusing `tools/fixtures/generate_fixtures.py`). Cryptographic signature verification is PENDING. |
+| `core` | yes | basic and multi-page; PDF versions 1.4/1.5/1.7/2.0; letter/A4/custom geometry; rotation; outlines; annotations; forms; structural dummy signature objects (no key material; the second has an inconsistent `/ByteRange`); image-only scans; tagged; attachment; RC4-encrypted sample (reusing `tools/fixtures/generate_fixtures.py`). Real cryptographic sign/verify/clear truth is produced by the security suite; the dummy objects stay as negative structural inputs. |
 | `malformed` | yes | 120 deterministic truncated/mutated files by default (count is a parameter) |
 | `images` | yes | PNG, BMP and PPM generated with `zlib`/`struct` only |
 | `containers` | yes | ePub (stored `mimetype` + OCF container), CBZ (stored ZIP of images), and CBR (deterministic stored-mode RAR4 and RAR5 archives with generated image pages) |
-| `conversion` | inputs only | TXT/HTML/RTF inputs plus a `conversion-outputs-pending.json`; output truth belongs to the conversion feature suite |
+| `conversion` | inputs + truth | TXT/HTML/RTF inputs plus `conversion-input-truth.json` with deterministic expected text; per-format output truth, fidelity scoring and PDF/A checks belong to `tools/verify/convert/fidelity.py` |
 | `ocr` | yes | 5x7 bitmap-font rendered images with word-level bounding boxes in `ocr-truth.json` |
 | `compare` | yes | a pair with planted text, annotation and metadata differences plus `compare-manifest.json` |
 | `envelope` | on demand | `--envelope-pages` up to 2000 and `--envelope-mb` up to 500; streamed to disk, not committed |
@@ -99,10 +109,14 @@ The standard workflow (`.github/workflows/ci.yml`) runs on Windows x64, macOS
 and Linux x86_64 with least-privilege `contents: read` permissions. Each
 platform runs format, clippy with `-D warnings`, cargo-deny, tests, build, CLI
 and GUI smokes, followed by the fast quality harnesses: fixture build plus
-determinism check, offline source audit, CLI contract suite, equivalence suite,
-security suite (with nested cargo tests skipped, since the main test step
-covers them), quick benchmark, accessibility lint and SBOM/license audit. Linux
-additionally runs the offline runtime audit: it probes `unshare -n` and
+determinism check, offline source audit with injection self-test, CLI contract
+suite, equivalence suite, security suite (with nested cargo tests skipped,
+since the main test step covers them; it still performs a real redact run and
+sign/verify/clear matrix), quick benchmark, accessibility lint, SBOM/license
+and generated-notice audit, docs links and the local word-recall gate. The
+conversion fidelity harness is deliberately kept out of the standard matrix to
+protect its time budget; it runs in `verify_all.py` locally and in the extended
+workflow. Linux additionally runs the offline runtime audit: it probes `unshare -n` and
 `sudo -n unshare -n`, asserts a connection attempt is blocked, and runs the
 test suite inside that namespace; if namespace privileges are unavailable the
 step reports PENDING instead of failing. Its scale is a smoke run, not a
@@ -116,8 +130,9 @@ work to the standard matrix.
 
 The nightly/extended workflow (`.github/workflows/ci-extended.yml`) runs a
 larger malformed corpus with a 60-second per-file bound, the envelope benchmark
-on demand, and the offline runtime suite. Its documented budget is 60 minutes;
-it is advisory and never blocks the standard merge gate. **GitHub only
+on demand, the full conversion fidelity harness, and the offline runtime suite.
+Its documented budget is 60 minutes; it is advisory and never blocks the
+standard merge gate. **GitHub only
 schedules `schedule` and exposes `workflow_dispatch` for a workflow file on the
 default branch.** While this file lives on an integration branch the nightly
 trigger is inert and these checks must be run manually; after promotion to the
@@ -142,32 +157,43 @@ absent one is reported PENDING. Current coverage:
 - help snapshot: root help plus one help page per verb, derived from grammar;
 - JSON schemas: envelope and inspect results validated with a stdlib
   validator, including a validator self-test that rejects a mutated envelope;
-- real exit codes 0, 2, 3, 4, 5 and 6 (success, usage, missing input,
-  password, unsupported input, output collision);
+- real exit codes 0, 1, 2, 3, 4, 5, 6, 7 and 8 (success, negative verification,
+  usage, missing input, password, unsupported input, output collision, batch
+  partial failure, cancellation);
 - password precedence (flag over environment over stdin), non-interactive
   closed-stdin behaviour, and absence of secret material in stdout/stderr;
 - dry-run writes nothing, deterministic naming, `--yes` does not bypass a
   collision, `--overwrite` replaces atomically.
 
-Exit code 1 (verification-negative), 7 (batch partial failure), 8 (cancel)
-and 9 (internal error) are exercised by the Rust dispatch contract tests with
-injected handlers. The black-box suite reports them PENDING until the
-corresponding real verbs exist.
+Code 1 is produced here by a real completed signature verification, 7 by a
+real mixed batch with a missing input, and 8 by a real batch cancellation via
+a watched cancel file. Code 9 (internal error) is intentionally not triggered
+by a black-box client; it is exercised by the Rust dispatch contract test with
+an injected handler and is reported PENDING in the CLI suite with that reason.
 
-`equivalence_suite.py` runs the real in-repo controller/model-vs-CLI tests:
-`gui_controller_and_cli_produce_equivalent_documents` and
-`screen_controller_matches_cli_dispatch` (page tools),
-`gui_controller_and_cli_produce_identical_outputs` (forms),
-`gui_form_and_cli_dispatch_produce_equivalent_documents` (insert tools) and
-`cli_and_screen_contexts_agree_on_global_options` (global options). It
-discovers tests with `cargo test -- --list`, fails if a required test is
-missing or fails, and reports PASS per implemented verb that shares the tested
-controller family. This is **controller/model equivalence plus byte-level
-output equality, not full OS GUI automation**: a representative operation is
-exercised per family and the exact evidence test is named in each result.
-Verbs without a dedicated test are listed in `equivalence/coverage-gaps` and
-reported PENDING, not claimed as fully verified. Full OS-level GUI automation
-remains a manual future gate.
+`equivalence_suite.py` discovers tests with `cargo test -- --list` and fails if
+a required one is missing. The wired representative tests cover: page tools
+(`gui_controller_and_cli_produce_equivalent_documents`,
+`screen_controller_matches_cli_dispatch`), forms
+(`gui_controller_and_cli_produce_identical_outputs`), insert/flatten
+(`gui_form_and_cli_dispatch_produce_equivalent_documents`), compression
+(`compress_preview_and_job_agree_with_the_written_output`), redaction
+(`redact_confirmation_removes_sentinel_and_paints_black` plus the two deep-scan
+geometry tests), image/convert (`gui_image_form_and_cli_args_build_equivalent_tasks`,
+`convert_form_and_cli_args_build_equivalent_tasks`), batch
+(`batch_form_and_cli_are_equivalent`), the in-place edit workspace
+(`edit_workspace_matches_direct_domain_commands`), OCR
+(`cli_and_gui_forms_build_equivalent_tasks`,
+`non_default_languages_are_equivalent_between_cli_and_gui`), security
+(`gui_and_cli_paths_produce_equivalent_documents` for encryption and
+`signing_workspace_signs_verifies_and_clears` for signing), and global options
+(`cli_and_screen_contexts_agree_on_global_options`). A verb is reported PASS
+when its controller family has a passing byte-level representative test, with
+the exact test name in the detail; coverage is explicitly **representative,
+not a per-verb GUI test**. `inspect` is read-only and `scan` needs scanner
+hardware, so both remain honestly PENDING. Full OS-level GUI automation stays a
+manual future gate; compare and annotation workspaces have no CLI verb to
+compare and are covered by their crate tests instead.
 
 ## Offline and privacy
 
@@ -207,15 +233,20 @@ click-through coverage remains PENDING and is a manual platform check.
   and kill-mid-operation injection are not portable through a stdlib script
   and are reported PENDING with a pointer to the runtime safety tests.
 - **Secret sentinel sweep:** verifies fixture password material never reaches
-  stdout/stderr, and scans an optional output directory for raw sentinel
-  bytes. A positive/negative scanner self-test is built in.
-- **Redaction deep scan:** scans raw bytes, Flate-decompressed streams and
-  content-stream text of synthetic positive/negative fixtures. Pass
-  `--redacted-dir` once feature #12 emits output to scan it; until then that
-  check is PENDING.
-- **Signature matrix:** parameterized with `--verify-command` and
-  intentionally PENDING until the `verify` verb exists. When it lands, the
-  intended expectations are valid -> 0, invalid -> 1, unsigned -> 1.
+  stdout/stderr and scans the real redaction output file for raw sentinel
+  bytes. A positive/negative scanner self-test is built in; `--redacted-dir`
+  can add externally produced outputs.
+- **Redaction deep scan:** `redaction/redaction_scan.py` builds a sentinel PDF,
+  runs the real `redact --yes` CLI and asserts the targeted sentinel is absent
+  from raw bytes, object/stream bodies, decompressed streams and literal text
+  while outside-rectangle text stays searchable. The security suite invokes it
+  on every run and deep-scans its output again; the scanner has its own
+  positive/negative self-test.
+- **Signature matrix:** a real self-signed signature is created with `sign`,
+  the trust anchor is exported, and `verify` must return 0 with the anchor and
+  1 without it, on a corrupted signature and on an unsigned document. `clear
+  --all --yes` then removes the signature and the cleared copy must verify as
+  negative (1). The signing passphrase must never appear in CLI output.
 
 ## Benchmarks
 
@@ -237,6 +268,15 @@ against the issue #24 budget ledger is in
 [`tools/verify/bench_reports/hardening-2026-12-18.md`](../tools/verify/bench_reports/hardening-2026-12-18.md).
 It records the actual host (not the reference class), corpus, repetitions,
 measured numbers, and every issue budget as PASS/FAIL/PENDING with a reason.
+The same numbers are committed in machine-readable form at
+[`tools/verify/bench_reports/hardening-2026-12-18.json`](../tools/verify/bench_reports/hardening-2026-12-18.json).
+`benchmark.py` loads that archive on every run: cancel acknowledgement and
+integrity, OCR time and word recall, 2,000-page conversion (TXT/HTML/DOCX/
+XLSX/PDF-A), batch cadence, headless search, envelope operations, headless
+memory working sets and headless session restore are reported as `ADVISORY`
+evidence with their measured values and an explicit non-reference caveat.
+Obsolete "not measured here" PENDING lines were removed; none of these lines is
+a release PASS, and quick-mode smoke timings never become release budgets.
 
 Reference-class machine for the published budgets: **4 cores, 16 GB RAM, SSD,
 1080p**. Quick mode (CI) is labelled `ADVISORY`: it uses relaxed 120 s budgets
@@ -248,19 +288,18 @@ The Markdown report has an explicit Status column and advisory annotations, and
 is written to `<OUTPUT_DIR>/benchmark-report.md`, with structured data in
 `<OUTPUT_DIR>/benchmark-summary.json`.
 
-Gates needing a display, the reference-class machine or a human remain
-explicitly PENDING, never fabricated: interactive first-page visibility,
-interactive cold-cache window start, display composition during a 500 MB
-conversion, high-contrast/scaling visual review and reference-hardware
-sign-off. The harness now measures the headless counterparts: E-1 sums
-open + first-page render for the 500 MB and 2,000-page fixtures, E-4 runs a
-full multi-part by-size split of a content-heavy 2,000-page fixture, E-7 uses
-100 realistically rendered 300 dpi English pages with word-level ground truth,
-headless UI poll/frame stall is timed during a real 500 MB conversion, a
-headless 2,000-page reader session is timed and its peak working set sampled,
-10-tab model restore is timed, and cancel integrity (no partial outputs, inputs
-untouched, completed outputs kept) is asserted. These are diagnostic/headless
-evidence, not interactive or reference-class sign-off.
+Only the gates that genuinely need a display, a cold cache, the reference
+class or a human remain PENDING, each naming its headless counterpart:
+interactive first-page visibility, interactive painting during a 500 MB
+conversion, interactive painting of 10 restored tabs, a provably cold-cache
+window start, a portable peak-RSS sample of a 2,000-page interactive session,
+and the full reference-class re-run with dropped caches. The headless
+counterparts (E-1 open+first-page sums, E-4 by-size split, E-7 word recall,
+UI poll/frame stall, session RSS, 10-tab model restore and cancel integrity) are
+cited as non-reference ADVISORY evidence, never as interactive or reference
+sign-off. Run `bench_hardening.py --full` on the documented reference class for the
+actual release numbers (it compares the published budgets directly, with no
+advisory mode).
 
 ## Accessibility
 
@@ -297,37 +336,50 @@ or missing licenses fail the audit. `--self-test` injects bad entries and must
 reject them.
 
 Notices completeness checks both license files and every workspace package's
-declared license. Distributed package contents (both notice files, generated
+declared license. The audit now also runs `tools/release/make_notices.py` into
+the caller's output directory and asserts that the generated third-party
+notices contain the required sections and an entry for every inventoried
+non-workspace dependency (0 unlisted in the current run). No release artifact
+is downloaded. Distributed package contents (both notice files, generated
 third-party notices, OCR helper/data, SBOM and offline docs) are verified by
-`tools/release/audit_package.py` in every release build; see
-[release.md](release.md) and [packaging/README.md](../packaging/README.md).
-`cargo deny check` in CI remains the authoritative advisory/ban/source gate.
+`tools/release/audit_package.py` in every release build and remain a manual /
+release-job gate here; see [release.md](release.md) and
+[packaging/README.md](../packaging/README.md). `cargo deny check` in CI remains
+the authoritative advisory/ban/source gate.
 
 ## Feature issue → verification map
 
 The black-box harnesses discover features at run time from CLI grammar and
-capability probes, so a feature that lands is checked without editing these
-scripts. The table records where each public feature area is covered or where
-a harness hook is waiting.
+capability probes, so an additive verb is checked without editing these
+scripts. "Automated" below means a check run by CI or `verify_all.py`;
+"manual" means an honest PENDING gate recorded in this document.
 
-| Issue | Area | Verification |
-| --- | --- | --- |
-| #8 | Reader/viewer | Reader crate/GUI tests cover parsing, navigation, search and OS-browser handoff; first-page rendering, GUI link-click and screen-reader checks remain manual gates |
-| #9 | Document navigation / structure | `inspect` corpus covers outlines, geometry and rotation; JSON schema contract validates the result |
-| #10 | Printing | Manual hardware checklist under `tools/print/`; no automated hardware assertion |
-| #11 | Conversion | TXT/HTML/RTF input corpus generated; output comparison PENDING until conversion verbs land |
-| #12 | Redaction | Deep-scan harness ready with `--redacted-dir`; feature output check PENDING until redaction lands |
-| #13 | Insert tools | Implemented verbs covered by CLI grammar/help, JSON contracts and crate tests; `equivalence_suite.py` runs the shared insert-controller byte-equality test |
-| #14 | Compression / editing | Hook PENDING until its verb is implemented; harness will pick it up from grammar |
-| #16 | Scanning / image import | Image corpus generated; end-to-end check PENDING until the verb lands |
-| #17 | Form tools | `form` fixtures and JSON contract covered by the contract suite and crate tests; equality with the GUI form controller test runs in `equivalence_suite.py` |
-| #18 | Security / permissions | Encrypted corpus and password precedence covered; verb-level checks PENDING where stubs remain |
-| #19 | Signature verification | Structural dummy signature objects generated (no key material); `--verify-command` matrix PENDING until `verify` exists |
-| #20 | OCR | `ocr`/`langpack` covered by CLI grammar/help, JSON schemas, real-helper pipeline tests and the committed word-recall gate; see [docs/ocr.md](ocr.md) |
-| #21 | This toolkit | All harnesses in this document |
-| #22 | Batch / packaging | Batch cadence benchmark; package content/install/offline smokes run in the release workflow ([release.md](release.md)) |
-| #23 | Platform polish | Manual platform matrix in the release checklist |
-| #24 | Accessibility / performance hardening | Per-workspace AccessKit tests and string lint are automated; archived audit and benchmark report record manual/reference gates as PENDING ([accessibility audit](../tools/verify/accessibility-audit-2026-12-18.md), [benchmark report](../tools/verify/bench_reports/hardening-2026-12-18.md)) |
+| Issue | Area | Automated verification | Manual / remaining gate |
+| --- | --- | --- | --- |
+| #1 | Repository bootstrap | README/docs index and relative links via `docs_links.py` | none |
+| #2 | Workspace, CI, dependency gates | fmt/clippy/check/test/deny in CI; offline static audit; SBOM policy audit | none |
+| #3 | Runtime safety | 120+ malformed fuzz inputs, typed outcomes, no panic/hang; runtime/engine safety tests aggregated by the security suite | OS-level disk-full / kill-mid-operation injection is not portable in a stdlib script |
+| #4 | Core document engine | `inspect` JSON schema contract, core fixture corpus, pages equivalence family, fuzz | none |
+| #5 | CLI framework and contracts | Grammar/help snapshot, 0–8 real exit codes, password precedence, safety flags, deterministic naming; code 9 via Rust dispatch test | intentionally unreachable code 9 stays PENDING in the black-box matrix |
+| #6 | Page tools | Grammar/help, pages equivalence family, typical-document benchmark | none |
+| #7 | GUI shell and shared UX | Headless `--smoke-exit`, AccessKit string/completeness tests | real-window, keyboard and screen-reader passes |
+| #8 | Reader/viewer (PDF, ePub, CBR/CBZ) | Reader/GUI crate tests; ePub/CBZ and RAR4/RAR5 CBR fixtures generated deterministically; archived headless search timing | interactive first page, GUI link click-through, screen reader |
+| #9 | Create (image-to-PDF, scanner, OCR hook) | Image corpus, image2pdf equivalence, scanner helper parse/type-check in CI, scanned OCR path in fidelity harness | physical scanner/capture device |
+| #10 | Virtual printing | Static helper checks where present | printer/scanner matrix under `tools/print/` (issue still open) |
+| #11 | In-place editing workspace | `edit_workspace_matches_direct_domain_commands` byte-equality equivalence | interactive undo/redo gestures |
+| #12 | Compression and true redaction | `compress` equivalence; real `redact --yes` deep scan plus redaction equivalence tests | none |
+| #13 | Insert tools and presets | Insert family equivalence, grammar/help, crate tests | none |
+| #14 | Annotation tools and inventory | GUI annotation/whiteout crate tests; annotation fixture | no CLI verb to compare; interactive click-through |
+| #15 | Visual comparison | Compare engine/GUI crate tests and planted-difference fixture pair | no CLI verb to compare; interactive difference navigation |
+| #16 | Offline OCR | `ocr`/`langpack` grammar/help, two equivalence tests, word-recall helper gate, fidelity scanned path | helper/data must be installed locally where invoked |
+| #17 | Form tools | Form fixture, JSON contract, forms equivalence test, exchange-format crate tests | none |
+| #18 | Encryption and permissions | Encrypted fixture, password precedence, security family equivalence, permission flags | none |
+| #19 | Signing and verification | Sign/verify/clear matrix, trust-anchor export, negative cases, signing workspace equivalence | none |
+| #20 | Batch processing | Batch family equivalence, real exit 7/8, archived cadence evidence | full ≥60 s cadence is ADVISORY on non-reference hosts |
+| #21 | Verification toolkit | Every harness in this document via `verify_all.py` | manual gates listed below |
+| #22 | Packaging, notices, SBOM | Generated notice-content coverage, SPDX inventory/reproducibility, release `audit_package.py` | installing/VM/container artifact smoke; no release download in fast QA |
+| #23 | Conversion suite | Full fidelity corpus, per-format truth and page/batch contracts, PDF/A structural checks, conversion equivalence | independent PDF/A checker only when installed; reference-class timings |
+| #24 | Accessibility and performance hardening | Per-screen AccessKit assertions, string lint, archived benchmark evidence | keyboard/screen-reader/contrast, first-page display, cold cache, reference hardware |
 
 ## Manual hardware and platform gates
 
@@ -337,25 +389,34 @@ a harness hook is waiting.
 - Egress capture during a full GUI walkthrough, asserting zero
   product-originated connections.
 - Keyboard and screen-reader audit using the accessibility template.
-- Release benchmark on the reference-class machine in `--mode release`.
+- Release benchmark with `bench_hardening.py --full` on the reference-class
+  machine; attach the archived report and any new measurements.
 
-## Known pending items
+## Known pending items (honest gates only)
 
-- Conversion outputs, batch cadence, first-page render, cancel/UI-stall and
-  session restore. Package-content notice verification is now automated in the
-  release workflow (`tools/release/audit_package.py`). CBR truth data is now
-  generated locally (RAR4/RAR5 stored archives with image pages) and exercised
-  by the reader tests; OS print-dialog walks remain manual.
-  OCR accuracy is no longer pending: the clean English word-recall gate runs
-  locally with a real helper (see `tools/verify/ocr/`).
-- Exit codes 1/7/8/9 in the black-box suite (covered by Rust dispatch tests).
-- Per-verb dedicated equivalence tests for operations that currently inherit
-  coverage from a shared controller family (listed by
-  `equivalence/coverage-gaps`); full OS GUI automation.
-- Hard egress blocking where namespace privileges are refused and all
-  packet-capture assertions.
-- Real-window X11/Wayland smoke in CI.
-- Release benchmarks on reference hardware (quick mode is advisory only).
+- **Display/interactive:** first-page visibility, display composition during a
+  500 MB conversion, painting of 10 restored tabs, real-window X11/Wayland
+  smoke, GUI link click-through, keyboard-only walkthrough, screen-reader and
+  high-contrast/100–200% visual review. Headless counterparts are archived as
+  non-reference evidence, not claimed as these gates.
+- **Cold cache and reference hardware:** provably cold file-cache start, portable
+  2,000-page interactive peak-RSS sample, full reference-class (4 cores /
+  16 GB / SSD / 1080p, idle) re-run with dropped caches.
+- **Environment/tooling:** hard egress blocking where namespace privileges are
+  refused (dead-end proxies are best effort), all packet-capture assertions,
+  an independent PDF/A checker when none is installed, and a local OCR helper
+  where a harness needs one. These report PENDING with the exact blocker.
+- **Portability:** OS-level disk-full / rename-failure / kill-mid-operation
+  injection; install/VM/container artifact smokes and physical printer/scanner
+  matrices. Installed package contents are audited in the release workflow,
+  not by downloading artifacts in fast QA.
+- **Coverage shape:** no full OS-level GUI automation; the equivalence harness
+  reports representative controller/byte-level coverage and lists `inspect`
+  (read-only) and `scan` (hardware) as explicit gaps. Exit code 9 is covered by
+  the Rust dispatch test and stays PENDING in the black-box matrix by design.
+- Conversion outputs, OCR accuracy, CBR truth data, generated notice contents,
+  redaction real output, signature matrix and real batch exit codes 1/7/8 are
+  **no longer pending**; see the feature map above and the archived evidence.
 
 ## Release-gate checklist
 
@@ -363,9 +424,12 @@ a harness hook is waiting.
    `cargo test --workspace`, `cargo check --workspace`, `cargo deny check`.
 2. `python tools/check_workspace.py` and `python tools/check_gui_strings.py`.
 3. `python tools/verify/verify_all.py --out <OUTPUT_DIR> --fast` with zero fails
-   (includes the equivalence suite; quick benchmark results are advisory).
+   (includes equivalence, conversion fidelity, docs links and the offline
+   injection self-test; quick benchmark results are advisory and long budgets
+   point at the archived evidence). Drop `--fast` for a full local pass.
 4. `python tools/verify/offline_audit.py --self-test` and `--runtime` where supported.
-5. `python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test` with zero fails.
+5. `python tools/verify/sbom_audit.py --out <OUTPUT_DIR> --self-test` with zero fails,
+   including generated notice-content coverage.
 6. Standard CI green on all three OS jobs, including the Linux offline runtime
    step (PENDING is acceptable there when namespace privileges are unavailable).
 7. Manual hardware, platform, accessibility and egress-capture gates recorded.

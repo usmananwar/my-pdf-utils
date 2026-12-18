@@ -92,6 +92,17 @@ jobs:
             --envelope --envelope-pages 2000 --envelope-mb 100 \
             --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/benchmark.json"
 
+      - name: Full conversion fidelity
+        shell: bash
+        run: |
+          # Advisory only: slower than the quick smoke in verify_all.py and
+          # deliberately kept out of the 30-minute standard matrix. OCR/checker
+          # results are PENDING here unless the matching helper is installed.
+          python tools/verify/convert/fidelity.py \
+            --out "${RUNNER_TEMP}/mpdfu-qa-extended/convert" \
+            --mpdfu target/debug/mpdfu \
+            --report-json "${RUNNER_TEMP}/mpdfu-qa-extended/convert.json"
+
       - name: SBOM reproducibility
         shell: bash
         run: |
