@@ -605,29 +605,25 @@ fn parse_ncx(bytes: &[u8]) -> Vec<TocLink> {
     let mut in_label = false;
     loop {
         match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(element)) => match element.local_name().as_ref() {
-                b"navpoint" => {
+            Ok(Event::Start(element)) => {
+                let name = element.local_name();
+                if name.as_ref().eq_ignore_ascii_case(b"navPoint") {
                     depth = depth.saturating_add(1);
                     labels.push(String::new());
+                } else if name.as_ref().eq_ignore_ascii_case(b"navLabel") {
+                    in_label = true;
+                } else if name.as_ref().eq_ignore_ascii_case(b"content") {
+                    append_ncx_content(&element, &labels, depth, &mut entries);
                 }
-                b"navlabel" => in_label = true,
-                b"text" if in_label => {}
-                b"content" => {
-                    if let Some(src) = attribute(&element, b"src") {
-                        let label = labels.last().cloned().unwrap_or_default();
-                        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-                        if !label.is_empty() {
-                            entries.push(TocLink {
-                                label,
-                                href: Some(src),
-                                level: depth.max(1),
-                                ..TocLink::default()
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            },
+            }
+            Ok(Event::Empty(element))
+                if element
+                    .local_name()
+                    .as_ref()
+                    .eq_ignore_ascii_case(b"content") =>
+            {
+                append_ncx_content(&element, &labels, depth, &mut entries);
+            }
             Ok(Event::Text(text)) => {
                 if in_label {
                     if let (Some(label), Ok(value)) =
@@ -637,20 +633,46 @@ fn parse_ncx(bytes: &[u8]) -> Vec<TocLink> {
                     }
                 }
             }
-            Ok(Event::End(element)) => match element.local_name().as_ref() {
-                b"navpoint" => {
+            Ok(Event::End(element)) => {
+                let name = element.local_name();
+                if name.as_ref().eq_ignore_ascii_case(b"navPoint") {
                     depth = depth.saturating_sub(1);
                     labels.pop();
+                } else if name.as_ref().eq_ignore_ascii_case(b"navLabel") {
+                    in_label = false;
                 }
-                b"navlabel" => in_label = false,
-                _ => {}
-            },
+            }
             Ok(Event::Eof) | Err(_) => break,
             Ok(_) => {}
         }
         buffer.clear();
     }
     entries
+}
+
+fn append_ncx_content(
+    element: &quick_xml::events::BytesStart<'_>,
+    labels: &[String],
+    depth: u32,
+    entries: &mut Vec<TocLink>,
+) {
+    let Some(src) = attribute(element, b"src") else {
+        return;
+    };
+    let label = labels
+        .last()
+        .map_or("", String::as_str)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !label.is_empty() {
+        entries.push(TocLink {
+            label,
+            href: Some(src),
+            level: depth.max(1),
+            ..TocLink::default()
+        });
+    }
 }
 
 /// Reduce one XHTML document to plain reading text.
@@ -823,7 +845,7 @@ fn normalize_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{EpubReader, normalize_path, xhtml_text};
+    use super::{EpubReader, normalize_path, parse_ncx, xhtml_text};
     use crate::search::SearchOptions;
 
     type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -911,6 +933,26 @@ mod tests {
         )
     }
 
+    fn epub2_ncx_bytes() -> TestResult<Vec<u8>> {
+        let package = "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\" unique-identifier=\"book-id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Generated EPUB 2</dc:title><dc:identifier id=\"book-id\">fixture</dc:identifier></metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"chapter-one\" href=\"Text/one.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"chapter-two\" href=\"Text/two.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine toc=\"ncx\"><itemref idref=\"chapter-one\"/><itemref idref=\"chapter-two\"/></spine></package>";
+        let ncx = "<?xml version=\"1.0\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><navMap><navPoint id=\"one\" playOrder=\"1\"><navLabel><text>First chapter</text></navLabel><content src=\"Text/one.xhtml#start\"/><navPoint id=\"two\" playOrder=\"2\"><navLabel><text>Nested chapter</text></navLabel><content src=\"Text/two.xhtml#details\"/></navPoint></navPoint></navMap></ncx>";
+        let one = chapter("First chapter", "The opening page has an amber lantern.");
+        let two = chapter(
+            "Nested chapter",
+            "The nested chapter reveals a quiet harbor.",
+        );
+        let container = container();
+        let files = [
+            ("mimetype", b"application/epub+zip".as_slice()),
+            ("META-INF/container.xml", container.as_bytes()),
+            ("OEBPS/content.opf", package.as_bytes()),
+            ("OEBPS/toc.ncx", ncx.as_bytes()),
+            ("OEBPS/Text/one.xhtml", one.as_bytes()),
+            ("OEBPS/Text/two.xhtml", two.as_bytes()),
+        ];
+        crate::test_support::zip_bytes(&files)
+    }
+
     #[test]
     fn opens_a_generated_epub3_with_nav() -> TestResult<()> {
         let bytes = epub_bytes(
@@ -935,6 +977,45 @@ mod tests {
         assert_eq!(toc[0].chapter, Some(0));
         assert_eq!(reader.chapters()[0].title, "One");
         Ok(())
+    }
+
+    #[test]
+    fn opens_epub2_with_standard_nested_ncx() -> TestResult<()> {
+        let reader = EpubReader::from_bytes(epub2_ncx_bytes()?, "fallback")?;
+        assert_eq!(reader.title(), "Generated EPUB 2");
+        assert_eq!(reader.version(), "2.0");
+        assert_eq!(reader.chapter_count(), 2);
+        assert_eq!(reader.chapters()[0].title, "First chapter");
+        assert!(
+            reader
+                .chapter_text(0)
+                .is_some_and(|text| text.contains("amber lantern"))
+        );
+        assert_eq!(
+            reader
+                .toc()
+                .iter()
+                .map(|entry| (entry.label.as_str(), entry.level, entry.chapter))
+                .collect::<Vec<_>>(),
+            [
+                ("First chapter", 1, Some(0)),
+                ("Nested chapter", 2, Some(1))
+            ]
+        );
+        let matches = reader.search("quiet harbor", &SearchOptions::default(), 1);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches.matches()[0].page, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_ncx_keeps_complete_entries_without_panicking() {
+        let entries = parse_ncx(
+            b"<ncx><navMap><navPoint><navLabel><text>Kept entry</text></navLabel><content src=\"chapter.xhtml#part\"/></navPoint><broken></ncx>",
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "Kept entry");
+        assert_eq!(entries[0].href.as_deref(), Some("chapter.xhtml#part"));
     }
 
     #[test]
