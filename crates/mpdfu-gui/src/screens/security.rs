@@ -791,35 +791,39 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SECURITY_INPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.input)
                         .hint_text(t(TextId::SECURITY_INPUT_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_INPUT));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_CURRENT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.current_password)
                         .password(true)
                         .hint_text(t(TextId::SECURITY_CURRENT_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_CURRENT_PASSWORD));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_OUTPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.output)
                         .hint_text(t(TextId::SECURITY_OUTPUT_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_OUTPUT));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.out_dir)
                         .hint_text(t(TextId::SECURITY_OUT_DIR_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_OUT_DIR));
                 ui.end_row();
             });
         ui.horizontal(|ui| {
@@ -840,19 +844,21 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SECURITY_USER_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.user_password)
                         .password(true)
                         .hint_text(t(TextId::SECURITY_USER_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_USER_PASSWORD));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_OWNER_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.owner_password)
                         .password(true)
                         .hint_text(t(TextId::SECURITY_OWNER_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_OWNER_PASSWORD));
                 ui.end_row();
             });
         if self.form.user_password.is_empty() {
@@ -1128,8 +1134,13 @@ impl SecurityScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{SecurityScreen, permission_detail, permission_label, protection_status};
-    use crate::i18n::t;
+    use super::{
+        SecurityScreen, WorkspaceMode, permission_detail, permission_label, protection_status,
+    };
+    use crate::a11y::test_support::{
+        assert_named_role, assert_reached, assert_toggled, render_frames,
+    };
+    use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -1232,6 +1243,115 @@ mod tests {
         render(&mut screen);
         assert!(screen.form().inspected_permissions.is_none());
         assert!(screen.outcome.is_none());
+    }
+
+    /// All three security workspaces (Protection, Sign, Verify) expose their
+    /// tabs, action buttons and toggles with bundle names and AccessKit states.
+    /// Protection's destructive unprotect action keeps its confirmation toggle.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts names, roles, states and focus across all security workspaces"
+    )]
+    fn security_workspaces_expose_names_roles_states_and_focus() {
+        use mpdfu_engine::Permission;
+        let button = egui::accesskit::Role::Button;
+        let unchecked = egui::accesskit::Toggled::False;
+        let cases: &[(WorkspaceMode, &[TextId], TextId)] = &[
+            (
+                WorkspaceMode::Protection,
+                &[
+                    TextId::SECURITY_INSPECT,
+                    TextId::SECURITY_ENCRYPT,
+                    TextId::SECURITY_UPDATE,
+                    TextId::SECURITY_DECRYPT,
+                ],
+                TextId::SECURITY_INSPECT,
+            ),
+            (
+                WorkspaceMode::Sign,
+                &[
+                    TextId::SIGNING_IMPORT,
+                    TextId::SIGNING_LIST_CERTS,
+                    TextId::SIGNING_DELETE_CERT,
+                    TextId::SIGNING_SIGN_BUTTON,
+                ],
+                TextId::SIGNING_IMPORT,
+            ),
+            (
+                WorkspaceMode::Verify,
+                &[TextId::SIGNING_VERIFY_BUTTON, TextId::SIGNING_CLEAR_BUTTON],
+                TextId::SIGNING_VERIFY_BUTTON,
+            ),
+        ];
+        for (mode, buttons, action) in cases {
+            let mut screen = screen();
+            screen.mode = *mode;
+            let locale = Locale::from_tag("en-US");
+            let mut actions = Vec::new();
+            let snapshot = render_frames(140, |ui| {
+                let mut context = ScreenContext {
+                    locale: &locale,
+                    active_document: None,
+                    actions: &mut actions,
+                };
+                screen.render(ui, &mut context);
+            });
+
+            assert_ne!(t(*action), action.key());
+            for tab in [
+                TextId::SIGNING_TAB_PROTECTION,
+                TextId::SIGNING_TAB_SIGN,
+                TextId::SIGNING_TAB_VERIFY,
+            ] {
+                assert_named_role(&snapshot, t(tab), button);
+            }
+            for id in *buttons {
+                assert_named_role(&snapshot, t(*id), button);
+            }
+            if *mode == WorkspaceMode::Protection {
+                for permission in Permission::ALL {
+                    assert_toggled(
+                        &snapshot,
+                        t(permission_label(permission)),
+                        egui::accesskit::Toggled::True,
+                    );
+                }
+                for id in [
+                    TextId::SECURITY_OVERWRITE,
+                    TextId::SECURITY_DRY_RUN,
+                    TextId::SECURITY_CONFIRM_REMOVE,
+                ] {
+                    assert_toggled(&snapshot, t(id), unchecked);
+                }
+                for id in [
+                    TextId::SECURITY_INPUT,
+                    TextId::SECURITY_OUTPUT,
+                    TextId::SECURITY_OUT_DIR,
+                ] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+                }
+                for id in [
+                    TextId::SECURITY_CURRENT_PASSWORD,
+                    TextId::SECURITY_USER_PASSWORD,
+                    TextId::SECURITY_OWNER_PASSWORD,
+                ] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::PasswordInput);
+                }
+                assert!(
+                    snapshot.has_text(t(TextId::A11Y_SECURITY_PERMISSIONS)),
+                    "the permission group name must be exposed; nodes: {:?}",
+                    snapshot.labels()
+                );
+            }
+            assert_reached(&snapshot, t(*action));
+            assert!(
+                snapshot.reached().len() >= 5,
+                "{mode:?} Tab must cross many controls; focused: {:?}",
+                snapshot.focused
+            );
+        }
     }
 
     #[test]

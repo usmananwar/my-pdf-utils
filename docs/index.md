@@ -21,6 +21,7 @@ page here ships inside the installers; nothing requires a network connection.
 | [Privacy and offline statement](privacy.md) | No accounts, telemetry, auto-updates or network calls; local data locations |
 | [Limitations](limitations.md) | Known functional limits and pending features, honestly listed |
 | [Accessibility](accessibility.md) | Current accessibility support and how to report barriers |
+| [Performance and memory](performance.md) | Reference-class budgets, memory model and measurement conditions |
 | [Release process](release.md) | Versioning, packaging, reproducible builds and signing hooks |
 | [Verification toolkit](verification.md) | Automated QA harnesses, CI matrix and manual release gates |
 

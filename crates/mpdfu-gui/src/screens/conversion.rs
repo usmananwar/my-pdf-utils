@@ -963,11 +963,12 @@ impl ConversionScreen {
                 }
                 self.image.images = lines.join("\n");
             });
-        ui.add(
+        let response = ui.add(
             egui::TextEdit::multiline(&mut self.image.images)
                 .desired_rows(4)
                 .hint_text(t(TextId::CREATE_IMAGES_HINT)),
         );
+        crate::a11y::name_text(&response, t(TextId::CREATE_IMAGES));
         ui.label(t(TextId::A11Y_CREATE_IMAGE_LIST));
 
         ui.horizontal(|ui| {
@@ -1149,15 +1150,16 @@ impl ConversionScreen {
         ui.label(t(TextId::A11Y_CONVERT_FORM));
         ui.horizontal(|ui| {
             ui.label(t(TextId::CONVERT_INPUT));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.convert.input)
                     .desired_width(300.0)
                     .hint_text(t(TextId::CONVERT_INPUT_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::CONVERT_INPUT));
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CONVERT_FORMAT));
-            egui::ComboBox::from_id_salt("convert_format")
+            let format_response = egui::ComboBox::from_id_salt("convert_format")
                 .selected_text(self.convert.format.clone())
                 .show_ui(ui, |ui| {
                     for format in [
@@ -1176,12 +1178,14 @@ impl ConversionScreen {
                         ui.selectable_value(&mut self.convert.format, name, format.as_str());
                     }
                 });
+            crate::a11y::name_combo(&format_response.response, t(TextId::CONVERT_FORMAT));
             ui.label(t(TextId::CONVERT_PAGES));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.convert.pages)
                     .desired_width(110.0)
                     .hint_text(t(TextId::CONVERT_PAGES_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::CONVERT_PAGES));
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CONVERT_PDFA_PROFILE));
@@ -1431,6 +1435,9 @@ mod tests {
         ConversionScreen, CreateTab, build_preview, form_task_and_cli_task, load_preview_bytes,
         load_preview_texture, with_result_warnings,
     };
+    use crate::a11y::test_support::{
+        assert_named_role, assert_reached, assert_toggled, render_frames,
+    };
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenRegistry, ScreenView};
@@ -1527,6 +1534,129 @@ mod tests {
             });
         });
         assert!(actions.is_empty());
+    }
+
+    /// Every conversion workspace (Create image, Create scan, Convert)
+    /// exposes its tab, action buttons and toggles to AccessKit, and Tab
+    /// reaches the primary action. This is one test per workspace, not one
+    /// per screen.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts names, roles, states and focus across all conversion workspaces"
+    )]
+    fn conversion_workspaces_expose_names_roles_states_and_focus() {
+        let button = egui::accesskit::Role::Button;
+        let unchecked = egui::accesskit::Toggled::False;
+        let cases: &[(CreateTab, &[TextId], &[TextId], TextId)] = &[
+            (
+                CreateTab::Image,
+                &[
+                    TextId::CREATE_ADD_FILE,
+                    TextId::CREATE_REMOVE_FILE,
+                    TextId::CREATE_MOVE_UP,
+                    TextId::CREATE_MOVE_DOWN,
+                    TextId::CREATE_PREVIEW,
+                    TextId::CREATE_RUN_IMAGE,
+                ],
+                &[
+                    TextId::CREATE_OVERWRITE,
+                    TextId::CREATE_DRY_RUN,
+                    TextId::CREATE_OCR_ENABLE,
+                ],
+                TextId::CREATE_RUN_IMAGE,
+            ),
+            (
+                CreateTab::Scan,
+                &[
+                    TextId::CREATE_LIST_DEVICES,
+                    TextId::CREATE_SAVE_SETTINGS,
+                    TextId::CREATE_RUN_SCAN,
+                ],
+                &[TextId::CREATE_OVERWRITE, TextId::CREATE_DRY_RUN],
+                TextId::CREATE_RUN_SCAN,
+            ),
+            (
+                CreateTab::Convert,
+                &[TextId::CONVERT_RUN],
+                &[
+                    TextId::CONVERT_OVERWRITE,
+                    TextId::CONVERT_DRY_RUN,
+                    TextId::CONVERT_OCR_ENABLE,
+                ],
+                TextId::CONVERT_RUN,
+            ),
+        ];
+        for (tab, buttons, toggles, action) in cases {
+            let mut screen = ConversionScreen::new(spec());
+            screen.tab = *tab;
+            if *tab == CreateTab::Image {
+                // Two rows make the reorder/remove controls real widgets.
+                screen.image.images = "first.png\nsecond.png".to_owned();
+            }
+            let locale = Locale::from_tag("en-US");
+            let mut actions = Vec::new();
+            let snapshot = render_frames(120, |ui| {
+                let mut context = ScreenContext {
+                    locale: &locale,
+                    active_document: None,
+                    actions: &mut actions,
+                };
+                screen.render(ui, &mut context);
+            });
+            // Mutation guard: the action label is bundle-provided.
+            assert_ne!(t(*action), action.key());
+            for tab_id in [
+                TextId::CREATE_IMAGE_TAB,
+                TextId::CREATE_SCAN_TAB,
+                TextId::CONVERT_TAB,
+            ] {
+                assert_named_role(&snapshot, t(tab_id), button);
+            }
+            for id in *buttons {
+                assert_named_role(&snapshot, t(*id), button);
+            }
+            for id in *toggles {
+                assert_toggled(&snapshot, t(*id), unchecked);
+            }
+            if *tab == CreateTab::Scan {
+                assert_toggled(
+                    &snapshot,
+                    t(TextId::CREATE_MULTI_PAGE),
+                    egui::accesskit::Toggled::True,
+                );
+            }
+            if *tab == CreateTab::Image {
+                assert_named_role(
+                    &snapshot,
+                    t(TextId::CREATE_IMAGES),
+                    egui::accesskit::Role::MultilineTextInput,
+                );
+            }
+            if *tab == CreateTab::Convert {
+                for id in [TextId::CONVERT_INPUT, TextId::CONVERT_PAGES] {
+                    assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+                }
+                assert_named_role(
+                    &snapshot,
+                    t(TextId::CONVERT_FORMAT),
+                    egui::accesskit::Role::ComboBox,
+                );
+            }
+            assert!(
+                snapshot.has_text(t(TextId::CREATE_TITLE)),
+                "the screen heading must be exposed; labels: {:?}",
+                snapshot.labels()
+            );
+            assert_reached(&snapshot, t(*action));
+            assert_reached(&snapshot, t(TextId::CONVERT_TAB));
+            assert!(
+                snapshot.interactive_roles().len() >= 2,
+                "{tab:?} must expose named interactive controls; got {:?}",
+                snapshot.interactive_roles()
+            );
+        }
     }
 
     #[test]

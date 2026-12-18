@@ -335,35 +335,39 @@ impl FormsScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::FORMS_INPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.input)
                         .hint_text(t(TextId::FORMS_INPUT_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::FORMS_INPUT));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.password)
                         .password(true)
                         .hint_text(t(TextId::FORMS_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::FORMS_PASSWORD));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_OUT_PATH));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.output)
                         .hint_text(t(TextId::FORMS_OUT_PATH_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::FORMS_OUT_PATH));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.out_dir)
                         .hint_text(t(TextId::FORMS_OUT_DIR_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::FORMS_OUT_DIR));
                 ui.end_row();
             });
         ui.horizontal(|ui| {
@@ -907,6 +911,10 @@ impl FormsScreen {
 #[cfg(test)]
 mod tests {
     use super::{FormAction, FormsScreen, kind_label};
+    use crate::a11y::test_support::{
+        assert_named_role, assert_reached, assert_toggled, render_frames,
+    };
+    use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -1006,6 +1014,74 @@ mod tests {
         let mut screen = screen();
         render(&mut screen);
         assert!(screen.form().report.is_none());
+    }
+
+    /// The forms workspace exposes its action buttons, toggles and field-list
+    /// name to AccessKit, and Tab reaches the export action. The destructive
+    /// Flatten button carries its explicit confirmation toggle.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts names, roles, states and focus for the forms workspace"
+    )]
+    fn forms_controls_expose_names_roles_states_and_focus() {
+        let mut screen = screen();
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let snapshot = render_frames(140, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: None,
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+
+        assert_ne!(t(TextId::FORMS_EXPORT), TextId::FORMS_EXPORT.key());
+        let button = egui::accesskit::Role::Button;
+        for id in [
+            TextId::FORMS_EXPORT,
+            TextId::FORMS_IMPORT,
+            TextId::FORMS_RESET,
+            TextId::FORMS_FLATTEN,
+        ] {
+            assert_named_role(&snapshot, t(id), button);
+        }
+        let unchecked = egui::accesskit::Toggled::False;
+        for id in [
+            TextId::FORMS_OVERWRITE,
+            TextId::FORMS_DRY_RUN,
+            TextId::FORMS_RESET_SUBSET,
+            TextId::FORMS_FLATTEN_ANNOTATIONS,
+            TextId::FORMS_FLATTEN_CONFIRM,
+        ] {
+            assert_toggled(&snapshot, t(id), unchecked);
+        }
+        assert!(
+            snapshot.has_text(t(TextId::FORMS_SUBTITLE)),
+            "the workspace subtitle must be exposed; nodes: {:?}",
+            snapshot.labels()
+        );
+        assert_reached(&snapshot, t(TextId::FORMS_EXPORT));
+        assert!(
+            snapshot.reached().len() >= 5,
+            "Tab must cross many controls; focused: {:?}",
+            snapshot.focused
+        );
+        // Primary fields carry programmatic names, not just values/placeholders.
+        for id in [
+            TextId::FORMS_INPUT,
+            TextId::FORMS_OUT_PATH,
+            TextId::FORMS_OUT_DIR,
+        ] {
+            assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+        }
+        assert_named_role(
+            &snapshot,
+            t(TextId::FORMS_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
     }
 
     #[test]

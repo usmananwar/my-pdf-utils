@@ -1618,6 +1618,8 @@ impl ReaderScreen {
 #[cfg(test)]
 mod tests {
     use super::{ReaderScreen, TextureCache, TextureKey, rotate_rgba};
+    use crate::a11y::test_support::{assert_named_role, assert_reached, render_frames};
+    use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -1836,6 +1838,69 @@ mod tests {
                 .as_bytes(),
         );
         out
+    }
+
+    /// The reader toolbar exposes every icon-only control with a bundle name,
+    /// and Tab traverses the navigation controls on an opened document.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts reader toolbar names, roles and focus"
+    )]
+    fn reader_toolbar_exposes_names_roles_and_focus() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("doc.pdf");
+        std::fs::write(&path, raw_pdf(2))?;
+        let mut tabs = crate::model::tabs::TabSet::new();
+        let id = tabs.open_path(&path).tab();
+        let summary = crate::screens::DocumentSummary::from_tab(tabs.get(id).ok_or("tab")?);
+        let mut screen = screen();
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let active = Some(&summary);
+        let snapshot = render_frames(120, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: active.cloned(),
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+
+        assert_ne!(t(TextId::READER_PAGE_NEXT), TextId::READER_PAGE_NEXT.key());
+        let button = egui::accesskit::Role::Button;
+        for id in [
+            TextId::READER_PAGE_PREV,
+            TextId::READER_PAGE_NEXT,
+            TextId::READER_ZOOM_OUT,
+            TextId::READER_ZOOM_IN,
+            TextId::READER_ROTATE_CCW,
+            TextId::READER_ROTATE_CW,
+            TextId::READER_PRINT,
+            TextId::READER_OUTLINE,
+            TextId::READER_THUMBNAILS,
+            TextId::READER_LINKS,
+            TextId::READER_SEARCH,
+        ] {
+            assert_named_role(&snapshot, t(id), button);
+        }
+        for id in [
+            TextId::READER_ZOOM_FIT_PAGE,
+            TextId::READER_ZOOM_FIT_WIDTH,
+            TextId::READER_ZOOM_FIT_HEIGHT,
+        ] {
+            // egui exposes selectable labels as buttons.
+            assert_named_role(&snapshot, t(id), button);
+        }
+        assert_reached(&snapshot, t(TextId::READER_PAGE_NEXT));
+        assert_reached(&snapshot, t(TextId::READER_PRINT));
+        assert!(
+            snapshot.reached().len() >= 5,
+            "Tab must cross the toolbar; focused: {:?}",
+            snapshot.focused
+        );
+        Ok(())
     }
 
     #[test]

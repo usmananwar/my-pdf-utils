@@ -33,6 +33,7 @@ from typing import Any
 from verify_common import REPO_ROOT, Report, relative
 
 TEMPLATE = REPO_ROOT / "tools" / "verify" / "templates" / "manual-accessibility-audit.md"
+AUDIT = REPO_ROOT / "tools" / "verify" / "accessibility-audit-2026-12-18.md"
 BUNDLE = REPO_ROOT / "crates" / "mpdfu-gui" / "src" / "i18n" / "en.json"
 
 
@@ -108,12 +109,23 @@ def manual_items(report: Report) -> None:
         report.ok("a11y/manual-template", f"available at {relative(TEMPLATE)}")
     else:
         report.fail("a11y/manual-template", f"missing {relative(TEMPLATE)}")
+    if AUDIT.is_file():
+        report.ok(
+            "a11y/audit-report",
+            f"archived screen inventory and findings at {relative(AUDIT)}",
+        )
+    else:
+        report.fail("a11y/audit-report", f"missing {relative(AUDIT)}")
     for name, reason in (
         ("keyboard-walkthrough", "requires a human at a physical keyboard"),
         ("screen-reader", "requires an OS screen reader and a human listener"),
         ("high-contrast-theme", "requires platform theme switching and visual review"),
     ):
-        report.pending(f"a11y/manual/{name}", f"{reason}; record results in {relative(TEMPLATE)}")
+        report.pending(
+            f"a11y/manual/{name}",
+            f"{reason}; record results in {relative(TEMPLATE)}; "
+            f"current status in {relative(AUDIT)}",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
