@@ -140,8 +140,13 @@ PY
 expected_appimagetool_sha="$(python -c 'import json;print(json.load(open("packaging/pins.json"))["appimagetool"]["sha256"])')"
 echo "$expected_appimagetool_sha  $tool" | sha256sum -c -
 chmod +x "$tool"
-ARCH=x86_64 "$tool" --appimage-extract-and-run "$appdir" \
-    "$dist/my-pdf-utils-$version-linux-x86_64.AppImage"
+# appimagetool passes explicit mksquashfs timestamps; mksquashfs refuses those
+# when SOURCE_DATE_EPOCH is also set, so scope the epoch variable out here.
+(
+    unset SOURCE_DATE_EPOCH
+    ARCH=x86_64 "$tool" --appimage-extract-and-run "$appdir" \
+        "$dist/my-pdf-utils-$version-linux-x86_64.AppImage"
+)
 
 echo "== deb/rpm tree =="
 populate_root "$pkgroot"
