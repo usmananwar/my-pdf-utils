@@ -48,17 +48,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = "Windows" ] && [ -f 'C:/Windows/System32/tar.exe' ]; then
-            helper='C:/Windows/System32/tar.exe'
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Git Bash puts GNU tar first on PATH; Windows' own
+            # C:\Windows\System32\tar.exe is bsdtar/libarchive.
+            helper=/c/Windows/System32/tar.exe
+            test -x "$helper"
+            "$helper" --version | grep -Ei 'bsdtar|libarchive'
+            echo 'MPDFU_BSDTAR=C:\Windows\System32\tar.exe' >> "$GITHUB_ENV"
           elif command -v bsdtar >/dev/null 2>&1; then
-            helper=bsdtar
-          elif command -v tar >/dev/null 2>&1; then
-            helper=tar
+            bsdtar --version | grep -Ei 'bsdtar|libarchive'
           else
-            echo "No bsdtar/libarchive helper found; install libarchive-tools (Linux) or libarchive (macOS)." >&2
-            exit 1
+            tar --version | grep -Ei 'bsdtar|libarchive'
           fi
-          "$helper" --version | grep -Ei 'bsdtar|libarchive'
 
       # Install exactly the toolchain pinned in rust-toolchain.toml.
       # That pin (not whatever happens to be preinstalled on the runner)

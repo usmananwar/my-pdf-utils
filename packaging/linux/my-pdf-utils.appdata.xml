@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.usmananwar.my_pdf_utils</id>
+  <name>my-pdf-utils</name>
+  <summary>Offline PDF utility suite</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      An offline, local-first PDF utility suite with a desktop GUI and a
+      scriptable CLI: page tools, forms, comparison, compression, redaction,
+      annotations, encryption, local signing, batch processing, OCR, image
+      import, in-place editing and a reader for PDF, ePub and CBZ.
+    </p>
+    <p>
+      No accounts, telemetry, auto-updates or network calls. OCR uses a
+      bundled open-source helper and English data.
+    </p>
+  </description>
+  <launchable type="desktop-id">my-pdf-utils.desktop</launchable>
+  <url type="homepage">https://github.com/usmananwar/my-pdf-utils</url>
+  <provides>
+    <binary>mpdfu</binary>
+    <binary>my-pdf-utils</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-17" type="development"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
