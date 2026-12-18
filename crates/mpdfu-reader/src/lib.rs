@@ -12,9 +12,11 @@
 //! - **Unprotected reflowable ePub** (EPUB 3 with common EPUB 2 support):
 //!   chapter/TOC navigation, reading text, and search. DRM-protected books
 //!   are rejected with a clear message and no decryption attempt.
-//! - **CBZ comics** (ZIP archives of images) in natural page order. CBR
-//!   (RAR) is recognised but refused: no permissively licensed RAR decoder
-//!   exists for this workspace, so the archive is never misread as ZIP.
+//! - **CBZ comics** (ZIP archives of images) and **CBR comics** (RAR 4/RAR 5)
+//!   in natural page order. CBR is read through a separate bsdtar/libarchive
+//!   helper (BSD-2-Clause) that streams one page at a time to stdout; nothing
+//!   is extracted to disk, and protected archives are refused without any
+//!   password attempt.
 //!
 //! Rendering is bounded by the engine's size caps; thumbnails are generated
 //! in small batches so large documents never block on all pages at once.
@@ -23,6 +25,7 @@
 //!
 //! See `docs/reader.md` for the user-facing guide and limits.
 
+pub mod cbr;
 pub mod comic;
 pub mod controller;
 pub mod document;
@@ -43,7 +46,7 @@ mod archive;
 #[cfg(test)]
 mod test_support;
 
-pub use comic::{CBR_UNSUPPORTED_MESSAGE, ComicReader};
+pub use comic::ComicReader;
 pub use controller::{
     LinkOutcome, OpenOutcome, PasswordPrompt, ReaderController, ReaderSession, THUMBNAIL_BATCH,
     THUMBNAIL_DPI,
@@ -76,7 +79,7 @@ pub const COMMANDS: &[mpdfu_runtime::CommandSpec] = &[];
 pub const SCREENS: &[ScreenSpec] = &[ScreenSpec {
     id: "reader",
     title: "Reader",
-    about: "View PDF, ePub, and CBZ comics with search, links, and printing",
+    about: "View PDF, ePub, CBZ, and CBR comics with search, links, and printing",
 }];
 
 /// Registration consumed by the GUI frontend.

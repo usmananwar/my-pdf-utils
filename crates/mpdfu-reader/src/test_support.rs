@@ -368,6 +368,137 @@ pub fn cbz_fixture() -> TestResult<Vec<u8>> {
     ])
 }
 
+/// Tiny, deterministic PNG with one solid colour (generated, not committed).
+pub fn png_bytes(width: u32, height: u32, rgb: [u8; 3]) -> TestResult<Vec<u8>> {
+    use std::io::Write as _;
+
+    let mut raw = Vec::with_capacity((width as usize + 1) * height as usize);
+    for _ in 0..height {
+        raw.extend(std::iter::once(0_u8));
+        for _ in 0..width {
+            raw.extend_from_slice(&rgb);
+        }
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&raw)?;
+    let compressed = encoder.finish()?;
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    png_chunk(&mut out, *b"IHDR", &ihdr);
+    png_chunk(&mut out, *b"IDAT", &compressed);
+    png_chunk(&mut out, *b"IEND", &[]);
+    Ok(out)
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&size.to_be_bytes());
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(data);
+    let checksum = crate::archive::crc32(&[kind.as_slice(), data].concat());
+    out.extend_from_slice(&checksum.to_be_bytes());
+}
+
+/// Base-128 variable-length integer used by RAR5 headers.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "each encoded byte holds exactly seven bits of the value"
+)]
+fn rar5_vint(mut value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while value >= 0x80 {
+        out.push((value as u8) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+    out
+}
+
+fn rar4_block(kind: u8, flags: u16, body: &[u8]) -> Vec<u8> {
+    let mut full = Vec::with_capacity(body.len() + 7);
+    full.push(kind);
+    full.extend_from_slice(&flags.to_le_bytes());
+    let size = u16::try_from(body.len() + 7).unwrap_or(u16::MAX);
+    full.extend_from_slice(&size.to_le_bytes());
+    full.extend_from_slice(body);
+    let checksum = (crate::archive::crc32(&full) & 0xFFFF) as u16;
+    let mut out = Vec::with_capacity(full.len() + 2);
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&full);
+    out
+}
+
+/// Deterministic stored-mode RAR4 fixture with real image entries.
+pub fn rar4_fixture() -> TestResult<Vec<u8>> {
+    let mut out = b"Rar!\x1a\x07\x00".to_vec();
+    out.extend_from_slice(&rar4_block(0x73, 0, &[0_u8; 6]));
+    for (name, data) in rar_pages()? {
+        let name = name.as_bytes();
+        let mut body = Vec::new();
+        let size = u32::try_from(data.len())?;
+        body.extend_from_slice(&size.to_le_bytes());
+        body.extend_from_slice(&size.to_le_bytes());
+        body.push(3); // Unix host OS.
+        body.extend_from_slice(&crate::archive::crc32(&data).to_le_bytes());
+        body.extend_from_slice(&0_u32.to_le_bytes()); // Fixed timestamp.
+        body.extend_from_slice(&[20, 0x30]); // Unpack version, stored method.
+        body.extend_from_slice(&u16::try_from(name.len())?.to_le_bytes());
+        body.extend_from_slice(&0o644_u32.to_le_bytes());
+        body.extend_from_slice(name);
+        out.extend_from_slice(&rar4_block(0x74, 0, &body));
+        out.extend_from_slice(&data);
+    }
+    out.extend_from_slice(&rar4_block(0x7B, 0x4000, &[]));
+    Ok(out)
+}
+
+fn rar5_header(kind: u64, flags: u64, body: &[u8]) -> Vec<u8> {
+    let mut payload = rar5_vint(kind);
+    payload.extend_from_slice(&rar5_vint(flags));
+    payload.extend_from_slice(body);
+    let size = rar5_vint(payload.len() as u64);
+    let checksum = crate::archive::crc32(&[size.as_slice(), payload.as_slice()].concat());
+    let mut out = Vec::with_capacity(checksum.to_le_bytes().len() + size.len() + payload.len());
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&size);
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Deterministic stored-mode RAR5 fixture with real image entries.
+pub fn rar5_fixture() -> TestResult<Vec<u8>> {
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    out.extend_from_slice(&rar5_header(1, 0, &rar5_vint(0)));
+    for (name, data) in rar_pages()? {
+        let name = name.as_bytes();
+        let mut body = rar5_vint(data.len() as u64);
+        body.extend_from_slice(&rar5_vint(0x04)); // CRC32 present.
+        body.extend_from_slice(&rar5_vint(data.len() as u64));
+        body.extend_from_slice(&rar5_vint(0o644)); // Unix mode.
+        body.extend_from_slice(&crate::archive::crc32(&data).to_le_bytes());
+        body.extend_from_slice(&rar5_vint(0)); // Stored, dictionary 128 KiB.
+        body.extend_from_slice(&rar5_vint(1)); // Unix host OS.
+        body.extend_from_slice(&rar5_vint(name.len() as u64));
+        body.extend_from_slice(name);
+        out.extend_from_slice(&rar5_header(2, 0x02, &body));
+        out.extend_from_slice(&data);
+    }
+    out.extend_from_slice(&rar5_header(5, 0, &[]));
+    Ok(out)
+}
+
+fn rar_pages() -> TestResult<Vec<(&'static str, Vec<u8>)>> {
+    Ok(vec![
+        ("page-1.png", png_bytes(2, 2, [255, 0, 0])?),
+        ("page-10.png", png_bytes(2, 2, [0, 255, 0])?),
+        ("page-2.png", png_bytes(2, 2, [0, 0, 255])?),
+        ("notes.txt", b"not an image".to_vec()),
+    ])
+}
+
 /// Serialise a fixture and encrypt it with the engine's standard handler.
 pub fn encrypted_bytes(
     doc: &mut mpdfu_engine::Document,

@@ -670,6 +670,24 @@ mod tests {
     }
 
     #[test]
+    fn opens_a_cbr_comic_and_navigates_its_pages() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("comic.cbr");
+        std::fs::write(&path, crate::test_support::rar4_fixture()?)?;
+        let mut session = ReaderSession::new(&path);
+        assert_eq!(session.open(None), OpenOutcome::Opened);
+        assert_eq!(session.page_count(), 3);
+        assert!(session.next_page());
+        assert_eq!(session.view().page(), 2);
+        let bytes = session
+            .document_mut()
+            .and_then(|document| document.comic_page_bytes(1).ok())
+            .ok_or("expected a decoded comic page")?;
+        assert!(!bytes.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn password_prompt_progresses_required_wrong_then_ok() -> TestResult<()> {
         let dir = tempfile::tempdir()?;
         let mut doc = crate::test_support::text_document(&["protected"])?;
