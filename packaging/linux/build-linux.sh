@@ -100,8 +100,8 @@ populate_root() {
         "$root/usr/share/applications/my-pdf-utils.desktop"
     install -m 0644 packaging/linux/my-pdf-utils.svg \
         "$root/usr/share/icons/hicolor/scalable/apps/my-pdf-utils.svg"
-    install -m 0644 packaging/linux/my-pdf-utils.appdata.xml \
-        "$root/usr/share/metainfo/my-pdf-utils.appdata.xml"
+    install -m 0644 packaging/linux/io.github.usmananwar.my_pdf_utils.metainfo.xml \
+        "$root/usr/share/metainfo/io.github.usmananwar.my_pdf_utils.metainfo.xml"
     cp -a tools/print/cups "$root/usr/share/my-pdf-utils/print/"
     python tools/release/stage_common.py \
         --root "$root" --prefix "usr/share/doc/my-pdf-utils/" \
@@ -140,8 +140,13 @@ PY
 expected_appimagetool_sha="$(python -c 'import json;print(json.load(open("packaging/pins.json"))["appimagetool"]["sha256"])')"
 echo "$expected_appimagetool_sha  $tool" | sha256sum -c -
 chmod +x "$tool"
-ARCH=x86_64 "$tool" --appimage-extract-and-run "$appdir" \
-    "$dist/my-pdf-utils-$version-linux-x86_64.AppImage"
+# appimagetool passes explicit mksquashfs timestamps; mksquashfs refuses those
+# when SOURCE_DATE_EPOCH is also set, so scope the epoch variable out here.
+(
+    unset SOURCE_DATE_EPOCH
+    ARCH=x86_64 "$tool" --appimage-extract-and-run "$appdir" \
+        "$dist/my-pdf-utils-$version-linux-x86_64.AppImage"
+)
 
 echo "== deb/rpm tree =="
 populate_root "$pkgroot"
@@ -156,13 +161,12 @@ common_fpm=(
     --maintainer "my-pdf-utils contributors"
     --url "https://github.com/usmananwar/my-pdf-utils"
     --description "Offline PDF utility suite: CLI mpdfu and desktop GUI, bundled OCR helper and English data, reader, batch and security tools."
-    usr
 )
 fpm "${common_fpm[@]}" -t deb -a amd64 \
     --deb-no-default-config-files \
-    -p "$dist/my-pdf-utils_${version}_amd64.deb"
+    -p "$dist/my-pdf-utils_${version}_amd64.deb" usr
 fpm "${common_fpm[@]}" -t rpm -a x86_64 \
-    -p "$dist/my-pdf-utils-${version}-1.x86_64.rpm"
+    -p "$dist/my-pdf-utils-${version}-1.x86_64.rpm" usr
 
 cp "$stage/sbom/spdx-inventory.json" "$dist/spdx-inventory.json"
 cp "$stage/licenses/THIRD-PARTY-NOTICES.md" "$dist/THIRD-PARTY-NOTICES.md"

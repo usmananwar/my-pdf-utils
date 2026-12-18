@@ -265,7 +265,14 @@ def main(argv: list[str] | None = None) -> int:
         (root / item for item in required if item.endswith("tesseract") or item.endswith("tesseract.exe")),
         None,
     )
-    check(helper is not None and helper.is_file() and helper.stat().st_size > 1_000_000, "OCR helper size", str(helper))
+    # The Windows helper is a self-contained executable; on macOS/Linux the
+    # tesseract launcher is small and loads bundled libtesseract et al.
+    helper_minimum = 1_000_000 if args.layout == "windows" else 10_000
+    check(
+        helper is not None and helper.is_file() and helper.stat().st_size > helper_minimum,
+        "OCR helper size",
+        str(helper),
+    )
 
     eng = next((root / item for item in required if item.endswith("eng.traineddata")), None)
     check(eng is not None and eng.is_file() and eng.stat().st_size > 100_000, "English OCR data size", str(eng))

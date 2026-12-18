@@ -7,5 +7,5 @@ Exec=my-pdf-utils
 TryExec=my-pdf-utils
 Icon=my-pdf-utils
 Terminal=false
-Categories=Office;Utility;Graphics;
+Categories=Office;
 Keywords=PDF;OCR;Reader;Editor;Batch;
