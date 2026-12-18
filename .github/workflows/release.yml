@@ -141,10 +141,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Build release binaries
         run: cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
+      - name: Fetch all locked dependencies (for offline SBOM metadata)
+        run: cargo fetch --locked
       - name: Build and audit Linux packages
-        run: packaging/linux/build-linux.sh
+        run: bash packaging/linux/build-linux.sh
       - name: Install/uninstall/offline smoke
-        run: packaging/linux/smoke-install.sh build/release-linux/dist "${{ needs.resolve.outputs.version }}"
+        run: bash packaging/linux/smoke-install.sh build/release-linux/dist "${{ needs.resolve.outputs.version }}"
       - name: Check documentation links
         run: python tools/verify/docs_links.py
       - name: Upload Linux artifacts
@@ -187,6 +189,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Build release binaries
         run: cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
+      - name: Fetch all locked dependencies (for offline SBOM metadata)
+        run: cargo fetch --locked
       - name: Build and audit Windows packages
         shell: pwsh
         run: packaging/windows/build-windows.ps1
@@ -227,10 +231,12 @@ jobs:
           rustc --version
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+      - name: Fetch all locked dependencies (for offline SBOM metadata)
+        run: cargo fetch --locked
       - name: Build universal app and DMG
-        run: packaging/macos/build-dmg.sh
+        run: bash packaging/macos/build-dmg.sh
       - name: Mount/launch/offline smoke
-        run: packaging/macos/smoke-install.sh build/release-macos/dist/my-pdf-utils-"${{ needs.resolve.outputs.version }}"-macos-universal.dmg "${{ needs.resolve.outputs.version }}"
+        run: bash packaging/macos/smoke-install.sh build/release-macos/dist/my-pdf-utils-"${{ needs.resolve.outputs.version }}"-macos-universal.dmg "${{ needs.resolve.outputs.version }}"
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:

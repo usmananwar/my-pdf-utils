@@ -73,13 +73,13 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-windows.ps1
 powershell -ExecutionPolicy Bypass -File packaging\windows\smoke-install.ps1 -Dist build\release-windows\dist
 
 # macOS
-packaging/macos/build-dmg.sh
-packaging/macos/smoke-install.sh build/release-macos/dist/*.dmg
+bash packaging/macos/build-dmg.sh
+bash packaging/macos/smoke-install.sh build/release-macos/dist/*.dmg
 
 # Linux
 cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
-packaging/linux/build-linux.sh
-packaging/linux/smoke-install.sh build/release-linux/dist
+bash packaging/linux/build-linux.sh
+bash packaging/linux/smoke-install.sh build/release-linux/dist
 ```
 
 Set `MPDFU_VERSION`, `MPDFU_TAG`, `MPDFU_COMMIT` and `SOURCE_DATE_EPOCH` to
