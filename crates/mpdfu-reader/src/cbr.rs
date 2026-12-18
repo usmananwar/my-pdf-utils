@@ -133,7 +133,8 @@ impl RarHelper for LibarchiveHelper {
     }
 }
 
-/// Find the helper: explicit override first, then `bsdtar`, then `tar`.
+/// Find the helper: explicit override first, then `bsdtar` on `PATH`, the
+/// Windows system bsdtar (when present), and finally `tar` on `PATH`.
 ///
 /// # Errors
 /// A missing override target, an incompatible helper, or a spawn error.
@@ -143,12 +144,29 @@ pub(crate) fn discover_helper() -> Result<LibarchiveHelper> {
         return Ok(LibarchiveHelper::new(program));
     }
     for candidate in ["bsdtar", "tar"] {
+        // On Windows a developer shell may put GNU tar ahead of the system
+        // bsdtar; the explicit system path is checked before PATH's `tar`.
+        if cfg!(windows) && candidate == "tar" {
+            if let Some(program) = windows_system_helper() {
+                return Ok(LibarchiveHelper::new(program));
+            }
+        }
         let program = PathBuf::from(candidate);
         if is_libarchive_program(&program).unwrap_or(false) {
             return Ok(LibarchiveHelper::new(program));
         }
     }
     Err(unsupported(HELPER_MISSING_MESSAGE))
+}
+
+/// Windows ships bsdtar as `%SystemRoot%\System32\tar.exe`; check it before
+/// a `tar` from a developer shell's PATH, which is often GNU tar.
+fn windows_system_helper() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")?;
+    let program = Path::new(&root).join("System32").join("tar.exe");
+    is_libarchive_program(&program)
+        .unwrap_or(false)
+        .then_some(program)
 }
 
 /// Resolve an explicit helper override (kept separate from `env` so tests
