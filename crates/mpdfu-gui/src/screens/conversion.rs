@@ -359,16 +359,19 @@ impl ConvertForm {
             "--jpeg-quality".to_owned(),
             self.jpeg_quality.to_string(),
         ]);
+        // Every OCR flag implies `--ocr` in the CLI grammar. Emitting them
+        // unconditionally would make `ocr=false` impossible to encode, so all
+        // OCR arguments are emitted only while OCR is enabled.
         if self.ocr {
             args.push("--ocr".to_owned());
-        }
-        args.extend(["--ocr-lang".to_owned(), self.ocr_lang.clone()]);
-        args.extend(["--ocr-dpi".to_owned(), self.ocr_dpi.to_string()]);
-        if let Some(helper) = optional_convert_path(&self.ocr_helper) {
-            args.extend(["--ocr-helper".to_owned(), helper.display().to_string()]);
-        }
-        if let Some(tessdata) = optional_convert_path(&self.ocr_tessdata) {
-            args.extend(["--ocr-tessdata".to_owned(), tessdata.display().to_string()]);
+            args.extend(["--ocr-lang".to_owned(), self.ocr_lang.clone()]);
+            args.extend(["--ocr-dpi".to_owned(), self.ocr_dpi.to_string()]);
+            if let Some(helper) = optional_convert_path(&self.ocr_helper) {
+                args.extend(["--ocr-helper".to_owned(), helper.display().to_string()]);
+            }
+            if let Some(tessdata) = optional_convert_path(&self.ocr_tessdata) {
+                args.extend(["--ocr-tessdata".to_owned(), tessdata.display().to_string()]);
+            }
         }
         if let Some(out) = optional_convert_path(&self.out) {
             args.extend(["--out".to_owned(), out.display().to_string()]);
@@ -2015,24 +2018,31 @@ fn main() {{
         if std::fs::write(&input, text_pdf_bytes()).is_err() {
             return;
         }
-        let screen = ConversionScreen::new(spec());
-        let mut form = screen.convert_form().clone();
-        form.input = input.display().to_string();
-        form.format = "pdfa".to_owned();
-        form.pages = "1-3,5".to_owned();
-        form.pdfa_profile = "pdfa-1b".to_owned();
-        form.dpi = 144;
-        form.jpeg_quality = 70;
-        form.ocr = true;
-        form.ocr_lang = "eng".to_owned();
-        form.ocr_helper = dir.path().join("helper").display().to_string();
-        form.ocr_tessdata = dir.path().join("tessdata").display().to_string();
-        let Some((from_form, from_cli)) = super::convert_form_task_and_cli_task(&form) else {
-            return;
-        };
-        assert_eq!(from_form, from_cli);
-        assert_eq!(from_form.options.pages.as_str(), "1-3,5");
-        assert_eq!(from_form.options.pdfa_profile.as_str(), "pdfa-1b");
+        for ocr in [false, true] {
+            let screen = ConversionScreen::new(spec());
+            let mut form = screen.convert_form().clone();
+            form.input = input.display().to_string();
+            form.format = "pdfa".to_owned();
+            form.pages = "1-3,5".to_owned();
+            form.pdfa_profile = "pdfa-1b".to_owned();
+            form.dpi = 144;
+            form.jpeg_quality = 70;
+            form.ocr = ocr;
+            form.ocr_lang = "eng".to_owned();
+            if ocr {
+                // OCR helper flags imply --ocr in the CLI grammar, so they
+                // are only meaningful (and only emitted) when OCR is on.
+                form.ocr_helper = dir.path().join("helper").display().to_string();
+                form.ocr_tessdata = dir.path().join("tessdata").display().to_string();
+            }
+            let Some((from_form, from_cli)) = super::convert_form_task_and_cli_task(&form) else {
+                return;
+            };
+            assert_eq!(from_form, from_cli, "ocr={ocr}");
+            assert_eq!(from_form.options.ocr, ocr);
+            assert_eq!(from_form.options.pages.as_str(), "1-3,5");
+            assert_eq!(from_form.options.pdfa_profile.as_str(), "pdfa-1b");
+        }
     }
 
     #[test]

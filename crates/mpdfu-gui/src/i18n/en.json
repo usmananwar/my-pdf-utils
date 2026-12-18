@@ -1035,7 +1035,7 @@
   "convert.detail": "Wrote {output} (mode: {mode})",
   "convert.need_input": "Choose a source PDF first.",
   "convert.help_title": "Conversion limitations",
-  "convert.help_body": "Conversion is best-effort: complex columns, charts, equations, shapes and font substitution may lose fidelity. PDF/A output rasterizes pages and does not keep vector or tag structure; conformance is not claimed without an independent checker. OCR needs a local helper and language data. Everything stays offline.",
+  "convert.help_body": "Conversion is best-effort: complex columns, charts, equations, shapes and font substitution may lose fidelity. Simple-font WinAnsi text (accented Latin, dashes, curly quotes, euro) is preserved. PDF/A output rasterizes pages and does not keep vector or tag structure or reliable searchability; conformance is checker-verified on the bundled corpus, not certified, and is not claimed without a checker result. OCR needs a local helper and language data. Everything stays offline.",
   "a11y.convert_form": "PDF conversion settings",
   "a11y.convert_progress": "Conversion progress",
   "editing.mode.edit": "Edit",
