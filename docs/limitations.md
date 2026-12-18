@@ -4,7 +4,7 @@ This build is a **pre-1.0 technical preview**. It is useful and honest about
 what it does, but it is not a v1.0 feature-complete release. This page lists
 the known limits; each feature guide has the details.
 
-## Not implemented or unsupported
+## Unsupported or constrained
 
 | Area | Status |
 | --- | --- |

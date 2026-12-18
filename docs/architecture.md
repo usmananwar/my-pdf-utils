@@ -61,9 +61,9 @@ except the shared files listed under "Parallel work" below.
 
 Unimplemented operations return `mpdfu_runtime::MpdfuError::NotImplemented`
 (see `crates/mpdfu-runtime/src/error.rs`) instead of panicking, so frontends
-show a clear "not implemented yet" message. In this build the `convert` verb is
-the remaining registered stub; see [limitations.md](limitations.md) for the
-honest feature status.
+show a clear "not implemented yet" message. Every registered verb is
+implemented in this build; see [limitations.md](limitations.md) for the honest
+feature limits.
 
 ## Registration seams (adding a verb or a screen)
 
