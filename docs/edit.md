@@ -67,7 +67,9 @@ hit testing; it is not a substitute for exact font metrics.
 - Text is written with `WinAnsi` escaping. Characters outside that repertoire
   are rejected without changing the document; non-ASCII text also requires a
   verified WinAnsi mapping on the selected font. Non-Latin scripts therefore
-  are not supported by this editor.
+  are not supported by this editor. Moving, resizing, or deleting a run keeps
+  its original encoded content bytes; only an intentional text replacement
+  writes a new WinAnsi string.
 - Restyling a text block keeps its position and replaces its font/size/colour
   operands. A block that combines several text-showing operators is treated as
   one run: editing its text collapses it to the first operator, which is
