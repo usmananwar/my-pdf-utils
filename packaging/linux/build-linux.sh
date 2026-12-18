@@ -161,13 +161,12 @@ common_fpm=(
     --maintainer "my-pdf-utils contributors"
     --url "https://github.com/usmananwar/my-pdf-utils"
     --description "Offline PDF utility suite: CLI mpdfu and desktop GUI, bundled OCR helper and English data, reader, batch and security tools."
-    usr
 )
 fpm "${common_fpm[@]}" -t deb -a amd64 \
     --deb-no-default-config-files \
-    -p "$dist/my-pdf-utils_${version}_amd64.deb"
+    -p "$dist/my-pdf-utils_${version}_amd64.deb" usr
 fpm "${common_fpm[@]}" -t rpm -a x86_64 \
-    -p "$dist/my-pdf-utils-${version}-1.x86_64.rpm"
+    -p "$dist/my-pdf-utils-${version}-1.x86_64.rpm" usr
 
 cp "$stage/sbom/spdx-inventory.json" "$dist/spdx-inventory.json"
 cp "$stage/licenses/THIRD-PARTY-NOTICES.md" "$dist/THIRD-PARTY-NOTICES.md"
