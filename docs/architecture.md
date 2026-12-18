@@ -3,8 +3,9 @@
 `my-pdf-utils` is an offline, local-first PDF utility suite written in Rust.
 It ships two frontends — a scriptable CLI (`mpdfu`) and a desktop GUI
 (`my-pdf-utils`) — over one shared document engine and a set of feature
-domains. Everything in this document describes the bootstrap layout; the
-crates are stubs/interfaces until the feature work lands in their own crates.
+domains. This document describes the workspace layout; feature domains are
+implemented as their work lands, and a verb that is not implemented yet
+reports a clear "not implemented yet" error instead of failing silently.
 
 ## Layering and dependency direction
 
@@ -58,10 +59,11 @@ except the shared files listed under "Parallel work" below.
 | `mpdfu-cli` | `crates/mpdfu-cli` | library + binary `mpdfu` | CLI frontend: aggregates domain commands, `--help`/`--version`, dispatch | all layers below |
 | `mpdfu-gui` | `crates/mpdfu-gui` | library + binary `my-pdf-utils` | GUI frontend: aggregates domain screens, shell window, headless smoke path | all layers below |
 
-All current code is a stub: no PDF behaviour is implemented anywhere.
-Stub operations return `mpdfu_runtime::MpdfuError::NotImplemented` (see
-`crates/mpdfu-runtime/src/error.rs`) instead of panicking, so frontends can
-show a clear "not implemented yet" message.
+Unimplemented operations return `mpdfu_runtime::MpdfuError::NotImplemented`
+(see `crates/mpdfu-runtime/src/error.rs`) instead of panicking, so frontends
+show a clear "not implemented yet" message. In this build the `convert` verb is
+the remaining registered stub; see [limitations.md](limitations.md) for the
+honest feature status.
 
 ## Registration seams (adding a verb or a screen)
 

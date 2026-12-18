@@ -261,9 +261,11 @@ or missing licenses fail the audit. `--self-test` injects bad entries and must
 reject them.
 
 Notices completeness checks both license files and every workspace package's
-declared license. Verifying that distributed packages actually contain the
-notice files is PENDING the packaging feature. `cargo deny check` in CI remains
-the authoritative advisory/ban/source gate.
+declared license. Distributed package contents (both notice files, generated
+third-party notices, OCR helper/data, SBOM and offline docs) are verified by
+`tools/release/audit_package.py` in every release build; see
+[release.md](release.md) and [packaging/README.md](../packaging/README.md).
+`cargo deny check` in CI remains the authoritative advisory/ban/source gate.
 
 ## Feature issue → verification map
 
@@ -287,7 +289,7 @@ a harness hook is waiting.
 | #19 | Signature verification | Structural dummy signature objects generated (no key material); `--verify-command` matrix PENDING until `verify` exists |
 | #20 | OCR | `ocr`/`langpack` covered by CLI grammar/help, JSON schemas, real-helper pipeline tests and the committed word-recall gate; see [docs/ocr.md](ocr.md) |
 | #21 | This toolkit | All harnesses in this document |
-| #22 | Batch / packaging | Batch cadence benchmark and package notice inspection PENDING until those capabilities land |
+| #22 | Batch / packaging | Batch cadence benchmark; package content/install/offline smokes run in the release workflow ([release.md](release.md)) |
 | #23 | Platform polish | Manual platform matrix in the release checklist |
 | #24 | Session / settings | Session-restore benchmark PENDING until persistence lands |
 
@@ -304,7 +306,8 @@ a harness hook is waiting.
 ## Known pending items
 
 - CBR truth data, conversion outputs, batch cadence, first-page render,
-  cancel/UI-stall, session restore and package-content notice verification.
+  cancel/UI-stall and session restore. Package-content notice verification is
+  now automated in the release workflow (`tools/release/audit_package.py`).
   OCR accuracy is no longer pending: the clean English word-recall gate runs
   locally with a real helper (see `tools/verify/ocr/`).
 - Exit codes 1/7/8/9 in the black-box suite (covered by Rust dispatch tests).
