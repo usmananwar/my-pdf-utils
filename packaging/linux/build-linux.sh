@@ -100,8 +100,8 @@ populate_root() {
         "$root/usr/share/applications/my-pdf-utils.desktop"
     install -m 0644 packaging/linux/my-pdf-utils.svg \
         "$root/usr/share/icons/hicolor/scalable/apps/my-pdf-utils.svg"
-    install -m 0644 packaging/linux/my-pdf-utils.appdata.xml \
-        "$root/usr/share/metainfo/my-pdf-utils.appdata.xml"
+    install -m 0644 packaging/linux/io.github.usmananwar.my_pdf_utils.metainfo.xml \
+        "$root/usr/share/metainfo/io.github.usmananwar.my_pdf_utils.metainfo.xml"
     cp -a tools/print/cups "$root/usr/share/my-pdf-utils/print/"
     python tools/release/stage_common.py \
         --root "$root" --prefix "usr/share/doc/my-pdf-utils/" \

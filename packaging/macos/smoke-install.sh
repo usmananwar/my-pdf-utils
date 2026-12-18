@@ -72,7 +72,7 @@ if not data.get("ok") or words <= 0:
 print(f"PASS: OCR recognized {words} words")
 PY
 
-sh "$app/Resources/print/cups/install.sh" --dry-run >/dev/null
+MPDFU_PRINTER_BIN="$app/MacOS/mpdfu-printer" sh "$app/Resources/print/cups/install.sh" --dry-run >/dev/null
 pass "CUPS printer install dry-run"
 
 rm -rf "$work/my-pdf-utils.app"
