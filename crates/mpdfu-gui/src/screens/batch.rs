@@ -512,11 +512,12 @@ impl BatchScreen {
                         TextId::BATCH_INPUT_PATH,
                         &[("index", &(index + 1).to_string())],
                     );
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.form.inputs[index])
-                            .hint_text(label)
+                            .hint_text(label.clone())
                             .desired_width(360.0),
                     );
+                    crate::a11y::name_text(&response, &label);
                     if ui.button(t(TextId::BATCH_MOVE_UP)).clicked() {
                         move_up = Some(index);
                     }
@@ -595,17 +596,19 @@ impl BatchScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::BATCH_OUTPUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.out_dir)
                         .hint_text(t(TextId::BATCH_OUTPUT_DIR_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::BATCH_OUTPUT_DIR));
                 ui.end_row();
                 ui.label(t(TextId::BATCH_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.password)
                         .password(true)
                         .hint_text(t(TextId::BATCH_PASSWORD)),
                 );
+                crate::a11y::name_text(&response, t(TextId::BATCH_PASSWORD));
                 ui.end_row();
                 ui.label(t(TextId::BATCH_REPORT_PATH));
                 ui.add(egui::TextEdit::singleline(&mut self.form.report_path));
@@ -818,6 +821,10 @@ impl BatchScreen {
 #[cfg(test)]
 mod tests {
     use super::{BATCH_OPERATIONS, BatchForm, BatchScreen, SharedState, report_was_saved};
+    use crate::a11y::test_support::{
+        assert_named_role, assert_reached, assert_toggled, render_frames,
+    };
+    use crate::i18n::{TextId, t, t_args};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -862,6 +869,79 @@ mod tests {
                 ExecutorOutcome::failed("could not stage output", Some(9))
             }
         })
+    }
+
+    /// The batch workspace exposes its queue controls, toggles, operation
+    /// selector and Run action with bundle names and AccessKit states, and Tab
+    /// reaches the primary action.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts names, roles, states and focus for the batch workspace"
+    )]
+    fn batch_controls_expose_names_roles_states_and_focus() {
+        let mut screen = screen();
+        screen.form.add_input("document.pdf".to_owned());
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let snapshot = render_frames(140, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: None,
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+
+        assert_ne!(t(TextId::BATCH_RUN), TextId::BATCH_RUN.key());
+        let button = egui::accesskit::Role::Button;
+        for id in [
+            TextId::BATCH_ADD_INPUT,
+            TextId::BATCH_ADD_ARG,
+            TextId::BATCH_REMOVE_INPUT,
+            TextId::BATCH_MOVE_UP,
+            TextId::BATCH_MOVE_DOWN,
+            TextId::BATCH_RUN,
+            TextId::BATCH_CANCEL,
+        ] {
+            assert_named_role(&snapshot, t(id), button);
+        }
+        assert_named_role(
+            &snapshot,
+            &t_args(TextId::BATCH_INPUT_PATH, &[("index", "1")]),
+            egui::accesskit::Role::TextInput,
+        );
+        assert_named_role(
+            &snapshot,
+            t(TextId::BATCH_OUTPUT_DIR),
+            egui::accesskit::Role::TextInput,
+        );
+        assert_named_role(
+            &snapshot,
+            t(TextId::BATCH_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
+        let unchecked = egui::accesskit::Toggled::False;
+        for id in [
+            TextId::BATCH_OVERWRITE,
+            TextId::BATCH_DRY_RUN,
+            TextId::BATCH_STOP_ON_ERROR,
+        ] {
+            assert_toggled(&snapshot, t(id), unchecked);
+        }
+        assert!(
+            snapshot.has_text(t(TextId::BATCH_OPERATION))
+                && snapshot.has_text(t(TextId::BATCH_ARGUMENTS)),
+            "the operation and argument groups must be exposed; nodes: {:?}",
+            snapshot.labels()
+        );
+        assert_reached(&snapshot, t(TextId::BATCH_RUN));
+        assert!(
+            snapshot.reached().len() >= 5,
+            "Tab must cross many controls; focused: {:?}",
+            snapshot.focused
+        );
     }
 
     #[test]

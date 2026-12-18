@@ -208,10 +208,11 @@ impl PagesScreen {
         for index in 0..count {
             ui.push_id(index, |ui| {
                 ui.horizontal(|ui| {
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.form.inputs[index].path)
                             .hint_text(t(TextId::PAGES_INPUT_PATH)),
                     );
+                    crate::a11y::name_text(&response, t(TextId::PAGES_INPUT_PATH));
                     if per_input_pages {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.inputs[index].pages)
@@ -479,17 +480,21 @@ impl PagesScreen {
             .show(ui, |ui| {
                 if self.form.tool != PageTool::Rotate {
                     ui.label(t(TextId::PAGES_OUT_STEM));
-                    ui.add(egui::TextEdit::singleline(&mut self.form.output_stem));
+                    let response = ui.add(egui::TextEdit::singleline(&mut self.form.output_stem));
+                    crate::a11y::name_text(&response, t(TextId::PAGES_OUT_STEM));
                     ui.end_row();
                 }
                 ui.label(t(TextId::PAGES_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.out_dir)
                         .hint_text(t(TextId::PAGES_OUT_DIR_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::PAGES_OUT_DIR));
                 ui.end_row();
                 ui.label(t(TextId::PAGES_PASSWORD));
-                ui.add(egui::TextEdit::singleline(&mut self.form.password).password(true));
+                let response =
+                    ui.add(egui::TextEdit::singleline(&mut self.form.password).password(true));
+                crate::a11y::name_text(&response, t(TextId::PAGES_PASSWORD));
                 ui.end_row();
             });
         ui.checkbox(&mut self.form.overwrite, t(TextId::PAGES_OVERWRITE));
@@ -636,6 +641,10 @@ impl PagesScreen {
 #[cfg(test)]
 mod tests {
     use super::PagesScreen;
+    use crate::a11y::test_support::{
+        assert_named_role, assert_reached, assert_toggled, render_frames,
+    };
+    use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
     use eframe::egui;
@@ -730,6 +739,81 @@ mod tests {
             screen.form_mut().tool = tool;
             render(&mut screen);
         }
+    }
+
+    /// Headless AccessKit conformance for the whole pages hub: every tool
+    /// selector, action button and toggle exposes a bundle name/role/state and
+    /// Tab reaches the primary controls. Removing a label breaks this test.
+    #[test]
+    // i18n-exempt: clippy allow reason, not UI copy.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression asserts names, roles, states and focus for the pages hub"
+    )]
+    fn pages_controls_expose_names_roles_states_and_focus() {
+        let mut screen = screen();
+        screen.form_mut().inputs.push(FormInput::default());
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let snapshot = render_frames(120, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: None,
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+
+        // The names must come from the bundle, not inline literals.
+        assert_ne!(t(TextId::PAGES_RUN), TextId::PAGES_RUN.key());
+        assert_ne!(t(TextId::PAGES_ADD_INPUT), TextId::PAGES_ADD_INPUT.key());
+        let button = egui::accesskit::Role::Button;
+        for tool in PageTool::ALL {
+            assert_named_role(&snapshot, super::tool_label(tool), button);
+        }
+        for label in [
+            t(TextId::PAGES_RUN),
+            t(TextId::PAGES_ADD_INPUT),
+            t(TextId::PAGES_REMOVE_INPUT),
+            t(TextId::PAGES_MOVE_UP),
+            t(TextId::PAGES_MOVE_DOWN),
+        ] {
+            assert_named_role(&snapshot, label, button);
+        }
+        // Primary text fields now carry programmatic names (previously only
+        // their value/placeholder was published, so empty fields were nameless).
+        for id in [
+            TextId::PAGES_INPUT_PATH,
+            TextId::PAGES_OUT_STEM,
+            TextId::PAGES_OUT_DIR,
+        ] {
+            assert_named_role(&snapshot, t(id), egui::accesskit::Role::TextInput);
+        }
+        assert_named_role(
+            &snapshot,
+            t(TextId::PAGES_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
+        let unchecked = egui::accesskit::Toggled::False;
+        assert_toggled(&snapshot, t(TextId::PAGES_OVERWRITE), unchecked);
+        assert_toggled(&snapshot, t(TextId::PAGES_DRY_RUN), unchecked);
+        assert!(
+            snapshot.has_text(t(TextId::PAGES_INPUTS)),
+            "the input-list heading must be exposed; labels: {:?}",
+            snapshot.labels()
+        );
+        assert_reached(&snapshot, super::tool_label(PageTool::Merge));
+        assert_reached(&snapshot, t(TextId::PAGES_RUN));
+        assert!(
+            snapshot.reached().len() >= 5,
+            "Tab must cross many controls; focused: {:?}",
+            snapshot.focused
+        );
+        assert!(
+            snapshot.interactive_roles().len() >= 3,
+            "expected several interactive roles; got {:?}",
+            snapshot.interactive_roles()
+        );
     }
 
     #[test]
