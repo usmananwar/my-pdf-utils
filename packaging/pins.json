@@ -1,0 +1,34 @@
+{
+  "comment": "Build-time pins for bundled third-party assets. Nothing here is downloaded at install or run time. Update a pin only together with packaging/README.md and a fresh SHA-256.",
+  "tessdata": {
+    "project": "tessdata_fast",
+    "release": "4.1.0",
+    "license": "Apache-2.0",
+    "files": {
+      "eng.traineddata": {
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+        "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+      },
+      "osd.traineddata": {
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/osd.traineddata",
+        "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+      }
+    }
+  },
+  "tesseract": {
+    "version": "5.4.0",
+    "license": "Apache-2.0",
+    "windows": {
+      "url": "https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.4.0.20240606.exe",
+      "sha256": "c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9",
+      "notes": "Official community Windows build referenced by tools/ocr/README.md; unpacked at build time with 7-Zip (no system install)."
+    }
+  },
+  "appimagetool": {
+    "version": "13",
+    "url": "https://github.com/AppImage/AppImageKit/releases/download/13/obsolete-appimagetool-x86_64.AppImage",
+    "sha256": "df3baf5ca5facbecfc2f3fa6713c29ab9cefa8fd8c1eac5d283b79cab33e4acb",
+    "license": "MIT",
+    "notes": "Build-time tool only, never shipped inside the AppImage."
+  }
+}

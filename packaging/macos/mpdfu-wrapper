@@ -1,0 +1,21 @@
+#!/bin/sh
+# CLI launcher inside my-pdf-utils.app. Symlink it onto PATH, for example:
+#   sudo ln -sf /Applications/my-pdf-utils.app/Contents/MacOS/mpdfu /usr/local/bin/mpdfu
+# No network access, no update checks.
+set -eu
+case "$0" in
+    */*) self="$0" ;;
+    *) self="$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")" ;;
+esac
+while [ -L "$self" ]; do
+    link="$(readlink "$self")"
+    case "$link" in
+        /*) self="$link" ;;
+        *) self="$(dirname "$self")/$link" ;;
+    esac
+done
+here="$(cd "$(dirname "$self")" && pwd)"
+resources="$(cd "$here/../Resources" && pwd)"
+export MPDFU_TESSERACT="${MPDFU_TESSERACT:-$resources/ocr/tesseract}"
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$resources/ocr/tessdata}"
+exec "$here/mpdfu-bin" "$@"

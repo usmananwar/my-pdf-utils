@@ -4,7 +4,34 @@
 
 ## Status
 
-The Rust workspace is bootstrapped: crate boundaries, registration seams, CI, and dependency policy are in place. The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), the security domain implements AES-256 encryption, permission management, and offline PAdES signing with certificate management and verification, the batch domain runs one non-interactive operation over many documents with local reports, cancellation, and atomic outputs, the reader domain views PDF, ePub, CBZ, and CBR comic documents offline with navigation, search, links, thumbnails, printing, and session restore (CBR through a separate bsdtar/libarchive helper), while the remaining feature domains are still stubs that report "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/reader.md](docs/reader.md) for the reader guide and its honest format limits, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide, [docs/edit.md](docs/edit.md) for the in-place editing workspace (objects, fonts, page geometry, undo/redo, and save semantics), [docs/compress.md](docs/compress.md) and [docs/redact.md](docs/redact.md) for the compression profiles and true-redaction security model, [docs/annotations.md](docs/annotations.md) for the standard annotation tools, inventory, and whiteout semantics, [docs/encryption.md](docs/encryption.md) for the encryption and permissions guide, and [docs/signing.md](docs/signing.md) for the certificate, signing, and verification guide, [docs/batch.md](docs/batch.md) for the CLI/GUI batch queue, argument templates, reports, and fault-safety rules, and [docs/ocr.md](docs/ocr.md) for offline OCR, searchable PDFs, local language packs, deskew, and the word-recall gate, and [docs/create.md](docs/create.md) for image-to-PDF and scanner creation with optional OCR, including the manual hardware checklist in [tools/create/README.md](tools/create/README.md).
+**Technical preview (0.1.0).** The Rust workspace is packaged for Windows, macOS
+and Linux: offline installers bundle the GUI (`my-pdf-utils`), the CLI
+(`mpdfu`), the print helper, an open-source OCR helper with English data,
+virtual-printer assets, documentation, license texts, third-party notices and an
+SBOM. This is not v1.0 feature parity yet: the PDF conversion suite (`convert`)
+is still a stub, scanner/printer hardware validation is manual, and code
+signing is not enabled. See [docs/limitations.md](docs/limitations.md).
+
+The page-tools, forms, and editing domains have working implementations (page operations, interactive form tools, visual PDF comparison, and the Insert tools), the security domain implements AES-256 encryption, permission management, and offline PAdES signing with certificate management and verification, the batch domain runs one non-interactive operation over many documents with local reports, cancellation, and atomic outputs, the reader domain views PDF, ePub, CBZ, and CBR comic documents offline with navigation, search, links, thumbnails, printing, and session restore (CBR through a separate bsdtar/libarchive helper), and the conversion suite's `convert` verb remains a stub that reports "not implemented yet" instead of failing. See [docs/architecture.md](docs/architecture.md) for the crate map, dependency direction, and how feature domains plug into the CLI and GUI, [docs/reader.md](docs/reader.md) for the reader guide and its honest format limits, [docs/forms.md](docs/forms.md) for the interactive form guide, [docs/compare.md](docs/compare.md) for the visual PDF comparison guide, [docs/insert.md](docs/insert.md) for the watermark/header-footer/page-number/content-insertion/flatten guide, [docs/edit.md](docs/edit.md) for the in-place editing workspace (objects, fonts, page geometry, undo/redo, and save semantics), [docs/compress.md](docs/compress.md) and [docs/redact.md](docs/redact.md) for the compression profiles and true-redaction security model, [docs/annotations.md](docs/annotations.md) for the standard annotation tools, inventory, and whiteout semantics, [docs/encryption.md](docs/encryption.md) for the encryption and permissions guide, and [docs/signing.md](docs/signing.md) for the certificate, signing, and verification guide, [docs/batch.md](docs/batch.md) for the CLI/GUI batch queue, argument templates, reports, and fault-safety rules, and [docs/ocr.md](docs/ocr.md) for offline OCR, searchable PDFs, local language packs, deskew, and the word-recall gate, and [docs/create.md](docs/create.md) for image-to-PDF and scanner creation with optional OCR, including the manual hardware checklist in [tools/create/README.md](tools/create/README.md).
+
+## Documentation
+
+Start at [docs/index.md](docs/index.md): [install/uninstall/upgrade](docs/install.md),
+[user guide](docs/user-guide.md), [CLI reference](docs/cli.md),
+[limitations](docs/limitations.md), [privacy/offline statement](docs/privacy.md),
+[accessibility](docs/accessibility.md), [supported platforms](docs/platforms.md),
+[manual updates](docs/updating.md), [printing/scanning](docs/printing-scanning.md),
+and the [release process](docs/release.md).
+
+## Contributing and security
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) - setup, tests, branch workflow, DCO
+  sign-off and the inbound MIT OR Apache-2.0 dual-license policy.
+- [SECURITY.md](SECURITY.md) - private vulnerability reporting via GitHub
+  advisories.
+- [CHANGELOG.md](CHANGELOG.md) - release history.
+- [packaging/README.md](packaging/README.md) - installer assets, pinned OCR
+  helper/data and reproducible release builds.
 
 ## Workspace overview
 
