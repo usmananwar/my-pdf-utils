@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="my-pdf-utils icon">
+  <rect width="256" height="256" rx="48" fill="#1f2937"/>
+  <path d="M64 32h88l48 48v144H64z" fill="#f8fafc"/>
+  <path d="M152 32v48h48" fill="#cbd5e1"/>
+  <rect x="88" y="112" width="88" height="12" rx="6" fill="#334155"/>
+  <rect x="88" y="140" width="88" height="12" rx="6" fill="#334155"/>
+  <rect x="88" y="168" width="56" height="12" rx="6" fill="#334155"/>
+  <circle cx="172" cy="188" r="26" fill="#b91c1c"/>
+  <path d="M160 202l12-30 12 30h-8l-2-6h-8l-2 6z" fill="#ffffff"/>
+</svg>

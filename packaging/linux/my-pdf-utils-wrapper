@@ -1,0 +1,25 @@
+#!/bin/sh
+# GUI launcher installed as /usr/bin/my-pdf-utils (and used by the desktop
+# entry). Points the product at the bundled OCR helper/data and libraries. No
+# network access, no update checks.
+set -eu
+
+case "$0" in
+    */*) self="$0" ;;
+    *) self="$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")" ;;
+esac
+while [ -L "$self" ]; do
+    link="$(readlink "$self")"
+    case "$link" in
+        /*) self="$link" ;;
+        *) self="$(dirname "$self")/$link" ;;
+    esac
+done
+bindir="$(cd "$(dirname "$self")" && pwd)"
+root="$(cd "$bindir/../lib/my-pdf-utils" && pwd)"
+
+export MPDFU_TESSERACT="${MPDFU_TESSERACT:-$root/ocr/tesseract}"
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$root/ocr/tessdata}"
+export LD_LIBRARY_PATH="$root/ocr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+exec "$root/bin/my-pdf-utils" "$@"

@@ -1,0 +1,23 @@
+#!/bin/sh
+# AppImage entry point. Dispatches to the GUI by default and to the CLI with
+# `--cli` (or when invoked through a symlink named `mpdfu`). It only points the
+# product at its bundled OCR helper/data and private libraries; it performs no
+# network access and never updates anything.
+set -eu
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$here/usr/lib/my-pdf-utils"
+
+export MPDFU_TESSERACT="${MPDFU_TESSERACT:-$root/ocr/tesseract}"
+export TESSDATA_PREFIX="${TESSDATA_PREFIX:-$root/ocr/tessdata}"
+export LD_LIBRARY_PATH="$root/ocr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+name="$(basename "$0")"
+if [ "$name" = "mpdfu" ]; then
+    exec "$root/bin/mpdfu" "$@"
+fi
+if [ "${1:-}" = "--cli" ]; then
+    shift
+    exec "$root/bin/mpdfu" "$@"
+fi
+exec "$root/bin/my-pdf-utils" "$@"

@@ -1,0 +1,287 @@
+name: Release
+
+# Builds the offline installers from a tag (v<version>) or on demand, and
+# attaches them to a draft prerelease. Every build-time download is pinned in
+# packaging/pins.json; nothing is downloaded at install or run time.
+#
+# Validation mechanism: push a tag that points at a commit containing this
+# workflow (usman_develop). A test tag can be deleted afterwards together with
+# its draft release; see docs/release.md.
+#
+# workflow_dispatch only becomes available once this file is on the default
+# branch; a tag push works as soon as the tagged commit contains the file.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  resolve:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+      epoch: ${{ steps.version.outputs.epoch }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read version from tag or workspace
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          epoch="$(git log -1 --format=%ct)"
+          cargo_version="$(python -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+          else
+            version="$cargo_version"
+            tag="v${version}"
+          fi
+          if [[ "$version" != "$cargo_version" ]]; then
+            echo "tag version '$version' does not match workspace Cargo version '$cargo_version'." >&2
+            echo "Bump Cargo.toml (and every workspace crate uses it) before tagging." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$version tag=$tag commit=$commit"
+
+  reproducibility:
+    name: Reproducible CLI rebuild (Linux)
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup override set "$channel"
+          cargo --version
+          rustc --version
+      - name: Build the CLI twice and compare
+        shell: bash
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.epoch }}
+        run: |
+          set -euo pipefail
+          export CARGO_INCREMENTAL=0
+          cargo build --locked --release -p mpdfu-cli --target-dir target-repro-a
+          cargo build --locked --release -p mpdfu-cli --target-dir target-repro-b
+          a="$(sha256sum target-repro-a/release/mpdfu | cut -d' ' -f1)"
+          b="$(sha256sum target-repro-b/release/mpdfu | cut -d' ' -f1)"
+          echo "build A sha256 $a"
+          echo "build B sha256 $b"
+          if [ "$a" != "$b" ]; then
+            echo "::error::independent rebuild produced a different binary; see docs/release.md for the variance policy"
+            cmp -l target-repro-a/release/mpdfu target-repro-b/release/mpdfu | head -n 20 || true
+            exit 1
+          fi
+          echo "PASS: independent rebuild is byte-identical ($a)"
+
+  linux:
+    name: Linux AppImage, deb, rpm
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      MPDFU_VERSION: ${{ needs.resolve.outputs.version }}
+      MPDFU_TAG: ${{ needs.resolve.outputs.tag }}
+      MPDFU_COMMIT: ${{ needs.resolve.outputs.commit }}
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.epoch }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libx11-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd \
+            rpm squashfs-tools librsvg2-bin ruby ruby-dev
+          sudo gem install fpm --no-document
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup override set "$channel"
+          cargo --version
+          rustc --version
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
+      - name: Build and audit Linux packages
+        run: packaging/linux/build-linux.sh
+      - name: Install/uninstall/offline smoke
+        run: packaging/linux/smoke-install.sh build/release-linux/dist "${{ needs.resolve.outputs.version }}"
+      - name: Check documentation links
+        run: python tools/verify/docs_links.py
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: build/release-linux/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows installer
+    needs: resolve
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      MPDFU_VERSION: ${{ needs.resolve.outputs.version }}
+      MPDFU_TAG: ${{ needs.resolve.outputs.tag }}
+      MPDFU_COMMIT: ${{ needs.resolve.outputs.commit }}
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.epoch }}
+      # Self-contained Windows executables: no VC++ redistributable needed
+      # (the UCRT itself ships with Windows 10+).
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Inno Setup and 7-Zip
+        shell: pwsh
+        run: choco install innosetup 7zip -y --no-progress
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup override set "$channel"
+          cargo --version
+          rustc --version
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --locked --release -p mpdfu-cli -p mpdfu-gui -p mpdfu-conversion
+      - name: Build and audit Windows packages
+        shell: pwsh
+        run: packaging/windows/build-windows.ps1
+      - name: Install/uninstall/offline smoke
+        shell: pwsh
+        run: packaging/windows/smoke-install.ps1 -Dist build/release-windows/dist -Version "$env:MPDFU_VERSION"
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: build/release-windows/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS universal DMG
+    needs: resolve
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      MPDFU_VERSION: ${{ needs.resolve.outputs.version }}
+      MPDFU_TAG: ${{ needs.resolve.outputs.tag }}
+      MPDFU_COMMIT: ${{ needs.resolve.outputs.commit }}
+      SOURCE_DATE_EPOCH: ${{ needs.resolve.outputs.epoch }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install OCR helper and dylib tooling
+        run: brew install tesseract dylibbundler
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install --profile minimal --no-self-update "$channel"
+          rustup override set "$channel"
+          cargo --version
+          rustc --version
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Build universal app and DMG
+        run: packaging/macos/build-dmg.sh
+      - name: Mount/launch/offline smoke
+        run: packaging/macos/smoke-install.sh build/release-macos/dist/my-pdf-utils-"${{ needs.resolve.outputs.version }}"-macos-universal.dmg "${{ needs.resolve.outputs.version }}"
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: build/release-macos/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Draft prerelease
+    needs: [resolve, linux, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Regenerate checksums over merged artifacts
+        run: python tools/release/generate_checksums.py --dir dist
+      - name: Render release notes
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+          EPOCH: ${{ needs.resolve.outputs.epoch }}
+        run: |
+          python tools/release/make_release_notes.py \
+            --version "$VERSION" --tag "$TAG" --commit "$COMMIT" \
+            --checksums dist/SHA256SUMS \
+            --sbom dist/spdx-inventory.json \
+            --date "$(date -u -d "@$EPOCH" +%Y-%m-%d)" \
+            --out dist/RELEASE-NOTES.md
+      - name: Create or update the draft prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file dist/RELEASE-NOTES.md --draft --prerelease
+          else
+            gh release create "$TAG" --verify-tag --draft --prerelease \
+              --title "my-pdf-utils $VERSION (technical preview)" \
+              --notes-file dist/RELEASE-NOTES.md dist/*
+          fi
+          gh release view "$TAG" --json isDraft,isPrerelease,url
