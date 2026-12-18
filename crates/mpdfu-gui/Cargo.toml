@@ -26,6 +26,7 @@ mpdfu-ocr.workspace = true
 mpdfu-forms.workspace = true
 mpdfu-security.workspace = true
 mpdfu-batch.workspace = true
+mpdfu-reader.workspace = true
 eframe.workspace = true
 # Pinned, permissive, Rust-1.88-compatible crates added by this crate only:
 # - serde/serde_json: the runtime already persists its state as JSON; the GUI

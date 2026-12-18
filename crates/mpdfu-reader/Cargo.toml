@@ -1,0 +1,32 @@
+[package]
+name = "mpdfu-reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Reader domain: PDF, ePub, and comic viewing models, search, navigation, and print handoff"
+
+[lints]
+workspace = true
+
+[dependencies]
+mpdfu-runtime.workspace = true
+mpdfu-engine.workspace = true
+# Serializable reader session state and settings (MIT/Apache-2.0).
+serde = { version = "=1.0.220", features = ["derive"] }
+serde_json = "=1.0.157"
+# XML parsing for the ePub container, package document, TOC, and chapters
+# (MIT; already in the workspace lock through the signing domain).
+quick-xml = "=0.41.0"
+# Deflate decoding for ZIP-based ePub and CBZ containers (MIT/Apache-2.0;
+# the same version the rest of the workspace already locks). The ZIP
+# container itself is parsed by the reader with explicit size limits.
+flate2 = "=1.1.11"
+
+[dev-dependencies]
+tempfile = "=3.14.0"
+# Generated PDF fixtures only (MIT; the same pin the other domains use).
+lopdf = { version = "=0.42.0", default-features = false }

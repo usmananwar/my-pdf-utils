@@ -322,12 +322,17 @@ impl Shell {
         let host = &mut self.host;
         let workspace = &mut self.workspace;
         let actions = &mut self.actions;
+        let saved_session = self.settings.settings().reader_session.clone();
+        let mut session_update: Option<String> = None;
         egui::CentralPanel::default().show(ctx, |ui| match view {
             MainView::Home => {
                 views::home::show_home(ui, recent, crate::DOMAINS, actions);
             }
             MainView::Screen(id) => {
                 if let Some(screen) = host.screen_mut(registry, &id) {
+                    if let Some(saved) = saved_session.as_deref() {
+                        screen.restore_session(saved);
+                    }
                     let active_document =
                         workspace.tabs().active_tab().map(DocumentSummary::from_tab);
                     let mut screen_ctx = ScreenContext {
@@ -336,6 +341,7 @@ impl Shell {
                         actions,
                     };
                     screen.render(ui, &mut screen_ctx);
+                    session_update = screen.take_session_update();
                 } else {
                     ui.label(t(TextId::SCREEN_NOT_IMPLEMENTED));
                 }
@@ -362,6 +368,12 @@ impl Shell {
                 }
             }
         });
+        if let Some(json) = session_update {
+            self.settings.settings_mut().reader_session = Some(json);
+            if let Err(error) = self.settings.save() {
+                self.push_error(&error, t(TextId::OPERATION_SAVE_SETTINGS));
+            }
+        }
     }
 
     fn render_palette(&mut self, ctx: &egui::Context) {
@@ -494,6 +506,12 @@ impl Shell {
         if paths.is_empty() {
             return;
         }
+        // Opening a file normally switches to the document view. The reader
+        // screen is a workspace over tabs, so stay on it when it is active.
+        let reader_active = matches!(
+            self.workspace.view(),
+            MainView::Screen(id) if id == "reader"
+        );
         let (expanded, list_errors) = expand_file_lists(paths);
         let had_list_errors = !list_errors.is_empty();
         for error in list_errors {
@@ -536,6 +554,9 @@ impl Shell {
                 ));
             }
             self.push_info(TextId::FILES_SKIPPED_TITLE, lines.join("\n"));
+        }
+        if reader_active {
+            self.workspace.show_screen("reader");
         }
     }
 
@@ -754,7 +775,33 @@ impl Shell {
                 self.jobs.clear_finished();
                 self.reported_failures.clear();
             }
+            Action::OpenExternalUrl(url) => self.open_external(&url),
+            Action::UpdateTabView {
+                id,
+                page,
+                zoom_percent,
+            } => {
+                if let Some(page) = page {
+                    self.workspace.tabs_mut().set_page(id, page);
+                }
+                if let Some(percent) = zoom_percent {
+                    self.workspace
+                        .tabs_mut()
+                        .set_zoom(id, f32::from(percent) / 100.0);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Hand a validated address to the OS browser; the product itself never
+    /// fetches it.
+    fn open_external(&mut self, url: &str) {
+        let platform = mpdfu_reader::Platform::current();
+        let outcome = mpdfu_reader::platform::open_external(platform, url)
+            .and_then(|command| command.spawn().map(|_| ()));
+        if let Err(error) = outcome {
+            self.push_error(&error, t(TextId::READER_LINK_OPEN));
         }
     }
 
