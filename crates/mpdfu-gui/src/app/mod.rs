@@ -9,6 +9,9 @@
 //! collect dropped files, resolve shortcuts, draw every surface, render
 //! overlays (palette, picker, modals), then dispatch the queued actions.
 
+#[cfg(test)]
+mod a11y_tests;
+
 pub mod dialogs;
 pub mod file_picker;
 pub mod palette;

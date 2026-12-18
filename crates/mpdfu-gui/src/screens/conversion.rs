@@ -905,11 +905,12 @@ impl ConversionScreen {
         ui.heading(t(TextId::CREATE_IMAGE_TAB));
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_IMAGES));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.image_path_entry)
                     .desired_width(220.0)
                     .hint_text(t(TextId::CREATE_ADD_FILE_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::A11Y_CREATE_IMAGE_PATH));
             if ui.button(t(TextId::CREATE_ADD_FILE)).clicked() {
                 let entry = self.image_path_entry.trim().to_owned();
                 if entry.is_empty() {
@@ -973,7 +974,9 @@ impl ConversionScreen {
 
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_PAGE_SIZE));
-            ui.add(egui::TextEdit::singleline(&mut self.image.page_size).desired_width(120.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.image.page_size).desired_width(120.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_PAGE_SIZE));
             ui.label(t(TextId::CREATE_ORIENTATION));
             ui.selectable_value(
                 &mut self.image.orientation,
@@ -988,7 +991,9 @@ impl ConversionScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_MARGIN));
-            ui.add(egui::TextEdit::singleline(&mut self.image.margin).desired_width(70.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.image.margin).desired_width(70.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_MARGIN));
             ui.label(t(TextId::CREATE_FIT));
             for mode in ["fit", "actual", "crop"] {
                 ui.selectable_value(&mut self.image.fit, mode.to_owned(), mode);
@@ -996,7 +1001,9 @@ impl ConversionScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_ACTUAL_DPI));
-            ui.add(egui::TextEdit::singleline(&mut self.image.actual_dpi).desired_width(70.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.image.actual_dpi).desired_width(70.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_ACTUAL_DPI));
             ui.label(t(TextId::CREATE_ORDER));
             ui.selectable_value(&mut self.image.order, "name".to_owned(), "name");
             ui.selectable_value(&mut self.image.order, "input".to_owned(), "input");
@@ -1005,26 +1012,38 @@ impl ConversionScreen {
         if self.image.ocr {
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CREATE_OCR_LANG));
-                ui.add(egui::TextEdit::singleline(&mut self.image.ocr_lang).desired_width(90.0));
+                let response = ui
+                    .add(egui::TextEdit::singleline(&mut self.image.ocr_lang).desired_width(90.0));
+                crate::a11y::name_text(&response, t(TextId::CREATE_OCR_LANG));
                 ui.label(t(TextId::CREATE_OCR_DPI));
-                ui.add(egui::DragValue::new(&mut self.image.ocr_dpi).range(72..=600));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.image.ocr_dpi).range(72..=600));
+                crate::a11y::name_spin(&response, t(TextId::CREATE_OCR_DPI));
             });
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CREATE_OCR_HELPER));
-                ui.add(egui::TextEdit::singleline(&mut self.image.ocr_helper).desired_width(220.0));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.image.ocr_helper).desired_width(220.0),
+                );
+                crate::a11y::name_text(&response, t(TextId::CREATE_OCR_HELPER));
             });
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CREATE_OCR_TESSDATA));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.image.ocr_tessdata).desired_width(220.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::CREATE_OCR_TESSDATA));
             });
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_OUT));
-            ui.add(egui::TextEdit::singleline(&mut self.image.out).desired_width(220.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.image.out).desired_width(220.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_OUT));
             ui.label(t(TextId::CREATE_OUT_DIR));
-            ui.add(egui::TextEdit::singleline(&mut self.image.out_dir).desired_width(160.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.image.out_dir).desired_width(160.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_OUT_DIR));
         });
         ui.checkbox(&mut self.image.overwrite, t(TextId::CREATE_OVERWRITE));
         ui.checkbox(&mut self.image.dry_run, t(TextId::CREATE_DRY_RUN));
@@ -1048,38 +1067,46 @@ impl ConversionScreen {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one_coherent_scanner_form_with_accessible_names"
+    )]
     fn render_scan_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading(t(TextId::CREATE_SCAN_TAB));
         ui.label(t(TextId::A11Y_CREATE_SCAN_SETTINGS));
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_BACKEND));
             let mut backend = self.scan.backend.clone();
-            egui::ComboBox::from_id_salt("create_backend")
+            let response = egui::ComboBox::from_id_salt("create_backend")
                 .selected_text(backend.clone())
                 .show_ui(ui, |ui| {
                     for option in ["sane", "wia", "imagecapture"] {
                         ui.selectable_value(&mut backend, option.to_owned(), option);
                     }
                 });
+            crate::a11y::name_combo(&response.response, t(TextId::CREATE_BACKEND));
             if backend != self.scan.backend {
                 self.scan.backend = backend;
                 self.devices.clear();
             }
             ui.label(t(TextId::CREATE_DEVICE));
-            egui::ComboBox::from_id_salt("create_device")
+            let response = egui::ComboBox::from_id_salt("create_device")
                 .selected_text(self.scan.device.clone())
                 .show_ui(ui, |ui| {
                     for device in &self.devices {
                         ui.selectable_value(&mut self.scan.device, device.id.clone(), &device.name);
                     }
                 });
+            crate::a11y::name_combo(&response.response, t(TextId::CREATE_DEVICE));
             if ui.button(t(TextId::CREATE_LIST_DEVICES)).clicked() {
                 self.refresh_devices();
             }
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_DPI));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.dpi).desired_width(70.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.dpi).desired_width(70.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_DPI));
             ui.label(t(TextId::CREATE_COLOR));
             for mode in ["color", "grayscale", "monochrome"] {
                 ui.selectable_value(&mut self.scan.color, mode.to_owned(), mode);
@@ -1093,27 +1120,40 @@ impl ConversionScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_SCAN_PAGE_SIZE));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.page_size).desired_width(90.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.page_size).desired_width(90.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_SCAN_PAGE_SIZE));
             ui.label(t(TextId::CREATE_TIMEOUT));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.timeout_secs).desired_width(60.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.timeout_secs).desired_width(60.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_TIMEOUT));
             ui.label(t(TextId::CREATE_MAX_PAGES));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.max_pages).desired_width(60.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.max_pages).desired_width(60.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_MAX_PAGES));
         });
         ui.checkbox(&mut self.scan.multi_page, t(TextId::CREATE_MULTI_PAGE));
         ui.checkbox(&mut self.scan.ocr, t(TextId::CREATE_OCR_ENABLE));
         if self.scan.ocr {
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CREATE_OCR_LANG));
-                ui.add(egui::TextEdit::singleline(&mut self.scan.ocr_lang).desired_width(90.0));
+                let response =
+                    ui.add(egui::TextEdit::singleline(&mut self.scan.ocr_lang).desired_width(90.0));
+                crate::a11y::name_text(&response, t(TextId::CREATE_OCR_LANG));
                 ui.label(t(TextId::CREATE_OCR_DPI));
-                ui.add(egui::DragValue::new(&mut self.scan.ocr_dpi).range(72..=600));
+                let response = ui.add(egui::DragValue::new(&mut self.scan.ocr_dpi).range(72..=600));
+                crate::a11y::name_spin(&response, t(TextId::CREATE_OCR_DPI));
             });
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::CREATE_BASE_STEM));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.base_stem).desired_width(160.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.base_stem).desired_width(160.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_BASE_STEM));
             ui.label(t(TextId::CREATE_OUT_DIR));
-            ui.add(egui::TextEdit::singleline(&mut self.scan.out_dir).desired_width(160.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.scan.out_dir).desired_width(160.0));
+            crate::a11y::name_text(&response, t(TextId::CREATE_OUT_DIR));
         });
         if ui.button(t(TextId::CREATE_SAVE_SETTINGS)).clicked() {
             self.save_scan_settings();
@@ -1189,7 +1229,7 @@ impl ConversionScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::CONVERT_PDFA_PROFILE));
-            egui::ComboBox::from_id_salt("convert_pdfa_profile")
+            let response = egui::ComboBox::from_id_salt("convert_pdfa_profile")
                 .selected_text(self.convert.pdfa_profile.clone())
                 .show_ui(ui, |ui| {
                     for profile in [PdfaProfile::A2b, PdfaProfile::A1b, PdfaProfile::A3b] {
@@ -1197,37 +1237,52 @@ impl ConversionScreen {
                         ui.selectable_value(&mut self.convert.pdfa_profile, name, profile.as_str());
                     }
                 });
+            crate::a11y::name_combo(&response.response, t(TextId::CONVERT_PDFA_PROFILE));
             ui.label(t(TextId::CONVERT_DPI));
-            ui.add(egui::DragValue::new(&mut self.convert.dpi).range(72..=600));
+            let response = ui.add(egui::DragValue::new(&mut self.convert.dpi).range(72..=600));
+            crate::a11y::name_spin(&response, t(TextId::CONVERT_DPI));
             ui.label(t(TextId::CONVERT_JPEG_QUALITY));
-            ui.add(egui::DragValue::new(&mut self.convert.jpeg_quality).range(1..=100_u8));
+            let response =
+                ui.add(egui::DragValue::new(&mut self.convert.jpeg_quality).range(1..=100_u8));
+            crate::a11y::name_spin(&response, t(TextId::CONVERT_JPEG_QUALITY));
         });
         ui.checkbox(&mut self.convert.ocr, t(TextId::CONVERT_OCR_ENABLE));
         if self.convert.ocr {
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CONVERT_OCR_LANG));
-                ui.add(egui::TextEdit::singleline(&mut self.convert.ocr_lang).desired_width(90.0));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.convert.ocr_lang).desired_width(90.0),
+                );
+                crate::a11y::name_text(&response, t(TextId::CONVERT_OCR_LANG));
                 ui.label(t(TextId::CONVERT_OCR_DPI));
-                ui.add(egui::DragValue::new(&mut self.convert.ocr_dpi).range(72..=600));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.convert.ocr_dpi).range(72..=600));
+                crate::a11y::name_spin(&response, t(TextId::CONVERT_OCR_DPI));
             });
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CONVERT_OCR_HELPER));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.convert.ocr_helper).desired_width(240.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::CONVERT_OCR_HELPER));
             });
             ui.horizontal(|ui| {
                 ui.label(t(TextId::CONVERT_OCR_TESSDATA));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.convert.ocr_tessdata).desired_width(240.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::CONVERT_OCR_TESSDATA));
             });
         }
         ui.horizontal(|ui| {
             ui.label(t(TextId::CONVERT_OUT));
-            ui.add(egui::TextEdit::singleline(&mut self.convert.out).desired_width(240.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.convert.out).desired_width(240.0));
+            crate::a11y::name_text(&response, t(TextId::CONVERT_OUT));
             ui.label(t(TextId::CONVERT_OUT_DIR));
-            ui.add(egui::TextEdit::singleline(&mut self.convert.out_dir).desired_width(160.0));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.convert.out_dir).desired_width(160.0));
+            crate::a11y::name_text(&response, t(TextId::CONVERT_OUT_DIR));
         });
         ui.checkbox(&mut self.convert.overwrite, t(TextId::CONVERT_OVERWRITE));
         ui.checkbox(&mut self.convert.dry_run, t(TextId::CONVERT_DRY_RUN));

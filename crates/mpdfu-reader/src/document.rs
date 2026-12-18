@@ -278,6 +278,7 @@ mod tests {
     use crate::format::ReaderFormat;
     use crate::search::SearchOptions;
     use std::path::Path;
+    use std::time::Instant;
 
     type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -310,6 +311,44 @@ mod tests {
         assert!(!document.outline().is_empty());
         assert!(document.render_page(1, 72.0).is_ok());
         assert!(document.chapter_text(0).is_none());
+        Ok(())
+    }
+
+    /// Benchmark hook, ignored during normal CI. The hardening harness sets
+    /// `MPDFU_BENCH_PDF` and runs this test in release mode to time engine open,
+    /// first-page render and whole-document search on a generated envelope.
+    /// All timings are printed as `BENCH_*` lines for the harness to parse.
+    #[test]
+    #[ignore = "benchmark: run explicitly with MPDFU_BENCH_PDF set"]
+    fn bench_envelope_open_render_and_search() -> TestResult<()> {
+        let path = std::env::var("MPDFU_BENCH_PDF")?;
+        let path = Path::new(&path);
+        let started = Instant::now();
+        let document = ReaderDocument::open(path, None)?;
+        let open_s = started.elapsed().as_secs_f64();
+        let mut first_page = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let started = Instant::now();
+            let _ = document.render_page(1, 150.0)?;
+            first_page.push(started.elapsed().as_secs_f64());
+        }
+        let mut search = Vec::with_capacity(3);
+        let mut hits = 0;
+        for _ in 0..3 {
+            let started = Instant::now();
+            let results = document.search("Envelope page", &SearchOptions::default(), 1);
+            search.push(started.elapsed().as_secs_f64());
+            hits = results.len();
+        }
+        first_page.sort_by(f64::total_cmp);
+        search.sort_by(f64::total_cmp);
+        println!("BENCH_OPEN_SECONDS={open_s:.6}");
+        println!("BENCH_FIRST_PAGE_SECONDS={:.6}", first_page[1]);
+        println!("BENCH_FIRST_PAGE_MAX_SECONDS={:.6}", first_page[2]);
+        println!("BENCH_SEARCH_SECONDS={:.6}", search[1]);
+        println!("BENCH_SEARCH_MAX_SECONDS={:.6}", search[2]);
+        println!("BENCH_SEARCH_HITS={hits}");
+        println!("BENCH_PAGES={}", document.page_count());
         Ok(())
     }
 

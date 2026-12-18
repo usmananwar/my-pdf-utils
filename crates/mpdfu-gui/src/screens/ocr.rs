@@ -468,10 +468,12 @@ impl OcrScreen {
         ui.heading(t(TextId::OCR_PACKS));
         ui.horizontal(|ui| {
             ui.label(t(TextId::OCR_PACK_DIR));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.pack_source)
-                    .hint_text(t(TextId::OCR_PACK_DIR_HINT))
-                    .desired_width(260.0),
+            named_text_field(
+                ui,
+                &mut self.pack_source,
+                t(TextId::OCR_PACK_DIR),
+                t(TextId::OCR_PACK_DIR_HINT),
+                260.0,
             );
             if ui.button(t(TextId::OCR_PACK_INSTALL)).clicked() {
                 self.install_packs();
@@ -482,7 +484,7 @@ impl OcrScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::OCR_PACK_CODE));
-            ui.add(egui::TextEdit::singleline(&mut self.pack_code).desired_width(90.0));
+            named_text_field(ui, &mut self.pack_code, t(TextId::OCR_PACK_CODE), "", 90.0);
             if ui.button(t(TextId::OCR_PACK_REMOVE)).clicked() {
                 let code = self.pack_code.trim().to_owned();
                 if !code.is_empty() {

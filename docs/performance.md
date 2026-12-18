@@ -16,9 +16,18 @@ running a current supported OS with no concurrent heavy load. Cold-start and
 first-page medians assume the OS file cache is dropped or the machine rebooted
 between runs; envelope maxima are the absolute maximum of three runs.
 
-The most recent local run was on a 12-logical-core, 15.9 GiB Windows 11 host
-with a warm file cache, so it is indicative but not reference-class evidence.
-Do not treat a local PASS as a v1.0 gate PASS.
+The most recent local run was on a 6-core/12-logical-core, 15.9 GiB Windows 11
+host with a warm file cache. The hardening harness restricts each measured
+child to **4 logical CPUs** via `SetProcessAffinityMask`, so timings are
+non-reference evidence only. Do not treat a local PASS as a v1.0 gate PASS.
+
+Heavy measurements live in
+[`tools/verify/bench_hardening.py`](../tools/verify/bench_hardening.py) and the
+archived report in
+[`tools/verify/bench_reports/hardening-2026-12-18.md`](../tools/verify/bench_reports/hardening-2026-12-18.md).
+The standard-CI smoke benchmark (`tools/verify/benchmark.py --mode quick`) is
+unchanged and deliberately advisory: Ubuntu land CI is already close to its
+time budget, so envelope runs must stay local/nightly.
 
 ## Memory model
 
@@ -42,6 +51,16 @@ term and the GUI keeps only bounded views of it:
   atomic writer to a staging path, then published. Buffers are bounded per
   operation rather than per document, so a large merge or conversion does not
   hold every intermediate output in memory at once.
+- **Size-based split**: page weights are estimated from each page's own content
+  streams plus a conservative per-page allowance. The earlier approach cloned
+  and serialised the whole document once per page, so a 500 MB input with a
+  large shared stream was effectively quadratic; the measured fix is linear in
+  page count. The documented "size mode is approximate" slack has been updated
+  to say that large shared objects are excluded from the estimate.
+- **PDF/A conversion**: page rasterisation and image compression are prepared
+  concurrently (bounded by the available cores, at most four) while objects
+  are still numbered sequentially in page order. The output bytes and the
+  deterministic trailer `/ID` are unchanged; only the wall-clock time drops.
 - **Session state**: only small JSON snapshots (paths, page numbers, view
   settings) are persisted; no page images are stored in the session.
 
@@ -57,26 +76,37 @@ not claim them as passed.
 The full list is in issue #24 and the report ledger. Summary: cold start
 ≤ 3 s, first page ≤ 2 s, cancel ≤ 1 s / clean termination ≤ 5 s, UI-thread
 block ≤ 100 ms during a 500 MB conversion, batch cadence ≤ 1 s, and the
-E-1…E-10 envelope budgets on generated 500 MB / 2,000-page corpora.
+**E-1 through E-10** envelope budgets on generated 500 MB / 2,000-page corpora
+(E-8 covers TXT/HTML, E-9 DOCX/XLSX, E-10 PDF/A-2b).
 
-The measured CLI smoke paths (startup, inspect, merge/split/extract/rotate on
-an 8-page document, inspect on a 200-page envelope, and a small TXT convert)
-are all far inside the harness's smoke budgets. That shows no regression in
-the shared engine paths, but it does not substitute for the envelope runs.
+The hardening harness generates 500 MB, 2,000-page, 4,000-page and 100-page
+scanned envelopes on demand and reports measured maxima against every budget.
+It also times engine open, first-page render and whole-document search through
+an ignored release-mode reader test hook, samples child working sets, and
+measures a real cooperative CLI batch cancellation. Gates that need an
+interactive window, a reference-class machine or a human reviewer stay PENDING
+with reasons; no number is fabricated.
 
 ## What to run
 
 ```sh
 cargo build --release --workspace
+python tools/verify/bench_hardening.py --out <tmp-dir> \
+    --mpdfu target/release/mpdfu.exe --repetitions 3 --timeout 600
+# add --full for the 100-page OCR and long batch/cancel measurements; set
+# MPDFU_TESSERACT / TESSDATA_PREFIX for the local OCR helper
+```
+
+Child processes are pinned to four logical CPUs where the OS permits; the
+report records whether that succeeded. Peak working set is sampled from
+`GetProcessMemoryInfo` on Windows and from `getrusage` where available. The
+standard smoke benchmark remains:
+
+```sh
 python tools/verify/benchmark.py --out <tmp-dir> \
     --mpdfu target/release/mpdfu.exe --mode release \
     --repetitions 10 --envelope --envelope-pages 2000 --envelope-mb 500
 ```
-
-On Unix, the harness also records child peak RSS via `getrusage`. On Windows
-that API is unavailable and the harness reports `N/A` rather than a guessed
-number; use OS instrumentation (for example Resource Monitor) for a local
-memory check, or run the reference-class gate on a supported Unix platform.
 
 Heavy benchmarks are deliberately kept out of standard CI: the Ubuntu land CI
 is already close to its time budget. Benchmarks run as a manual/nightly
