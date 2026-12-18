@@ -26,10 +26,32 @@ previews.
   and PDF/A-style output, with a GUI workspace, local OCR routing and a
   corpus-tested fidelity harness.
 
+### Fixed
+
+- PDF/A generation now writes a deterministic trailer `/ID` for all profiles
+  and uses PDF 1.4 with a classic xref table for PDF/A-1b. The archive keeps
+  the raster page image, sRGB output intent and `pdfaid` identifier, with an
+  independent zero-violation checker result recorded for 1b/2b/3b.
+- The conversion fidelity harness parses real converter JSON (`compliant`,
+  `jobEndStatus`, `ruleStatus`/`failedRules`) instead of a text regex that
+  scored failing reports as zero; checker errors and violations are FAIL, and
+  a self-test proves detection on a deliberately nonconforming PDF.
+- Simple-font text is decoded as WinAnsi (CP1252) during extraction, so
+  accented Latin text, en/em dashes, curly quotes and `€` survive TXT, HTML,
+  RTF, DOCX, XLSX and PPTX; undefined bytes keep a safe fallback.
+- Scanned OCR is gated at >= 0.95 recall for both TXT and DOCX, the 20-file
+  batch evidence uses three genuinely different page ranges, the image rubric
+  is tied to source resolution and edge detail with failure cases, and DOCX
+  output declares a real `ListParagraph` style.
+- The GUI Convert form emits OCR flags only when OCR is enabled, making the
+  CLI/GUI equivalence seam hold with OCR off and on; an explicit output equal
+  to the input is now a documented exit-2 usage error with the input intact.
+
 ### Known limitations
 
-- PDF conversion is best-effort: complex layout can degrade, and PDF/A
-  conformance is not claimed without an independent checker. See
+- PDF conversion is best-effort: complex layout can degrade, and PDF/A is
+  raster-only (vector/tag structure and reliable searchability are not kept).
+  Conformance is checker-verified on the corpus, not certified. See
   [docs/convert.md](docs/convert.md).
 - Scanner/printer hardware validation remains manual.
 - Code signing/notarization is optional and not enabled for these builds.
