@@ -1,0 +1,173 @@
+{"report":{"buildInformation":{"releaseDetails":[{
+  "id" : "core",
+  "version" : "1.30.4",
+  "buildDate" : 1794247680000
+},{
+  "id" : "validation-model",
+  "version" : "1.30.4",
+  "buildDate" : 1794247860000
+},{
+  "id" : "apps",
+  "version" : "1.30.4",
+  "buildDate" : 1794249600000
+}]},"jobs":[{"itemDetails":{
+  "name" : "C:\\Users\\pindr\\AppData\\Local\\Temp\\opencode\\verapdf-1304\\self-test\\self-test\\nonconforming.pdf",
+  "size" : 965
+},"validationResult":[ {
+  "details" : {
+    "passedRules" : 124,
+    "failedRules" : 5,
+    "passedChecks" : 214,
+    "failedChecks" : 11,
+    "ruleSummaries" : [ {
+      "ruleStatus" : "FAILED",
+      "specification" : "ISO 19005-1:2005",
+      "clause" : "6.1.7",
+      "testNumber" : 1,
+      "status" : "failed",
+      "failedChecks" : 1,
+      "description" : "The value of the Length key specified in the stream dictionary shall match the number of bytes in the file following the LINE FEED character after the stream keyword and preceding the EOL marker before the endstream keyword",
+      "object" : "CosStream",
+      "test" : "Length == realLength",
+      "checks" : [ {
+        "status" : "failed",
+        "context" : "root/indirectObjects[0](5 0)/directObject[0]",
+        "errorMessage" : "Actual length of the stream (387 byte(s)) does not match the value of the Length key in the Stream dictionary (388 byte(s))",
+        "errorArguments" : [ "387", "388" ]
+      } ]
+    }, {
+      "ruleStatus" : "FAILED",
+      "specification" : "ISO 19005-1:2005",
+      "clause" : "6.1.3",
+      "testNumber" : 1,
+      "status" : "failed",
+      "failedChecks" : 1,
+      "description" : "The file trailer dictionary shall contain the ID keyword. The file trailer referred to is either the last trailer dictionary in a PDF file, as described in PDF Reference 3.4.4 and 3.4.5, or the first page trailer in a linearized PDF file, as described in PDF Reference F.2",
+      "object" : "CosDocument",
+      "test" : "(isLinearized == true) ? (firstPageID != null) : (lastID != null)",
+      "checks" : [ {
+        "status" : "failed",
+        "context" : "root",
+        "errorMessage" : "Missing ID in the document trailer",
+        "errorArguments" : [ ]
+      } ]
+    }, {
+      "ruleStatus" : "FAILED",
+      "specification" : "ISO 19005-1:2005",
+      "clause" : "6.7.2",
+      "testNumber" : 1,
+      "status" : "failed",
+      "failedChecks" : 1,
+      "description" : "The document catalog dictionary of a conforming file shall contain the Metadata key. The metadata stream dictionary shall contain entry Type with value /Metadata and entry Subtype with value /XML",
+      "object" : "PDDocument",
+      "test" : "containsMetadata == true",
+      "checks" : [ {
+        "status" : "failed",
+        "context" : "root/document[0]",
+        "errorMessage" : "The document catalog dictionary doesn't contain metadata key or metadata stream dictionary does not contain either entry Type with value /Metadata or entry Subtype with value /XML",
+        "errorArguments" : [ ]
+      } ]
+    }, {
+      "ruleStatus" : "FAILED",
+      "specification" : "ISO 19005-1:2005",
+      "clause" : "6.3.4",
+      "testNumber" : 1,
+      "status" : "failed",
+      "failedChecks" : 1,
+      "description" : "The font programs for all fonts used within a conforming file shall be embedded within that file, as defined in PDF Reference 5.8, except when the fonts are used exclusively with text rendering mode 3",
+      "object" : "PDFont",
+      "test" : "Subtype == \"Type3\" || Subtype == \"Type0\" || renderingMode == 3 || containsFontFile == true",
+      "checks" : [ {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[3]/font[0](Helvetica)",
+        "errorMessage" : "The font program is not embedded",
+        "errorArguments" : [ ]
+      } ]
+    }, {
+      "ruleStatus" : "FAILED",
+      "specification" : "ISO 19005-1:2005",
+      "clause" : "6.2.3.3",
+      "testNumber" : 3,
+      "status" : "failed",
+      "failedChecks" : 7,
+      "description" : "If an uncalibrated colour space is used in a file then that file shall contain a PDF/A-1 OutputIntent, as defined in 6.2.2",
+      "object" : "PDDeviceGray",
+      "test" : "gOutputCS != null",
+      "checks" : [ {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[3]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[8]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[13]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[18]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[23]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[28]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      }, {
+        "status" : "failed",
+        "context" : "root/document[0]/pages[0](4 0 obj PDPage)/contentStream[0](5 0 obj PDContentStream)/operators[33]/fillCS[0]",
+        "errorMessage" : "DeviceGray colour space is used without output intent profile",
+        "errorArguments" : [ ]
+      } ]
+    } ]
+  },
+  "jobEndStatus" : "normal",
+  "profileName" : "PDF/A-1b validation profile",
+  "statement" : "PDF file is not compliant with Validation Profile requirements.",
+  "compliant" : false
+} ],"processingTime":{
+  "start" : 1797589912972,
+  "finish" : 1797589913324,
+  "duration" : "00:00:00.352",
+  "difference" : 352
+}}],"batchSummary":{
+  "duration" : {
+    "start" : 1797589912898,
+    "finish" : 1797589913375,
+    "duration" : "00:00:00.477",
+    "difference" : 477
+  },
+  "totalJobs" : 1,
+  "outOfMemory" : 0,
+  "veraExceptions" : 0,
+  "repairSummary" : {
+    "failedJobCount" : 0,
+    "totalJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "featuresSummary" : {
+    "failedJobCount" : 0,
+    "totalJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "multiJob" : false,
+  "failedEncryptedJobs" : 0,
+  "failedParsingJobs" : 0,
+  "validationSummary" : {
+    "failedJobCount" : 0,
+    "compliantPdfaCount" : 0,
+    "totalJobCount" : 1,
+    "nonCompliantPdfaCount" : 1,
+    "successfulJobCount" : 1
+  }
+}}}

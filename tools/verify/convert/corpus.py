@@ -42,6 +42,7 @@ class Document:
     table_cols: int = 0
     scanned: bool = False
     image_pages: int = 0
+    winansi_phrases: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -54,6 +55,7 @@ class Document:
             "table_cols": self.table_cols,
             "scanned": self.scanned,
             "image_pages": self.image_pages,
+            "winansi_phrases": self.winansi_phrases,
         }
 
 
@@ -64,18 +66,27 @@ WORDS = (
 ).split()
 
 
-def _escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+def _escape_bytes(text: str) -> bytes:
+    """Encode a PDF literal string as WinAnsi (CP1252) bytes."""
+    out = bytearray()
+    for byte in text.encode("cp1252"):
+        if byte in (0x5C, 0x28, 0x29):  # backslash, (, )
+            out.append(0x5C)
+        out.append(byte)
+    return bytes(out)
 
 
 def _text_stream(lines: list[tuple[str, float, float]], image: tuple[int, int] | None) -> bytes:
-    parts: list[str] = []
+    parts: list[bytes] = []
     if image is not None:
-        width, height = image
-        parts.append("q 260 0 0 130 170 430 cm /Im0 Do Q\n")
+        parts.append(b"q 260 0 0 130 170 430 cm /Im0 Do Q\n")
     for text, x, y in lines:
-        parts.append(f"BT /F1 12 Tf 1 0 0 1 {x:.1f} {y:.1f} Tm ({_escape(text)}) Tj ET\n")
-    return "".join(parts).encode("ascii")
+        parts.append(
+            f"BT /F1 12 Tf 1 0 0 1 {x:.1f} {y:.1f} Tm (".encode("ascii")
+            + _escape_bytes(text)
+            + b") Tj ET\n"
+        )
+    return b"".join(parts)
 
 
 def _image_bytes(width: int, height: int) -> bytes:
@@ -270,8 +281,32 @@ def _scanned(index: int) -> Document:
     )
 
 
+def _winansi(index: int, pages: int) -> Document:
+    """WinAnsi-encoded text that must survive every text target unchanged."""
+    phrases = ["Café", "–", "—", "“quoted”", "€100", "naïve", "façade"]
+    all_pages = []
+    expected: list[str] = []
+    for number in range(1, pages + 1):
+        lines = [
+            (f"PAGE{number}MARK", 54.0, 740.0),
+            ("Café – résumé", 54.0, 700.0),
+            ("“quoted” — text", 54.0, 660.0),
+            ("€100 – €200", 54.0, 620.0),
+            ("naïve façade", 54.0, 580.0),
+        ]
+        all_pages.append(Page(lines=lines))
+        expected.extend(_words(lines))
+    return Document(
+        f"wa-{index:02d}",
+        "winansi",
+        all_pages,
+        expected,
+        winansi_phrases=phrases,
+    )
+
+
 def build_corpus() -> list[Document]:
-    """Return the committed-acceptance corpus: 32 deterministic documents."""
+    """Return the committed-acceptance corpus: 35 deterministic documents."""
     documents: list[Document] = []
     for index, pages in enumerate(range(1, 9), start=1):
         documents.append(_single_column(index, pages))
@@ -285,6 +320,8 @@ def build_corpus() -> list[Document]:
         documents.append(_images(index, pages))
     for index in range(1, 4):
         documents.append(_scanned(index))
+    for index, pages in enumerate(range(1, 4), start=1):
+        documents.append(_winansi(index, pages))
     return documents
 
 

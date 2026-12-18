@@ -1879,13 +1879,45 @@ pub(crate) fn text_lines(content: &[u8]) -> Vec<(String, f64, f64, f64)> {
     out
 }
 
+/// Decode a simple-font PDF string using `WinAnsiEncoding` (CP1252).
+///
+/// Standard Type 1 fonts in generated PDFs use `WinAnsiEncoding`: bytes
+/// `0x00..=0x7F` are ASCII, `0x80..=0x9F` are the `WinAnsi` punctuation and
+/// currency repertoire, and `0xA0..=0xFF` map to the matching Latin-1 code
+/// point. Bytes that have no `WinAnsi` meaning keep the safe replacement
+/// character instead of turning into mojibake or silently disappearing.
+///
+/// Fonts with another (or unknown) encoding are not interpreted: callers that
+/// need a different repertoire must provide an explicit `ToUnicode` mapping.
+/// Decoding a non-WinAnsi byte string with this table may still produce the
+/// replacement character for undefined code points, which is deliberately
+/// safe rather than guessing.
+pub(crate) fn decode_winansi(bytes: &[u8]) -> String {
+    const SPECIALS: [u32; 32] = [
+        0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
+    ];
+    let mut out = String::with_capacity(bytes.len());
+    for &byte in bytes {
+        let codepoint = match byte {
+            0x00..=0x7F | 0xA0..=0xFF => u32::from(byte),
+            0x80..=0x9F => SPECIALS[usize::from(byte - 0x80)],
+        };
+        // `char::from_u32` only fails for surrogate code points, which cannot
+        // appear in the tables above; keep the same fallback for defence.
+        out.push(char::from_u32(codepoint).unwrap_or('\u{FFFD}'));
+    }
+    out
+}
+
 /// Append shown text to the current line, recording the line origin.
 fn append_line_text(state: &mut TextState, bytes: &[u8]) {
     if state.line_text.is_empty() {
         state.line_x = state.matrix[4];
         state.line_y = state.matrix[5];
     }
-    state.line_text.push_str(&String::from_utf8_lossy(bytes));
+    state.line_text.push_str(&decode_winansi(bytes));
 }
 
 /// Append every occurrence contained in the text just shown.
@@ -1902,7 +1934,7 @@ fn show_text_all(
     if needle.is_empty() || out.len() >= 64 {
         return;
     }
-    let text = String::from_utf8_lossy(bytes);
+    let text = decode_winansi(bytes);
     if state.line_text.is_empty() {
         state.line_x = state.matrix[4];
         state.line_y = state.matrix[5];
@@ -2013,6 +2045,35 @@ mod tests {
             .ok_or("missing page")?;
         let bytes = document.inner.get_page_content(page_id)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[test]
+    fn simple_font_winansi_text_is_decoded_for_extraction() {
+        assert_eq!(
+            super::decode_winansi(b"Caf\xe9 \x96 \x97 \x93quoted\x94 \x80 100"),
+            "Caf\u{e9} \u{2013} \u{2014} \u{201c}quoted\u{201d} \u{20ac} 100"
+        );
+        let lines =
+            super::text_lines(b"BT /F1 12 Tf 20 700 Td (Caf\xe9 \x96 \x93quoted\x94 \x80) Tj ET");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].0,
+            "Caf\u{e9} \u{2013} \u{201c}quoted\u{201d} \u{20ac}"
+        );
+    }
+
+    #[test]
+    fn simple_font_undefined_winansi_bytes_use_safe_fallback() {
+        assert_eq!(
+            super::decode_winansi(&[0x81, 0x8D, 0x8F, 0x90, 0x9D]),
+            "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+        );
+    }
+
+    #[test]
+    fn winansi_search_finds_non_ascii_needle() {
+        let boxes = super::search_text_all(b"BT /F1 12 Tf 20 700 Td (Caf\xe9) Tj ET", "Caf\u{e9}");
+        assert_eq!(boxes.len(), 1);
     }
 
     #[test]

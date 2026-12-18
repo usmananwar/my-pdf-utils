@@ -114,6 +114,13 @@ TEST_SPECS: list[dict[str, Any]] = [
         "note": "GUI Image2PdfForm and CLI flags build identical tasks and byte-equal deterministic PDFs",
     },
     {
+        "name": "convert_form_and_cli_args_build_equivalent_tasks",
+        "package": "mpdfu-gui",
+        "representative": "convert",
+        "family": "conversion",
+        "note": "GUI ConvertForm and CLI flags build identical tasks with OCR off and on (OCR flags emitted only when enabled)",
+    },
+    {
         "name": "batch_form_and_cli_are_equivalent",
         "package": "mpdfu-gui",
         "representative": "batch",
@@ -143,7 +150,7 @@ FAMILY_VERBS: dict[str, set[str]] = {
     "compress": {"compress"},
     "redact": {"redact"},
     "batch": {"batch"},
-    "conversion": {"image2pdf"},
+    "conversion": {"image2pdf", "convert"},
     "ocr": {"ocr", "langpack"},
     "global-options": set(),
     # Editing is interactive/GUI-only: no CLI verb claims this family.

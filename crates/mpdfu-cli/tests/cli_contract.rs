@@ -1982,3 +1982,73 @@ fn convert_usage_errors_have_exit_code_two_and_no_output() -> TestResult<()> {
     assert!(!output.exists(), "a usage error must not write output");
     Ok(())
 }
+
+#[test]
+fn convert_pdfa_profiles_carry_trailer_id_and_a1b_uses_classic_xref() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_text = input.to_string_lossy();
+    for (profile, header) in [
+        ("2b", &b"%PDF-1.7"[..]),
+        ("1b", &b"%PDF-1.4"[..]),
+        ("3b", &b"%PDF-1.7"[..]),
+    ] {
+        let output = dir.path().join(format!("archive-{profile}.pdf"));
+        let output_text = output.to_string_lossy();
+        let (code, _stdout, stderr) = run(&argv(&[
+            "--json",
+            "convert",
+            "pdfa",
+            input_text.as_ref(),
+            "--pdfa-profile",
+            profile,
+            "--out",
+            output_text.as_ref(),
+        ]));
+        assert_eq!(code, 0, "{profile} stderr: {stderr}");
+        let bytes = std::fs::read(&output)?;
+        assert!(bytes.starts_with(header), "{profile} has the wrong header");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/ID"), "{profile} is missing the trailer /ID");
+        if profile == "1b" {
+            assert!(
+                !text.contains("/XRef"),
+                "PDF/A-1b must not use xref streams"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn convert_output_equal_to_input_is_a_usage_error_not_a_collision() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_text = input.to_string_lossy();
+    let before = std::fs::read(&input)?;
+    // Without --overwrite the input already exists, so a naive collision
+    // check would return exit 6. The documented guard must win with exit 2.
+    let (code, stdout, _stderr) = run(&argv(&[
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        input_text.as_ref(),
+    ]));
+    assert_eq!(code, 2, "output=input must be a usage error: {stdout}");
+    assert_eq!(std::fs::read(&input)?, before, "the input was modified");
+    let (code, stdout, _stderr) = run(&argv(&[
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        input_text.as_ref(),
+        "--overwrite",
+    ]));
+    assert_eq!(
+        code, 2,
+        "output=input stays a usage error with --overwrite: {stdout}"
+    );
+    assert_eq!(std::fs::read(&input)?, before, "the input was modified");
+    Ok(())
+}
