@@ -274,7 +274,7 @@ a harness hook is waiting.
 
 | Issue | Area | Verification |
 | --- | --- | --- |
-| #8 | Reader/viewer | Manual first-page render, link-click and screen-reader gates; automated checks PENDING until the reader exists |
+| #8 | Reader/viewer | Reader crate/GUI tests cover parsing, navigation, search and OS-browser handoff; first-page rendering, GUI link-click and screen-reader checks remain manual gates |
 | #9 | Document navigation / structure | `inspect` corpus covers outlines, geometry and rotation; JSON schema contract validates the result |
 | #10 | Printing | Manual hardware checklist under `tools/print/`; no automated hardware assertion |
 | #11 | Conversion | TXT/HTML/RTF input corpus generated; output comparison PENDING until conversion verbs land |

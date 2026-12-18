@@ -62,7 +62,7 @@ RELEASE_BUDGETS_S = {
 QUICK_BUDGETS_S = {key: 120.0 for key in RELEASE_BUDGETS_S}
 
 PENDING_OPERATIONS = [
-    ("gui-first-page", "reader/viewer feature not implemented; no render event to time"),
+    ("gui-first-page", "Reader rendering exists; the harness has no first-page timing instrumentation"),
     (
         "cancel-acknowledgement",
         "Create cancellation has active-child regression coverage; this harness does not benchmark acknowledgement latency",
