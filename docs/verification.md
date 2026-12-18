@@ -105,9 +105,14 @@ covers them), quick benchmark, accessibility lint and SBOM/license audit. Linux
 additionally runs the offline runtime audit: it probes `unshare -n` and
 `sudo -n unshare -n`, asserts a connection attempt is blocked, and runs the
 test suite inside that namespace; if namespace privileges are unavailable the
-step reports PENDING instead of failing. The standard suite stays well inside
-the 30-minute-per-platform budget; its scale is a smoke run, not a release
-measurement.
+step reports PENDING instead of failing. Its scale is a smoke run, not a
+release measurement. **CI-budget residual for QA:** the Ubuntu land job has
+been observed near or above the 30-minute budget. This pass therefore added no
+new heavy CI step: the per-screen accessibility assertions are ordinary unit
+tests inside the existing GUI test job, and all envelope/benchmark evidence is
+produced manually or by the advisory nightly workflow. Track the Ubuntu job
+duration against the budget separately; do not add benchmark or screen-reader
+work to the standard matrix.
 
 The nightly/extended workflow (`.github/workflows/ci-extended.yml`) runs a
 larger malformed corpus with a 60-second per-file bound, the envelope benchmark
