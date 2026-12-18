@@ -2,6 +2,7 @@
 //! edits, pixel-diff preservation, geometry, extraction, font substitution,
 //! non-editable detection, and reversible transactions.
 
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -60,6 +61,53 @@ fn simple_pdf(content: &str, box_array: &str, extra_resources: &str) -> Vec<u8> 
                  /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
                  /BaseFont /Helvetica >> >> {extra_resources} >> >>"
             ),
+        ),
+        (
+            4,
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ),
+    ];
+    assemble(objects)
+}
+
+fn cid_font_pdf() -> Vec<u8> {
+    let content = "BT /F1 14 Tf 20 90 Td <00480069> Tj ET";
+    let objects: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+             /Resources << /Font << /F1 << /Type /Font /Subtype /Type0 \
+             /BaseFont /ExampleCID /Encoding /Identity-H \
+             /DescendantFonts [] >> >> >> >>"
+                .to_owned(),
+        ),
+        (
+            4,
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ),
+    ];
+    assemble(objects)
+}
+
+fn custom_encoding_pdf() -> Vec<u8> {
+    let content = "BT /F1 14 Tf 20 90 Td (encoded) Tj ET";
+    let objects: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_owned()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+             /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+             /BaseFont /ExampleCustom /Encoding /MacRomanEncoding >> >> >> >>"
+                .to_owned(),
         ),
         (
             4,
@@ -173,7 +221,8 @@ fn edit_text_reopens_with_replacement_and_keeps_surroundings() -> TestResult<()>
 #[test]
 #[allow(
     clippy::cast_precision_loss,
-    reason = "pixel coordinates are bounded by the small test render"
+    clippy::too_many_lines,
+    reason = "the test independently checks move, resize, and delete pixel diffs"
 )]
 fn move_resize_and_delete_leave_surrounding_pixels_unchanged() -> TestResult<()> {
     let mut doc = open(&mixed_pdf())?;
@@ -220,11 +269,201 @@ fn move_resize_and_delete_leave_surrounding_pixels_unchanged() -> TestResult<()>
 
     let resized = doc.resize_objects(1, &[id.clone()], 1.5, 1.0)?;
     assert!(!resized.is_empty());
+    let before_resize = after;
+    let after_resize = doc.render_page_at_dpi(1, 72.0)?;
+    let intended_region = PageBox {
+        x1: region.x1 - 10.0,
+        y1: region.y1 - 10.0,
+        x2: region.x2 + 100.0,
+        y2: region.y2 + 10.0,
+    };
+    let mut resize_inside = 0_usize;
+    let mut resize_outside = 0_usize;
+    for y in 0..before_resize.height_px as usize {
+        for x in 0..before_resize.width_px as usize {
+            let index = (y * before_resize.width_px as usize + x) * 4;
+            if before_resize.rgba8[index..index + 4] == after_resize.rgba8[index..index + 4] {
+                continue;
+            }
+            let px = x as f64;
+            let py = 200.0 - y as f64;
+            if px >= intended_region.x1
+                && px <= intended_region.x2
+                && py >= intended_region.y1
+                && py <= intended_region.y2
+            {
+                resize_inside += 1;
+            } else {
+                resize_outside += 1;
+            }
+        }
+    }
+    assert!(
+        resize_inside > 0,
+        "resizing text must alter its rendered pixels"
+    );
+    assert_eq!(
+        resize_outside, 0,
+        "resize changed pixels outside the text region"
+    );
+
+    let before_delete = after_resize;
     let deleted = doc.delete_objects(1, &[id])?;
     assert!(!deleted.is_empty());
+    let after_delete = doc.render_page_at_dpi(1, 72.0)?;
+    let mut delete_inside = 0_usize;
+    let mut delete_outside = 0_usize;
+    for y in 0..before_delete.height_px as usize {
+        for x in 0..before_delete.width_px as usize {
+            let index = (y * before_delete.width_px as usize + x) * 4;
+            if before_delete.rgba8[index..index + 4] == after_delete.rgba8[index..index + 4] {
+                continue;
+            }
+            let px = x as f64;
+            let py = 200.0 - y as f64;
+            if px >= intended_region.x1
+                && px <= intended_region.x2
+                && py >= intended_region.y1
+                && py <= intended_region.y2
+            {
+                delete_inside += 1;
+            } else {
+                delete_outside += 1;
+            }
+        }
+    }
+    assert!(
+        delete_inside > 0,
+        "deleting text must alter its rendered pixels"
+    );
+    assert_eq!(
+        delete_outside, 0,
+        "delete changed pixels outside the text region"
+    );
     let final_bytes = doc.to_bytes()?;
     assert!(!bytes_contains(&final_bytes, "TARGET-TEXT-42"));
     assert!(bytes_contains(&final_bytes, "KEEP-SENTINEL-77"));
+    Ok(())
+}
+
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    reason = "pixel coordinates are bounded by the generated test page"
+)]
+fn image_shape_multi_select_edits_change_only_the_intended_pixels_and_reopen() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let mut doc = open(&mixed_pdf())?;
+    let objects = doc.edit_page(1)?.objects;
+    let shape = objects
+        .iter()
+        .find(|object| object.kind == EditableKind::Shape)
+        .ok_or("no vector shape discovered")?;
+    let image = objects
+        .iter()
+        .find(|object| object.kind == EditableKind::Image)
+        .ok_or("no embedded image discovered")?;
+    let ids = vec![shape.id.clone(), image.id.clone()];
+    let before = doc.render_page_at_dpi(1, 72.0)?;
+
+    doc.move_objects(1, &ids, 24.0, 8.0)?;
+    doc.resize_objects(1, &ids, 1.2, 1.15)?;
+    let changed = doc.render_page_at_dpi(1, 72.0)?;
+    let intended_region = PageBox {
+        x1: 0.0,
+        y1: 0.0,
+        x2: 175.0,
+        y2: 100.0,
+    };
+    let mut changed_inside = 0_usize;
+    let mut changed_outside = 0_usize;
+    for y in 0..before.height_px as usize {
+        for x in 0..before.width_px as usize {
+            let index = (y * before.width_px as usize + x) * 4;
+            if before.rgba8[index..index + 4] == changed.rgba8[index..index + 4] {
+                continue;
+            }
+            let px = x as f64;
+            let py = 200.0 - y as f64;
+            if px >= intended_region.x1
+                && px <= intended_region.x2
+                && py >= intended_region.y1
+                && py <= intended_region.y2
+            {
+                changed_inside += 1;
+            } else {
+                changed_outside += 1;
+            }
+        }
+    }
+    assert!(
+        changed_inside > 0,
+        "the image and vector shape should move/resize"
+    );
+    assert_eq!(
+        changed_outside, 0,
+        "multi-select edits changed pixels outside the objects' intended region"
+    );
+
+    let output = dir.path().join("moved-image-shape.pdf");
+    doc.save(&output)?;
+    let reopened = open(&std::fs::read(&output)?)?;
+    assert_eq!(
+        reopened.render_page_at_dpi(1, 72.0)?.rgba8,
+        changed.rgba8,
+        "saved and reopened output must render identically"
+    );
+
+    let mut reopened = reopened;
+    let reopened_objects = reopened.edit_page(1)?.objects;
+    let reopened_ids = vec![
+        reopened_objects
+            .iter()
+            .find(|object| object.kind == EditableKind::Shape)
+            .map(|object| object.id.clone())
+            .ok_or("reopened shape missing")?,
+        reopened_objects
+            .iter()
+            .find(|object| object.kind == EditableKind::Image)
+            .map(|object| object.id.clone())
+            .ok_or("reopened image missing")?,
+    ];
+    let before_delete = reopened.render_page_at_dpi(1, 72.0)?;
+    reopened.delete_objects(1, &reopened_ids)?;
+    let after_delete = reopened.render_page_at_dpi(1, 72.0)?;
+    let mut delete_outside = 0_usize;
+    let mut delete_inside = 0_usize;
+    for y in 0..before_delete.height_px as usize {
+        for x in 0..before_delete.width_px as usize {
+            let index = (y * before_delete.width_px as usize + x) * 4;
+            if before_delete.rgba8[index..index + 4] == after_delete.rgba8[index..index + 4] {
+                continue;
+            }
+            let px = x as f64;
+            let py = 200.0 - y as f64;
+            if px >= intended_region.x1
+                && px <= intended_region.x2
+                && py >= intended_region.y1
+                && py <= intended_region.y2
+            {
+                delete_inside += 1;
+            } else {
+                delete_outside += 1;
+            }
+        }
+    }
+    assert!(
+        delete_inside > 0,
+        "deleting both object kinds must change pixels"
+    );
+    assert_eq!(
+        delete_outside, 0,
+        "deletion must preserve surrounding pixels"
+    );
+    let bytes = reopened.to_bytes()?;
+    assert!(bytes_contains(&bytes, "KEEP-SENTINEL-77"));
+    assert!(bytes_contains(&bytes, "TARGET-TEXT-42"));
     Ok(())
 }
 
@@ -255,6 +494,17 @@ fn geometry_boxes_and_rotation_roundtrip_structurally() -> TestResult<()> {
         },
     )?;
     assert_eq!(tx.geometry.len(), 3);
+    doc.revert_transaction(&tx)?;
+    let restored = doc.page_info(1)?;
+    assert_eq!(restored.rotation_degrees, 0);
+    assert_eq!(
+        restored
+            .media_box
+            .map(|box_value| (box_value.width(), box_value.height())),
+        Some((300.0, 200.0))
+    );
+    assert!(restored.crop_box.is_none());
+    doc.apply_transaction(&tx)?;
     let out = dir.path().join("geometry.pdf");
     doc.save(&out)?;
     let reopened = open(&std::fs::read(&out)?)?;
@@ -270,7 +520,21 @@ fn geometry_boxes_and_rotation_roundtrip_structurally() -> TestResult<()> {
 #[test]
 fn page_and_image_extraction_preserve_counts_and_bytes() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
-    let doc = open(&mixed_pdf())?;
+    let mut doc = open(&mixed_pdf())?;
+    let original = doc.to_bytes()?;
+    let cancelled = doc.extract_to_document_with_check(&[1], || {
+        Err(mpdfu_runtime::MpdfuError::cancelled("test extraction"))
+    });
+    assert!(
+        cancelled
+            .as_ref()
+            .is_err_and(|error| error.category() == mpdfu_runtime::error::ErrorCategory::Cancelled)
+    );
+    assert_eq!(
+        doc.to_bytes()?,
+        original,
+        "cancelled extraction must not mutate input"
+    );
     // The uncompressed RGB image is re-encoded as PNG.
     let images = doc.embedded_images()?;
     assert_eq!(images.len(), 1);
@@ -322,15 +586,31 @@ fn scan_and_outlined_pages_are_reported_non_editable() -> TestResult<()> {
     assert!(info.warnings.iter().any(|w| w.contains("OCR")));
 
     let mut path_ops = String::new();
-    for _ in 0..30 {
-        path_ops.push_str("10 10 5 5 re\n");
+    for index in 0..24 {
+        let x = 10 + (index % 8) * 12;
+        let y = 10 + (index / 8) * 20;
+        let _ = writeln!(
+            &mut path_ops,
+            "{x} {y} m {} {y} {} {} {} {} c f",
+            x + 3,
+            x + 3,
+            y + 8,
+            x + 6,
+            y + 8
+        );
     }
-    path_ops.push_str("0 0 0 rg f\n");
     let outlined = open(&simple_pdf(&path_ops, "[0 0 300 200]", ""))?;
     assert_eq!(
         outlined.edit_page(1)?.non_editable,
         Some(NonEditableReason::OutlinedText)
     );
+
+    let mut vector_shapes_content = String::new();
+    for index in 0..30 {
+        let _ = writeln!(vector_shapes_content, "{} 10 5 5 re f", 5 + index * 8);
+    }
+    let vector_shapes = open(&simple_pdf(&vector_shapes_content, "[0 0 300 200]", ""))?;
+    assert_eq!(vector_shapes.edit_page(1)?.non_editable, None);
     Ok(())
 }
 
@@ -425,6 +705,96 @@ fn font_substitution_is_deterministic_and_reported() -> TestResult<()> {
 }
 
 #[test]
+fn system_truetype_font_is_embedded_reopened_and_remains_editable() -> TestResult<()> {
+    let catalog = mpdfu_engine::FontCatalog::discover();
+    let mut selected = None;
+    for system_font in &catalog.fonts {
+        if !system_font
+            .path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
+        {
+            continue;
+        }
+        let mut candidate = open(&simple_pdf("", "[0 0 300 200]", ""))?;
+        let transaction = candidate.insert_text(
+            1,
+            "EMBEDDED-FONT",
+            PageBox {
+                x1: 20.0,
+                y1: 80.0,
+                x2: 180.0,
+                y2: 105.0,
+            },
+            &FontRequest::new(&system_font.family),
+            18.0,
+            [0.0, 0.0, 0.0],
+        );
+        if let Ok(transaction) = transaction
+            && transaction.fonts.first().is_some_and(|font| font.embedded)
+            && candidate
+                .render_page_at_dpi(1, 72.0)
+                .is_ok_and(|rendered| rendered.rgba8.chunks_exact(4).any(|pixel| pixel[0] < 240))
+        {
+            selected = Some((candidate, system_font.family.clone()));
+            break;
+        }
+    }
+    let (mut doc, family) = selected.ok_or("no readable system TrueType font was found")?;
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("embedded-font.pdf");
+    doc.save(&first)?;
+    let mut reopened = Document::open(&first, None)?;
+    let parsed = lopdf::Document::load_mem(&std::fs::read(&first)?)?;
+    let page_id = *parsed.get_pages().get(&1).ok_or("reopened page missing")?;
+    let resources_id = parsed
+        .get_dictionary(page_id)?
+        .get(b"Resources")?
+        .as_reference()?;
+    let resources = parsed.get_dictionary(resources_id)?;
+    let fonts = resources.get(b"Font")?.as_dict()?;
+    let embedded = fonts.iter().any(|(_, value)| {
+        let Ok(reference) = value.as_reference() else {
+            return false;
+        };
+        let Ok(font) = parsed.get_dictionary(reference) else {
+            return false;
+        };
+        let Ok(descriptor) = font.get(b"FontDescriptor") else {
+            return false;
+        };
+        let Ok(descriptor_id) = descriptor.as_reference() else {
+            return false;
+        };
+        parsed
+            .get_dictionary(descriptor_id)
+            .is_ok_and(|dict| dict.get(b"FontFile2").is_ok())
+    });
+    assert!(embedded, "a reopened font resource must contain FontFile2");
+
+    let object = reopened
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("EMBEDDED-FONT"))
+        .ok_or("inserted text using the embedded font was not discoverable")?;
+    assert!(object.editable);
+    reopened.edit_object_text(1, &object.id, "EDITED-EMBEDDED", None, None, None)?;
+    let second = dir.path().join("edited-embedded-font.pdf");
+    reopened.save(&second)?;
+    let final_doc = Document::open(&second, None)?;
+    let bytes = std::fs::read(&second)?;
+    assert!(bytes_contains(&bytes, "EDITED-EMBEDDED"));
+    let rendered = final_doc.render_page_at_dpi(1, 72.0)?;
+    assert!(
+        rendered.rgba8.chunks_exact(4).any(|pixel| pixel[0] < 240),
+        "the reopened embedded font should render visible glyph pixels (family {family})"
+    );
+    Ok(())
+}
+
+#[test]
 fn inserted_png_image_reopens_and_extracts() -> TestResult<()> {
     let dir = tempfile::tempdir()?;
     let mut png = Cursor::new(Vec::new());
@@ -461,6 +831,46 @@ fn inserted_png_image_reopens_and_extracts() -> TestResult<()> {
 }
 
 #[test]
+fn extracted_jpeg_keeps_its_original_encoded_bytes() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let mut jpeg = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([30, 60, 90])))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)?;
+    let jpeg_bytes = jpeg.into_inner();
+    let mut doc = open(&simple_pdf(
+        "BT /F1 12 Tf 10 10 Td (BASE) Tj ET",
+        "[0 0 300 200]",
+        "",
+    ))?;
+    doc.insert_image_bytes(
+        1,
+        &jpeg_bytes,
+        PageBox {
+            x1: 30.0,
+            y1: 40.0,
+            x2: 90.0,
+            y2: 80.0,
+        },
+    )?;
+    let output = dir.path().join("jpeg.pdf");
+    doc.save(&output)?;
+    let reopened = open(&std::fs::read(&output)?)?;
+    let image = reopened
+        .embedded_images()?
+        .into_iter()
+        .find(|image| image.format == mpdfu_engine::ImageFormat::Jpeg)
+        .ok_or("reopened JPEG image was not discovered")?;
+    assert_eq!(image.bytes, jpeg_bytes);
+    let paths = reopened.extract_images(dir.path())?;
+    let extracted = paths
+        .into_iter()
+        .find(|path| path.extension().is_some_and(|ext| ext == "jpg"))
+        .ok_or("JPEG was not extracted with its native extension")?;
+    assert_eq!(std::fs::read(extracted)?, jpeg_bytes);
+    Ok(())
+}
+
+#[test]
 fn invalid_edits_do_not_corrupt_the_document() -> TestResult<()> {
     let mut doc = open(&mixed_pdf())?;
     let before = doc.to_bytes()?;
@@ -471,6 +881,19 @@ fn invalid_edits_do_not_corrupt_the_document() -> TestResult<()> {
     assert!(
         doc.move_objects(1, &["t0".to_owned()], f64::NAN, 0.0)
             .is_err()
+    );
+    assert!(
+        doc.insert_image_bytes(
+            1,
+            b"not an image",
+            PageBox {
+                x1: 10.0,
+                y1: 10.0,
+                x2: 40.0,
+                y2: 40.0,
+            },
+        )
+        .is_err()
     );
     assert!(doc.resize_objects(1, &["t0".to_owned()], 0.0, 1.0).is_err());
     assert!(
@@ -485,9 +908,180 @@ fn invalid_edits_do_not_corrupt_the_document() -> TestResult<()> {
         )
         .is_err()
     );
+    let bounds = PageBox {
+        x1: 10.0,
+        y1: 10.0,
+        x2: 100.0,
+        y2: 30.0,
+    };
+    let font = FontRequest::new("A missing family");
+    for (box_value, size, color, text) in [
+        (bounds, 0.0, [0.0, 0.0, 0.0], "INSERT"),
+        (
+            PageBox {
+                x1: 10.0,
+                y1: 10.0,
+                x2: 10.0,
+                y2: 30.0,
+            },
+            12.0,
+            [0.0, 0.0, 0.0],
+            "INSERT",
+        ),
+        (bounds, 12.0, [0.0, 1.5, 0.0], "INSERT"),
+        (bounds, 12.0, [0.0, 0.0, 0.0], "UNSUPPORTED-☃"),
+    ] {
+        assert!(
+            doc.insert_text(1, text, box_value, &font, size, color)
+                .is_err()
+        );
+        assert_eq!(doc.to_bytes()?, before);
+    }
     assert_eq!(doc.to_bytes()?, before);
     assert_eq!(doc.page_count(), 1);
     assert!(doc.edit_page(1)?.objects.len() >= 3);
+    Ok(())
+}
+
+#[test]
+fn invalid_late_geometry_and_text_options_leave_document_bytes_unchanged() -> TestResult<()> {
+    let mut doc = open(&mixed_pdf())?;
+    let text_id = doc
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("TARGET-TEXT-42"))
+        .map(|object| object.id)
+        .ok_or("no target")?;
+
+    let before_geometry = doc.to_bytes()?;
+    assert!(
+        doc.set_page_geometry(
+            1,
+            &PageGeometry {
+                media_box: Some(PageBox {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 400.0,
+                    y2: 300.0,
+                }),
+                crop_box: Some(PageBox {
+                    x1: 10.0,
+                    y1: 10.0,
+                    x2: 10.0,
+                    y2: 290.0,
+                }),
+                rotation: Some(90),
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(doc.to_bytes()?, before_geometry);
+
+    let before_text = doc.to_bytes()?;
+    for (size, color) in [(Some(f64::NAN), None), (None, Some([0.0, 1.1, 0.0]))] {
+        assert!(
+            doc.edit_object_text(
+                1,
+                &text_id,
+                "REPLACEMENT",
+                Some(&FontRequest::new("A missing family")),
+                size,
+                color,
+            )
+            .is_err()
+        );
+        assert_eq!(doc.to_bytes()?, before_text);
+    }
+    assert!(
+        doc.edit_object_text(1, &text_id, "unsupported-☃", None, None, None)
+            .is_err()
+    );
+    assert_eq!(doc.to_bytes()?, before_text);
+
+    let mut default_encoding = open(&simple_pdf(
+        "BT /F1 12 Tf 10 10 Td (ASCII) Tj ET",
+        "[0 0 300 200]",
+        "",
+    ))?;
+    let id = default_encoding
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.kind == EditableKind::Text)
+        .map(|object| object.id)
+        .ok_or("no default-encoding text")?;
+    let before = default_encoding.to_bytes()?;
+    assert!(
+        default_encoding
+            .edit_object_text(1, &id, "café", None, None, None)
+            .is_err()
+    );
+    assert_eq!(default_encoding.to_bytes()?, before);
+    Ok(())
+}
+
+#[test]
+fn cid_and_custom_encoding_text_is_marked_read_only_and_preserved() -> TestResult<()> {
+    let original = cid_font_pdf();
+    let mut doc = open(&original)?;
+    let before = doc.to_bytes()?;
+    let info = doc.edit_page(1)?;
+    let text = info
+        .objects
+        .iter()
+        .find(|object| object.kind == EditableKind::Text)
+        .ok_or("CID text was not discovered")?;
+    assert!(!text.editable);
+    assert!(
+        text.text.is_none(),
+        "unmapped character codes must not be presented as decoded text"
+    );
+    assert!(
+        text.editability_issue
+            .as_deref()
+            .is_some_and(|issue| issue.contains("Type 0/CID"))
+    );
+    assert!(
+        info.warnings
+            .iter()
+            .any(|warning| warning.contains("read-only"))
+    );
+    assert!(
+        doc.edit_object_text(1, &text.id, "damaged", None, None, None)
+            .is_err()
+    );
+    assert_eq!(doc.to_bytes()?, before);
+
+    let mut custom = open(&custom_encoding_pdf())?;
+    let original_custom = custom.to_bytes()?;
+    let custom_text = custom
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.kind == EditableKind::Text)
+        .ok_or("custom-encoded text was not discovered")?;
+    assert!(!custom_text.editable);
+    assert!(
+        custom
+            .edit_object_text(1, &custom_text.id, "damaged", None, None, None)
+            .is_err()
+    );
+    assert_eq!(custom.to_bytes()?, original_custom);
+
+    let mut win_ansi = open(&mixed_pdf())?;
+    let supported = win_ansi
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("TARGET-TEXT-42"))
+        .ok_or("WinAnsi text was not discovered")?;
+    assert!(supported.editable);
+    assert!(
+        !win_ansi
+            .edit_object_text(1, &supported.id, "still editable", None, None, None)?
+            .is_empty()
+    );
     Ok(())
 }
 
