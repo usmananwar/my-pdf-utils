@@ -46,11 +46,14 @@ impl ReaderFormat {
 
     /// Whether opening this format can succeed in this build.
     ///
-    /// RAR-compressed comics are recognised so they can be rejected with an
-    /// explanation, never treated as ZIP.
+    /// CBR is openable through a separate bsdtar/libarchive helper; it is
+    /// still detected by content so it is never silently treated as ZIP.
     #[must_use]
     pub const fn is_openable(self) -> bool {
-        !matches!(self, Self::ComicRar)
+        matches!(
+            self,
+            Self::Pdf | Self::Epub | Self::ComicZip | Self::ComicRar
+        )
     }
 
     /// Extensions mapped to this format (lowercase, without the dot).
@@ -185,7 +188,7 @@ mod tests {
             detect_format(Path::new("comic.cbr"), RAR4_MAGIC),
             Some(ReaderFormat::ComicRar)
         );
-        assert!(!ReaderFormat::ComicRar.is_openable());
+        assert!(ReaderFormat::ComicRar.is_openable());
     }
 
     #[test]

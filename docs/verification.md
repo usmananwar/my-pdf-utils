@@ -82,7 +82,7 @@ never committed.
 | `core` | yes | basic and multi-page; PDF versions 1.4/1.5/1.7/2.0; letter/A4/custom geometry; rotation; outlines; annotations; forms; structural dummy signature objects (no key material; the second has an inconsistent `/ByteRange`); image-only scans; tagged; attachment; RC4-encrypted sample (reusing `tools/fixtures/generate_fixtures.py`). Cryptographic signature verification is PENDING. |
 | `malformed` | yes | 120 deterministic truncated/mutated files by default (count is a parameter) |
 | `images` | yes | PNG, BMP and PPM generated with `zlib`/`struct` only |
-| `containers` | partial | ePub (stored `mimetype` + OCF container) and CBZ (stored ZIP of images) generated; CBR emits `cbr-pending.json` because a deterministic, legal pure-Python RAR writer is not available from the standard library |
+| `containers` | yes | ePub (stored `mimetype` + OCF container), CBZ (stored ZIP of images), and CBR (deterministic stored-mode RAR4 and RAR5 archives with generated image pages) |
 | `conversion` | inputs only | TXT/HTML/RTF inputs plus a `conversion-outputs-pending.json`; output truth belongs to the conversion feature suite |
 | `ocr` | yes | 5x7 bitmap-font rendered images with word-level bounding boxes in `ocr-truth.json` |
 | `compare` | yes | a pair with planted text, annotation and metadata differences plus `compare-manifest.json` |
@@ -303,8 +303,10 @@ a harness hook is waiting.
 
 ## Known pending items
 
-- CBR truth data, conversion outputs, batch cadence, first-page render,
-  cancel/UI-stall, session restore and package-content notice verification.
+- Conversion outputs, batch cadence, first-page render, cancel/UI-stall,
+  session restore and package-content notice verification. CBR truth data is
+  now generated locally (RAR4/RAR5 stored archives with image pages) and
+  exercised by the reader tests; OS print-dialog walks remain manual.
   OCR accuracy is no longer pending: the clean English word-recall gate runs
   locally with a real helper (see `tools/verify/ocr/`).
 - Exit codes 1/7/8/9 in the black-box suite (covered by Rust dispatch tests).

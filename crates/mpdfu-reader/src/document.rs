@@ -2,7 +2,7 @@
 //!
 //! Formats are detected from content first (see [`crate::format`]): PDF
 //! header, ZIP container (ePub by extension, comic otherwise), or RAR
-//! (comic, refused with an explanation). Every variant exposes the same
+//! (comic, read through a separate local helper). Every variant exposes the same
 //! small reading surface - title, unit count, outline, search, and the
 //! format-specific rendering hooks - so the GUI has one session type.
 
@@ -50,7 +50,7 @@ impl ReaderDocument {
                 Ok(Self::Comic(ComicReader::open(path)?))
             }
             None => Err(MpdfuError::unsupported(
-                "unrecognised document format; the reader opens PDF, ePub, and CBZ comics (CBR needs conversion to CBZ)",
+                "unrecognised document format; the reader opens PDF, ePub, CBZ comics, and CBR comics through a local archive helper",
             )),
         }
     }
@@ -61,7 +61,7 @@ impl ReaderDocument {
         match self {
             Self::Pdf(_) => ReaderFormat::Pdf,
             Self::Epub(_) => ReaderFormat::Epub,
-            Self::Comic(_) => ReaderFormat::ComicZip,
+            Self::Comic(comic) => comic.format(),
         }
     }
 
@@ -390,6 +390,21 @@ mod tests {
                 .search("x", &SearchOptions::default(), 1)
                 .is_empty()
         );
+        assert!(document.outline().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn cbr_document_reads_pages_in_natural_order() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("comic.cbr");
+        std::fs::write(&path, crate::test_support::rar5_fixture()?)?;
+        let mut document = ReaderDocument::open(&path, None)?;
+        assert_eq!(document.format(), ReaderFormat::ComicRar);
+        assert_eq!(document.unit_name(), "page");
+        assert_eq!(document.page_count(), 3);
+        assert!(document.comic_page_bytes(0).is_ok());
+        assert!(document.comic_page_bytes(9).is_err());
         assert!(document.outline().is_empty());
         Ok(())
     }

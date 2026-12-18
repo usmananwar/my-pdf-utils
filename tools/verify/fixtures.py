@@ -17,9 +17,10 @@ Notes
     written to <OUT_DIR>/manifest.json. ``check`` rebuilds into a temporary
     directory and compares hashes.
   * Categories that require a feature which is not implemented yet (Office
-    conversion output, CBR, signature verification truth) are emitted as a
-    small JSON manifest with an explicit "pending" reason, never fabricated
-    output files.
+    conversion output, signature verification truth) are emitted as a small
+    JSON manifest with an explicit "pending" reason, never fabricated output
+    files. CBR truth data uses deterministic stored-mode RAR4/RAR5 archives
+    with generated image pages (see ``cbr_fixture``).
   * The encrypted sample reuses the independent pure-Python RC4 generator in
     tools/fixtures/generate_fixtures.py instead of duplicating it.
 
@@ -420,6 +421,82 @@ def ppm_bytes(width: int, height: int, rgb: bytes) -> bytes:
     return f"P6\n{width} {height}\n255\n".encode("ascii") + rgb
 
 
+# ---------------------------------------------------------------------------
+# Tiny stored-mode RAR writers for CBR truth data (BSD-compatible fixtures)
+# ---------------------------------------------------------------------------
+
+def rar_vint(value: int) -> bytes:
+    out = bytearray()
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def rar4_block(kind: int, flags: int, body: bytes) -> bytes:
+    header = bytes([kind]) + struct.pack("<HH", flags, len(body) + 7) + body
+    return struct.pack("<H", zlib.crc32(header) & 0xFFFF) + header
+
+
+def rar5_header(kind: int, flags: int, body: bytes) -> bytes:
+    payload = rar_vint(kind) + rar_vint(flags) + body
+    size = rar_vint(len(payload))
+    return struct.pack("<I", zlib.crc32(size + payload) & 0xFFFFFFFF) + size + payload
+
+
+def cbr_fixture(version: int) -> bytes:
+    """Small RAR4/RAR5 archive with generated, numbered image pages.
+
+    Only stored (uncompressed) entries are emitted. The writer is fully
+    deterministic and uses the standard library; no external archive tool,
+    copyrighted comic, or unlicensed asset is involved.
+    """
+    pages: list[tuple[str, bytes]] = [
+        ("page-1.png", png_bytes(4, 4, bytes((255, 0, 0)) * 16)),
+        ("page-10.png", png_bytes(4, 4, bytes((0, 255, 0)) * 16)),
+        ("page-2.png", png_bytes(4, 4, bytes((0, 0, 255)) * 16)),
+        ("notes.txt", b"not a page\n"),
+    ]
+    out = bytearray(
+        b"Rar!\x1a\x07\x00" if version == 4 else b"Rar!\x1a\x07\x01\x00"
+    )
+    if version == 4:
+        out += rar4_block(0x73, 0, b"\x00" * 6)
+        for name, data in pages:
+            name_bytes = name.encode("utf-8")
+            body = (
+                struct.pack("<II", len(data), len(data))
+                + bytes([3])
+                + struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
+                + struct.pack("<I", 0)
+                + bytes([20, 0x30])
+                + struct.pack("<H", len(name_bytes))
+                + struct.pack("<I", 0o644)
+                + name_bytes
+            )
+            out += rar4_block(0x74, 0, body) + data
+        out += rar4_block(0x7B, 0x4000, b"")
+    else:
+        out += rar5_header(1, 0, rar_vint(0))
+        for name, data in pages:
+            name_bytes = name.encode("utf-8")
+            body = (
+                rar_vint(len(data))
+                + rar_vint(0x04)
+                + rar_vint(len(data))
+                + rar_vint(0o644)
+                + struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
+                + rar_vint(0)
+                + rar_vint(1)
+                + rar_vint(len(name_bytes))
+                + name_bytes
+            )
+            out += rar5_header(2, 0x02, body) + data
+        out += rar5_header(5, 0, b"")
+    return bytes(out)
+
+
 def pattern_rgb(width: int, height: int) -> bytes:
     out = bytearray()
     for y in range(height):
@@ -773,22 +850,16 @@ def build_containers(corpus: Corpus) -> None:
         "containers",
         command,
     )
-    corpus.add_text(
-        "cbr-pending.json",
-        json.dumps(
-            {
-                "status": "PENDING",
-                "reason": (
-                    "A deterministic, legal pure-Python RAR writer is not provided by "
-                    "the standard library; CBR truth data is delegated to the owning "
-                    "feature suite when it lands."
-                ),
-            },
-            indent=2,
-        ),
-        "containers",
-        command,
-    )
+    # Real RAR4/RAR5 archives with generated image pages. These are read by
+    # the reader's separate bsdtar/libarchive helper; no archive entries are
+    # extracted to disk by the product.
+    for version in (4, 5):
+        corpus.add_bytes(
+            f"fixture-rar{version}.cbr",
+            cbr_fixture(version),
+            "containers",
+            command,
+        )
 
 
 def build_conversion(corpus: Corpus) -> None:
