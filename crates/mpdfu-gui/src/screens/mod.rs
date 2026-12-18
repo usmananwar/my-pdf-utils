@@ -337,6 +337,7 @@ mod tests {
         PlaceholderScreen, ScreenContext, ScreenHost, ScreenRegistry, ScreenView, default_registry,
     };
     use crate::DOMAINS;
+    use crate::a11y::test_support::render_frames;
     use crate::locale::Locale;
     use eframe::egui;
     use mpdfu_runtime::{DomainRegistration, ScreenSpec};
@@ -458,6 +459,46 @@ mod tests {
         });
         assert_eq!(host.created_count(), ids.len());
         assert!(actions.is_empty(), "placeholder screens request nothing");
+    }
+
+    /// Every registered screen - including domains that only have a shared
+    /// placeholder - must expose at least one named interactive control to
+    /// AccessKit and let Tab move focus. This is the cross-screen floor that
+    /// complements the per-screen name/role/state tests.
+    #[test]
+    fn every_registered_screen_exposes_named_controls() {
+        let registry = default_registry();
+        let ids: Vec<String> = registry.ids().map(str::to_owned).collect();
+        assert!(!ids.is_empty());
+        for id in ids {
+            let mut host = ScreenHost::new();
+            let mut actions = Vec::new();
+            let locale = Locale::from_tag("en-US");
+            let snapshot = render_frames(24, |ui| {
+                if let Some(screen) = host.screen_mut(&registry, &id) {
+                    let mut screen_ctx = ScreenContext {
+                        locale: &locale,
+                        active_document: None,
+                        actions: &mut actions,
+                    };
+                    screen.render(ui, &mut screen_ctx);
+                }
+            });
+            assert!(
+                !snapshot.controls().is_empty(),
+                "screen {id} exposed no named interactive control; labels: {:?}",
+                snapshot.labels()
+            );
+            assert!(
+                !snapshot.interactive_roles().is_empty(),
+                "screen {id} exposed no interactive role; controls: {:?}",
+                snapshot.controls()
+            );
+            assert!(
+                !snapshot.focused.is_empty(),
+                "screen {id} never moved focus on Tab"
+            );
+        }
     }
 
     #[test]

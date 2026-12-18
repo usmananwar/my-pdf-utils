@@ -256,6 +256,15 @@ Automated:
 - Dialogs focus their default button, Escape always resolves to the safe
   action, and destructive confirmations default to Cancel.
 - Modals are rendered every category in a headless egui pass.
+- Every registered screen and workspace is rendered headlessly with AccessKit
+  enabled by the shared harness in `src/a11y.rs`; tests assert names, roles,
+  toggled/value states and Tab focus traversal, and a cross-screen test fails if
+  any screen becomes nameless. Primary fields in the pages, conversion, forms,
+  security and batch workspaces carry explicit bundle-provided names that
+  preserve egui's role/value/placeholder (so password fields stay passwords).
+
+The archived screen inventory, findings and PENDING manual gates are in
+[`tools/verify/accessibility-audit-2026-12-18.md`](../../tools/verify/accessibility-audit-2026-12-18.md).
 
 Manual keyboard walkthrough (run before releasing shell changes):
 

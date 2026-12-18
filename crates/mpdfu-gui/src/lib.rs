@@ -24,6 +24,7 @@
 //! through AccessKit (the `accesskit` eframe feature is enabled). See
 //! `docs/architecture.md` for the workspace-level decision.
 
+pub mod a11y;
 pub mod action;
 pub mod app;
 pub mod branding;

@@ -62,16 +62,57 @@ RELEASE_BUDGETS_S = {
 QUICK_BUDGETS_S = {key: 120.0 for key in RELEASE_BUDGETS_S}
 
 PENDING_OPERATIONS = [
-    ("gui-first-page", "Reader rendering exists; the harness has no first-page timing instrumentation"),
+    (
+        "gui-first-page",
+        "The reader renders pages and caches textures, but this harness has no "
+        "in-process first-page timing hook; the <=2 s median/10-open gate needs "
+        "a GUI instrumentation build (manual gate)",
+    ),
     (
         "cancel-acknowledgement",
-        "Create cancellation has active-child regression coverage; this harness does not benchmark acknowledgement latency",
+        "Cooperative cancellation is implemented and covered by JobManager "
+        "regression tests; this harness does not time the <=1 s acknowledgement "
+        "or the <=5 s clean termination on a real long operation (manual gate)",
     ),
-    ("ui-thread-stall", "requires an interactive GUI instrumentation harness"),
-    ("ocr", "OCR runs through the local helper but is not wired into a timed benchmark operation yet (helper discovery, rasterisation and recognition are not instrumented)"),
-    ("conversion", "image2pdf, scan and convert are implemented; convert fidelity is measured by tools/verify/convert/fidelity.py rather than timed here, and scanner throughput needs real hardware (manual release gate)"),
-    ("batch-cadence", "batch is implemented and its per-item/second cadence is asserted by the Rust engine and batch CLI tests; this benchmark does not instrument process stderr flush timing"),
-    ("session-restore", "session persistence/restore is not implemented"),
+    (
+        "ui-thread-stall",
+        "The <=100 ms UI-thread bound during a 500 MB conversion needs an "
+        "interactive event-loop instrumentation harness (manual gate)",
+    ),
+    (
+        "ocr-100-pages",
+        "OCR is implemented through the local offline helper; the <=300 s gate "
+        "for 100 scanned pages at 300 dpi needs a scanned-page corpus and is not "
+        "measured here (manual gate)",
+    ),
+    (
+        "conversion-2000-pages",
+        "TXT/HTML/DOCX/XLSX/PDF-A conversion is implemented; only a small "
+        "typical-document convert is timed below, not the 2,000-page envelope "
+        "gate (manual gate)",
+    ),
+    (
+        "batch-cadence",
+        "Batch per-item statuses and reports are covered by engine/CLI tests; "
+        "this harness does not timestamp stderr/--json flush intervals on a "
+        ">=60 s real batch (manual gate)",
+    ),
+    (
+        "session-restore",
+        "Reader session persistence/restore is implemented and covered by GUI "
+        "tests; this harness does not time restoring 10 tabs (manual gate)",
+    ),
+    (
+        "search-2000-pages",
+        "Whole-document text search lives in the reader/engine, not the CLI; "
+        "the <=5 s gate needs an in-process harness (manual gate)",
+    ),
+    (
+        "memory-2000-4000-pages",
+        "Peak RSS is read from getrusage on Unix; that API is unavailable on "
+        "Windows, so no peak-RSS number is fabricated here. The <=4 GB / no-OOM "
+        "gates need a reference-class Unix run or OS instrumentation (manual gate)",
+    ),
 ]
 
 
@@ -250,6 +291,12 @@ def run_suite(
                 binary, "rotate", str(pdf), "--angle", "90", "--out-dir", str(work),
                 "--overwrite",
             ],
+            # Informational: a real, timed conversion on the small typical
+            # corpus. It is NOT the 2,000-page TXT/HTML/DOCX/XLSX/PDF-A gate.
+            "convert-txt-typical": [
+                binary, "convert", "txt", str(pdf), "--out", "b convert",
+                "--out-dir", str(work), "--overwrite",
+            ],
         }
         if gui_binary.is_file():
             commands["gui-smoke-exit"] = [str(gui_binary), "--smoke-exit"]
@@ -286,7 +333,8 @@ def run_suite(
                     rss_values.append(sample["peak_rss_kib"])
             summary = stats(samples)
             budget = budgets.get(name)
-            within = budget is not None and summary["median_s"] <= budget
+            informational = budget is None
+            within = informational or summary["median_s"] <= budget
             all_ok = all(code == 0 for code in codes)
             # Quick mode is a CI smoke measurement only: it never gates a
             # release and its comparison is advisory, never a release PASS.
@@ -296,7 +344,11 @@ def run_suite(
                 budget_key = "advisory_within_budget"
             else:
                 status = "PASS" if (all_ok and within) else "FAIL"
-                budget_label = f"release budget {budget}s"
+                budget_label = (
+                    "informational (no published budget for this small corpus)"
+                    if informational
+                    else f"release budget {budget}s"
+                )
                 budget_key = "within_budget"
             report.add(
                 f"benchmark/{name}",

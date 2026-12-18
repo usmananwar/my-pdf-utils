@@ -13,7 +13,10 @@ Accessibility is treated as a release gate, not an afterthought.
   never escapes behind a modal.
 - **Accessible names and roles**: the GUI runs with AccessKit enabled; icon-only
   controls carry tooltips and accessible labels; tabs expose their selected
-  state; progress bars expose values.
+  state; progress bars expose values. Primary text fields, combo boxes and
+  password fields now expose programmatic names in addition to their values.
+  Headless tree/keyboard tests cover every registered screen and workspace
+  (see the [audit report](../tools/verify/accessibility-audit-2026-12-18.md)).
 - **Contrast**: text contrast is at least 4.5:1 and focus outlines at least
   3:1 against every surface, enforced by unit tests. Status tones always pair a
   colour with a glyph and text, never colour alone.
@@ -32,6 +35,18 @@ Accessibility is treated as a release gate, not an afterthought.
 - The UI language is English only; locale formatting follows the OS.
 - High-contrast OS themes are not separately tested; the app has its own light
   and dark themes with tested contrast.
+
+## Scope of the claim
+
+This is an internal audit, not a certification or a declaration of full WCAG
+2.2 AA conformance. The automated checks cover names, roles, states, focus
+traversal, contrast arithmetic and scaling arithmetic; they do not replace a
+human keyboard or screen-reader walkthrough. The archived audit and its PENDING
+manual gates are in
+[`tools/verify/accessibility-audit-2026-12-18.md`](../tools/verify/accessibility-audit-2026-12-18.md).
+
+PDF/UA authoring and tag remediation are out of scope. Non-structural
+operations preserve existing PDF tags, but the product makes no PDF/UA claim.
 
 ## Getting help or reporting a barrier
 
