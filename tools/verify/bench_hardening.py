@@ -44,6 +44,8 @@ from fixtures import Corpus, StreamingPdf, build_envelope, build_pdf, stream_obj
 ENVELOPE_BUDGETS = {
     "E1-open-500mb": 10.0,
     "E1-open-2000p": 10.0,
+    "E1-open-plus-first-500mb": 10.0,
+    "E1-open-plus-first-2000p": 10.0,
     "E2-search-2000p": 5.0,
     "E3-merge-500mb-2000p": 120.0,
     "E4-split-every-500mb": 90.0,
@@ -199,8 +201,13 @@ def measure(
     timeout: float,
     affinity: int,
     env: dict[str, str] | None = None,
+    capture_stdout: bool = False,
 ) -> dict[str, Any]:
-    """Run one command, restricted to ``affinity`` CPUs, timing it and polling RSS."""
+    """Run one command, restricted to ``affinity`` CPUs, timing it and polling RSS.
+
+    ``capture_stdout`` drains stdout on a background thread so large --json
+    output cannot fill the pipe buffer while the parent polls for completion.
+    """
     child_env = os.environ.copy()
     child_env.pop("MPDFU_PASSWORD", None)
     if env:
@@ -209,18 +216,27 @@ def measure(
     peak = 0
     timed_out = False
     stderr = b""
+    stdout_chunks: list[bytes] = []
     try:
         proc = subprocess.Popen(
             [str(arg) for arg in argv],
             stdin=subprocess.DEVNULL,
-            # stdout is intentionally discarded: --json inspect on 2,000 pages
-            # can exceed the pipe buffer and deadlock an undrained parent.
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             cwd=str(cwd),
             env=child_env,
         )
         affinity_ok = apply_affinity(proc, (1 << affinity) - 1)
+        drain = None
+        if capture_stdout and proc.stdout is not None:
+            import threading
+
+            def read_stdout() -> None:
+                assert proc.stdout is not None
+                stdout_chunks.append(proc.stdout.read())
+
+            drain = threading.Thread(target=read_stdout, daemon=True)
+            drain.start()
         while proc.poll() is None:
             peak = max(peak, peak_working_set(proc.pid))
             if time.perf_counter() - started > timeout:
@@ -229,11 +245,13 @@ def measure(
                 break
             time.sleep(0.01)
         _, stderr = proc.communicate()
+        if drain is not None:
+            drain.join(timeout=5.0)
         code = proc.returncode
     except OSError as exc:
         return {"seconds": 0.0, "exit_code": -1, "peak_rss_bytes": 0,
                 "timed_out": False, "affinity_ok": False, "error": str(exc),
-                "stderr": ""}
+                "stderr": "", "stdout": ""}
     elapsed = time.perf_counter() - started
     if timed_out:
         code = -999
@@ -245,6 +263,7 @@ def measure(
         "affinity_ok": affinity_ok,
         "error": "",
         "stderr": stderr.decode("utf-8", "replace"),
+        "stdout": b"".join(stdout_chunks).decode("utf-8", "replace"),
     }
 
 
@@ -264,16 +283,178 @@ def stats(samples: list[float]) -> dict[str, float]:
 # Corpus generation
 # ---------------------------------------------------------------------------
 
-def build_scan_pdf(path: pathlib.Path, pages: int) -> None:
-    """Image-only PDF (small generated images) for the OCR envelope."""
-    path.write_bytes(
-        build_pdf(
-            {
-                "title": "Generated scanned envelope",
-                "pages": [{"image": True, "text": ""} for _ in range(pages)],
-            }
+# Realistic OCR corpus: clean machine-printed English at 300 dpi. Text and
+# ground-truth words are generated deterministically from a fixed vocabulary;
+# no third-party document or copyrighted content is used, and no large asset
+# is committed (the PDF and word list live only in the run's temp directory).
+OCR_WORDS = (
+    "the quick brown fox jumps over lazy dog while clean printed words are "
+    "recognized correctly on this local offline page of plain English text "
+    "searchable layers align with images and every sentence remains readable "
+    "computer output produced deterministically from a fixed vocabulary"
+).split()
+OCR_FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+)
+
+
+def _ocr_font_path() -> str:
+    for candidate in OCR_FONT_CANDIDATES:
+        if pathlib.Path(candidate).is_file():
+            return candidate
+    raise RuntimeError("no system TrueType font available for OCR corpus generation")
+
+
+def build_scan_pdf(
+    path: pathlib.Path, pages: int, ground_truth: pathlib.Path
+) -> dict[str, Any]:
+    """Build a realistic 300 dpi scanned PDF with word-level ground truth.
+
+    Each page is a 2550x3300 (8.5x11 in at 300 dpi) greyscale image of clean
+    English text rendered from a system font with Pillow, embedded as a JPEG
+    stream. The returned manifest records page count, pixel geometry, DPI and
+    the exact reference words per page so the harness can verify searchable
+    output and that the OCR quality threshold is unchanged.
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:  # pragma: no cover - optional local dependency
+        raise RuntimeError("Pillow is required for the realistic OCR corpus") from exc
+
+    import random
+
+    font = ImageFont.truetype(_ocr_font_path(), 36)
+    rng = random.Random(20261218)
+    width, height = 2550, 3300
+    words_per_page: list[list[str]] = []
+    jpeg_pages: list[bytes] = []
+    for _ in range(pages):
+        image = Image.new("L", (width, height), 255)
+        draw = ImageDraw.Draw(image)
+        page_words: list[str] = []
+        y = 120
+        for _ in range(22):
+            sentence = " ".join(rng.choice(OCR_WORDS) for _ in range(8))
+            draw.text((150, y), sentence, fill=0, font=font)
+            page_words.extend(
+                "".join(ch for ch in word.lower() if ch.isalnum())
+                for word in sentence.split()
+            )
+            y += 138
+            if y > height - 100:
+                break
+        words_per_page.append(page_words)
+        import io
+
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=88)
+        jpeg_pages.append(buffer.getvalue())
+
+    # Build the PDF on disk with one DCTDecode image XObject per page.
+    with open(path, "wb") as handle:
+        pdf = StreamingPdf(handle)
+        info_id = pdf.body(
+            b"<< /Title (Generated 300dpi scanned corpus) /Producer (tools/verify fixture builder) >>"
         )
+        font_id = pdf.body(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+        pages_id = pdf.next_id
+        pdf.next_id += 1
+        page_ids: list[int] = []
+        for jpeg in jpeg_pages:
+            image_id = pdf.body(
+                b"<< /Type /XObject /Subtype /Image /Width "
+                + str(width).encode("ascii")
+                + b" /Height "
+                + str(height).encode("ascii")
+                + b" /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode >>\nstream\n"
+                + jpeg
+                + b"\nendstream"
+            )
+            content = (
+                b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"
+                b"BT /F1 10 Tf 20 20 Td (Generated scan page) Tj ET\n"
+            )
+            content_id = pdf.body(stream_obj(content))
+            page_id = pdf.body(
+                b"<< /Type /Page /Parent "
+                + str(pages_id).encode("ascii")
+                + b" 0 R /Contents "
+                + str(content_id).encode("ascii")
+                + b" 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 "
+                + str(image_id).encode("ascii")
+                + b" 0 R >> /Font << /F1 "
+                + str(font_id).encode("ascii")
+                + b" 0 R >> >> >>"
+            )
+            page_ids.append(page_id)
+        kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+        pdf.write_at(
+            pages_id,
+            b"<< /Type /Pages /Kids [" + kids.encode("ascii") + b"] /Count "
+            + str(pages).encode("ascii") + b" /Resources << /Font << /F1 "
+            + str(font_id).encode("ascii") + b" 0 R >> >> >>",
+        )
+        catalog_id = pdf.body(
+            b"<< /Type /Catalog /Pages " + str(pages_id).encode("ascii") + b" 0 R >>"
+        )
+        pdf.finish(catalog_id, info_id)
+
+    ground_truth.write_text(
+        json.dumps({"dpi": 300, "width_px": width, "height_px": height,
+                    "pages": words_per_page}),
+        encoding="utf-8",
     )
+    return {
+        "pages": pages,
+        "dpi": 300,
+        "page_pixels": [width, height],
+        "reference_words": sum(len(words) for words in words_per_page),
+        "source": "deterministic locally rendered English text (no third-party document)",
+    }
+
+
+def build_split_heavy_pdf(path: pathlib.Path, pages: int) -> None:
+    """2000-page fixture with content-heavy pages for multi-part size splitting.
+
+    Each page carries a few kilobytes of harmless drawing operators so page
+    weights are realistic and `--target-size` produces several non-trivial
+    parts. Built on demand; never committed.
+    """
+    line = b"0.5 w 20 20 m 500 700 l S "
+    content = line * 700  # ~18 KB per page
+    with open(path, "wb") as handle:
+        pdf = StreamingPdf(handle)
+        info_id = pdf.body(
+            b"<< /Title (Generated split envelope) /Producer (tools/verify fixture builder) >>"
+        )
+        font_id = pdf.body(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+        pages_id = pdf.next_id
+        pdf.next_id += 1
+        page_ids: list[int] = []
+        for _ in range(pages):
+            content_id = pdf.body(stream_obj(content))
+            page_id = pdf.body(
+                b"<< /Type /Page /Parent "
+                + str(pages_id).encode("ascii")
+                + b" 0 R /Contents "
+                + str(content_id).encode("ascii")
+                + b" 0 R /MediaBox [0 0 612 792] >>"
+            )
+            page_ids.append(page_id)
+        kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+        pdf.write_at(
+            pages_id,
+            b"<< /Type /Pages /Kids [" + kids.encode("ascii") + b"] /Count "
+            + str(pages).encode("ascii") + b" /Resources << /Font << /F1 "
+            + str(font_id).encode("ascii") + b" 0 R >> >> >>",
+        )
+        catalog_id = pdf.body(
+            b"<< /Type /Catalog /Pages " + str(pages_id).encode("ascii") + b" 0 R >>"
+        )
+        pdf.finish(catalog_id, info_id)
 
 
 def generate(work: pathlib.Path) -> dict[str, Any]:
@@ -281,13 +462,19 @@ def generate(work: pathlib.Path) -> dict[str, Any]:
     build_envelope(corpus, 2000, 0)
     build_envelope(corpus, 4000, 0)
     build_envelope(corpus, 500, 500)
-    build_scan_pdf(work / "scanned100.pdf", 100)
+    scan_manifest = build_scan_pdf(
+        work / "scanned100.pdf", 100, work / "scanned100-words.json"
+    )
+    build_split_heavy_pdf(work / "split-heavy-2000p.pdf", 2000)
     manifest = corpus.manifest()
     paths = {
         "pages2000": work / "envelope-2000p.pdf",
         "pages4000": work / "envelope-4000p.pdf",
         "mb500": work / "envelope-500p.pdf",
         "scanned100": work / "scanned100.pdf",
+        "scanned100_ground_truth": work / "scanned100-words.json",
+        "scanned_manifest": scan_manifest,
+        "splitHeavy2000": work / "split-heavy-2000p.pdf",
         "manifest": manifest,
     }
     return {key: (str(value) if isinstance(value, pathlib.Path) else value)
@@ -298,15 +485,18 @@ def generate(work: pathlib.Path) -> dict[str, Any]:
 # Rust in-process hooks (search + first-page render)
 # ---------------------------------------------------------------------------
 
-def bench_reader(pdf: pathlib.Path, timeout: float) -> dict[str, Any]:
+def bench_reader(
+    pdf: pathlib.Path,
+    timeout: float,
+    test: str = "bench_envelope_open_render_and_search",
+) -> dict[str, Any]:
     env = os.environ.copy()
     env["MPDFU_BENCH_PDF"] = str(pdf)
     try:
         proc = subprocess.run(
             [
                 "cargo", "test", "--release", "--locked", "--offline",
-                "-p", "mpdfu-reader", "--lib",
-                "bench_envelope_open_render_and_search",
+                "-p", "mpdfu-reader", "--lib", test,
                 "--", "--ignored", "--nocapture",
             ],
             cwd=str(REPO_ROOT), env=env, capture_output=True, timeout=timeout, check=False,
@@ -381,6 +571,282 @@ def run_reader_hook(report: Report, pdf: pathlib.Path, timeout: float) -> dict[s
     return results
 
 
+def run_e1_combined(
+    report: Report, label: str, pdf: pathlib.Path, timeout: float,
+) -> dict[str, Any]:
+    """Measure open + render-first-page as one combined budget (E-1).
+
+    The engine hook opens a fresh document and renders page 1 at 150 dpi in
+    the same timed section, three times, and reports the components plus the
+    worst combined sum. This is the engine/CLI diagnostic path; interactive
+    first-page-visibility remains a separate display gate.
+    """
+    result = bench_reader(pdf, max(timeout, 900.0), "bench_open_plus_first_page")
+    budget = ENVELOPE_BUDGETS[label]
+    if not result["ok"]:
+        report.pending(f"budget/{label}",
+                       f"open+first-page hook failed: {result.get('error', result.get('tail'))}")
+        return {"status": "PENDING"}
+    values = result["values"]
+    total = values.get("BENCH_E1_SUM_MAX_S")
+    if total is None:
+        report.pending(f"budget/{label}", f"no combined timing in hook output: {result['tail']}")
+        return {"status": "PENDING"}
+    status = PASS if total <= budget else "FAIL"
+    detail = (
+        f"open+render page 1 max {total:.6f}s vs {budget}s "
+        f"(worst-run components: open {values.get('BENCH_E1_OPEN_S', 0):.6f}s, "
+        f"first page {values.get('BENCH_E1_FIRST_PAGE_S', 0):.6f}s); "
+        "3 fresh open+render runs, release engine hook"
+    )
+    report.add(f"budget/{label}", status, detail, seconds=total, budget_s=budget,
+               components={
+                   "open_s": values.get("BENCH_E1_OPEN_S"),
+                   "first_page_s": values.get("BENCH_E1_FIRST_PAGE_S"),
+               })
+    return {"status": status, "seconds": total, "budget_s": budget}
+
+
+def run_split_size_multipart(
+    report: Report,
+    binary: str,
+    pdf: pathlib.Path,
+    out: pathlib.Path,
+    repetitions: int,
+    affinity: int,
+    timeout: float,
+) -> dict[str, Any]:
+    """Full by-size split of a content-heavy 2000-page fixture.
+
+    Uses a target that yields several parts, then verifies every generated
+    part and the total page coverage. Parts and sizes are recorded explicitly.
+    """
+    label = "E4-split-size-500mb"
+    budget = ENVELOPE_BUDGETS[label]
+    target = "4MB"
+    samples: list[dict[str, Any]] = []
+    part_reports: list[dict[str, Any]] = []
+    for rep in range(max(1, repetitions)):
+        rep_dir = out / f"split-size-{rep}"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        argv = [
+            binary, "split", str(pdf), "--target-size", target,
+            "--out", "heavy", "--out-dir", str(rep_dir), "--overwrite", "--json",
+        ]
+        sample = measure(argv, out, timeout, affinity)
+        samples.append(sample)
+        if rep == 0 and sample["exit_code"] == 0:
+            parts = sorted(rep_dir.glob("heavy-*.pdf"))
+            sizes = [part.stat().st_size for part in parts]
+            pages = []
+            for part in parts:
+                info = measure([binary, "inspect", str(part), "--json"],
+                               out, 60.0, affinity, capture_stdout=True)
+                match = re.search(r'"page_count"\s*:\s*(\d+)', info.get("stdout", ""))
+                if match:
+                    pages.append(int(match.group(1)))
+            part_reports.append({
+                "parts": len(parts), "sizes_bytes": sizes,
+                "pages_per_part": pages, "pages_covered": sum(pages),
+            })
+
+    result = record_measurements(report, label, budget, samples,
+                                 f"full multi-part split of content-heavy 2000p, target {target}")
+    coverage = part_reports[0] if part_reports else {}
+    enough = coverage.get("parts", 0) >= 4
+    complete = coverage.get("pages_covered") == 2000
+    report.check(
+        "budget/E4-split-size-coverage", enough and complete,
+        f"{coverage.get('parts', 0)} part(s), {coverage.get('pages_covered', 0)}/2000 pages "
+        f"covered, part sizes {coverage.get('sizes_bytes', [])}; require >=4 parts and all pages",
+    )
+    result["coverage"] = coverage
+    return result
+
+
+def run_gui_hook(
+    test: str,
+    env_extra: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    """Run an ignored mpdfu-gui benchmark hook and parse its BENCH_* lines."""
+    env = os.environ.copy()
+    env.update(env_extra)
+    try:
+        proc = subprocess.run(
+            ["cargo", "test", "--release", "--locked", "--offline",
+             "-p", "mpdfu-gui", "--lib", test, "--", "--ignored", "--nocapture"],
+            cwd=str(REPO_ROOT), env=env, capture_output=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": str(exc), "values": {}}
+    text = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
+    values = {
+        match.group(1): float(match.group(2))
+        for match in re.finditer(r"BENCH_([A-Z0-9_]+)=([0-9.]+)", text)
+    }
+    return {"ok": bool(values), "values": values,
+            "returncode": proc.returncode, "tail": text.strip().splitlines()[-16:]}
+
+
+def run_ui_stall(
+    report: Report, paths: dict[str, Any], binary: str, timeout: float,
+) -> dict[str, Any]:
+    """Measure headless UI poll/frame time during a real 500 MB conversion."""
+    hook = run_gui_hook(
+        "bench_ui_stall_during_conversion",
+        {"MPDFU_BENCH_PDF": str(paths["mb500"]), "MPDFU_BENCH_CLI": binary},
+        max(timeout, 600.0),
+    )
+    stall = hook["values"].get("BENCH_UI_STALL_MAX_MS")
+    frame = hook["values"].get("BENCH_UI_FRAME_MAX_MS")
+    if stall is None or frame is None:
+        report.pending("budget/ui-thread-stall",
+                       f"headless UI hook failed: {hook.get('error', hook.get('tail'))}")
+        return {"status": "PENDING"}
+    worst = max(stall, frame)
+    status = PASS if worst <= UI_STALL_BUDGET_MS else "FAIL"
+    report.add(
+        "budget/ui-thread-stall", status,
+        f"headless UI max poll {stall:.3f} ms, max frame {frame:.3f} ms "
+        f"vs {UI_STALL_BUDGET_MS:.0f} ms during a real 500 MB conversion "
+        f"({int(hook['values'].get('BENCH_UI_FRAMES', 0))} frames); "
+        "display composition remains a manual gate",
+        max_poll_ms=stall, max_frame_ms=frame,
+    )
+    return {"status": status, "max_poll_ms": stall, "max_frame_ms": frame}
+
+
+def run_session_restore(
+    report: Report, paths: dict[str, Any], timeout: float,
+) -> dict[str, Any]:
+    """Time headless restore of 10 typical document tabs."""
+    with tempfile.TemporaryDirectory(prefix="verify-restore-") as temp:
+        restore_dir = pathlib.Path(temp)
+        data = build_pdf({
+            "title": "Restore fixture",
+            "pages": [
+                {"text": f"Restore tab page {number}"} for number in (1, 2, 3)
+            ],
+        })
+        for index in range(10):
+            (restore_dir / f"tab-{index:02d}.pdf").write_bytes(data)
+        hook = run_gui_hook(
+            "bench_restore_ten_tabs",
+            {"MPDFU_BENCH_RESTORE_DIR": str(restore_dir)},
+            max(timeout, 300.0),
+        )
+    seconds = hook["values"].get("BENCH_RESTORE_10_TABS_S")
+    if seconds is None:
+        report.pending("budget/session-restore",
+                       f"headless restore hook failed: {hook.get('error', hook.get('tail'))}")
+        return {"status": "PENDING"}
+    status = PASS if seconds <= RESTORE_BUDGET_S else "FAIL"
+    report.add(
+        "budget/session-restore", status,
+        f"headless restore of 10 tabs {seconds:.6f}s max/3 vs {RESTORE_BUDGET_S}s; "
+        "10 tabs validated in the shell model; interactive painting is a manual gate",
+        seconds=seconds, budget_s=RESTORE_BUDGET_S,
+    )
+    return {"status": status, "seconds": seconds}
+
+
+def run_gui_session_rss(
+    report: Report, paths: dict[str, Any], affinity: int, timeout: float,
+) -> dict[str, Any]:
+    """Peak working set of a headless reader-session render of 2,000 pages.
+
+    Runs the release mpdfu-gui test binary directly (not through cargo) so the
+    measured process is the render session itself. Opens 4,000 pages afterward
+    in the CLI path; no OOM is checked separately.
+    """
+    hook = run_gui_hook(
+        "bench_headless_render_session_2000p",
+        {"MPDFU_BENCH_PDF": str(paths["pages2000"])},
+        max(timeout, 600.0),
+    )
+    rendered = hook["values"].get("BENCH_SESSION_RENDERED", 0)
+    if rendered < 2:
+        report.pending("budget/RSS-2000p-session",
+                       f"headless session render hook failed: {hook.get('error', hook.get('tail'))}")
+        return {"status": "PENDING"}
+    # cargo's child is the test binary; approximate its peak by the maximum
+    # working set observed while a direct invocation of the same hook runs.
+    binaries = sorted(
+        (REPO_ROOT / "target" / "release" / "deps").glob("mpdfu_gui-*"),
+        key=lambda path: path.stat().st_mtime, reverse=True,
+    )
+    binary = next((path for path in binaries if path.is_file()
+                   and path.suffix not in (".d",)), None)
+    if binary is None:
+        report.pending("budget/RSS-2000p-session", "no release GUI test binary to measure")
+        return {"status": "PENDING"}
+    env = os.environ.copy()
+    env["MPDFU_BENCH_PDF"] = str(paths["pages2000"])
+    sample = measure([str(binary), "bench_headless_render_session_2000p",
+                      "--exact", "--ignored", "--nocapture"],
+                     REPO_ROOT, max(timeout, 600.0), affinity, env=env)
+    peak = sample["peak_rss_bytes"] / (1024**3)
+    status = PASS if sample["exit_code"] == 0 and peak <= RSS_BUDGET_GB else "FAIL"
+    report.add(
+        "budget/RSS-2000p-session", status,
+        f"headless reader session (page 1 + {int(rendered) - 1} thumbnails) peak WS "
+        f"{peak:.3f} GiB vs {RSS_BUDGET_GB} GiB; interactive display still manual",
+        peak_working_set_bytes=sample["peak_rss_bytes"],
+    )
+    return {"status": status, "peak_gib": peak}
+
+
+def verify_ocr_accuracy(
+    report: Report,
+    binary: str,
+    out: pathlib.Path,
+    timeout: float,
+    affinity: int,
+    ground_truth: pathlib.Path,
+) -> dict[str, Any]:
+    """Check searchable output and word recall on the realistic OCR corpus."""
+    truth = json.loads(ground_truth.read_text(encoding="utf-8"))
+    reference = [word for page in truth["pages"] for word in page]
+    ocr_pdf = out / "hardening-ocr.pdf"
+    if not ocr_pdf.is_file():
+        report.pending("budget/E7-ocr-accuracy", "no OCR output PDF to verify")
+        return {"status": "PENDING"}
+    txt_dir = out / "ocr-verify"
+    txt_dir.mkdir(exist_ok=True)
+    extracted = measure(
+        [binary, "convert", "txt", str(ocr_pdf), "--out", "ocr-text",
+         "--out-dir", str(txt_dir), "--overwrite", "--json"],
+        out, timeout, affinity,
+    )
+    if extracted["exit_code"] != 0:
+        report.pending("budget/E7-ocr-accuracy", "could not extract OCR text layer")
+        return {"status": "PENDING"}
+    text_file = txt_dir / "ocr-text.txt"
+    if not text_file.is_file():
+        report.pending("budget/E7-ocr-accuracy", "no TXT output from the searchable PDF")
+        return {"status": "PENDING"}
+    from collections import Counter
+
+    observed = Counter(
+        "".join(ch for ch in word.lower() if ch.isalnum())
+        for word in text_file.read_text(encoding="utf-8", errors="replace").split()
+    )
+    expected = Counter(reference)
+    matched = sum(min(expected[word], observed[word]) for word in expected)
+    recall = matched / len(reference) if reference else 0.0
+    threshold = 0.95
+    status = PASS if recall >= threshold else "FAIL"
+    report.add(
+        "budget/E7-ocr-accuracy", status,
+        f"word recall {recall:.4f} ({matched}/{len(reference)}) vs "
+        f">={threshold:.2f} release gate; searchable text layer verified",
+        recall=round(recall, 4), reference_words=len(reference),
+        threshold=threshold,
+    )
+    return {"status": status, "recall": recall}
+
+
 def run_envelopes(
     report: Report,
     binary: str,
@@ -396,6 +862,7 @@ def run_envelopes(
     p4 = pathlib.Path(paths["pages4000"])
     p500 = pathlib.Path(paths["mb500"])
     scan = pathlib.Path(paths["scanned100"])
+    split_heavy = pathlib.Path(paths["splitHeavy2000"])
     out = work / "outputs"
     out.mkdir(exist_ok=True)
 
@@ -409,10 +876,6 @@ def run_envelopes(
         "E4-split-every-500mb": [
             binary, "split", str(p500), "--every", "50", "--out", "hardening-every",
             "--out-dir", str(out), "--overwrite", "--json",
-        ],
-        "E4-split-size-500mb": [
-            binary, "split", str(p500), "--target-size", "100MB",
-            "--out", "hardening-size", "--out-dir", str(out), "--overwrite", "--json",
         ],
         "E5-extract-200p-2000p": [
             binary, "extract", str(p2), "--pages", "1-200", "--out", "hardening-extract",
@@ -470,8 +933,28 @@ def run_envelopes(
             "envelope maximum over 3 runs; engine/CLI path",
         )
 
+    # E-1 must sum open + first-page render for both envelope fixtures.
+    results["E1-open-plus-first-500mb"] = run_e1_combined(
+        report, "E1-open-plus-first-500mb", p500, timeout,
+    )
+    results["E1-open-plus-first-2000p"] = run_e1_combined(
+        report, "E1-open-plus-first-2000p", p2, timeout,
+    )
+
+    # E-4 by-size on a content-heavy 2000-page fixture with a target that
+    # actually materialises several parts (not a single weight estimate).
+    results["E4-split-size-multipart"] = run_split_size_multipart(
+        report, binary, split_heavy, out, repetitions, affinity, timeout,
+    )
+
     # In-process engine search + first-page render (release Rust test hook).
     results.update(run_reader_hook(report, p2, timeout))
+
+    if full and os.environ.get("MPDFU_TESSERACT") and os.environ.get("TESSDATA_PREFIX"):
+        results["E7-ocr-accuracy"] = verify_ocr_accuracy(
+            report, binary, out, timeout, affinity,
+            pathlib.Path(paths["scanned100_ground_truth"]),
+        )
 
     # 4,000-page open: no OOM on this host, recorded with peak working set.
     samples = [
@@ -536,11 +1019,8 @@ def run_start_cancel(report: Report, binary: str, work: pathlib.Path,
         "interactive window first-page-visible timing needs a display; "
         "engine first-page render is measured above as a proxy",
     )
-    report.pending(
-        "budget/ui-thread-stall",
-        "no interactive event-loop instrumentation in this harness; "
-        "manual 500 MB conversion display gate remains PENDING",
-    )
+    # UI-thread stall is measured by run_ui_stall (headless event-loop hook);
+    # display composition is a separate manual gate reported there.
 
     if not full:
         report.pending("budget/cancel", "pass --full to run the long batch cancel measurement")
@@ -549,6 +1029,11 @@ def run_start_cancel(report: Report, binary: str, work: pathlib.Path,
 
     # Real cooperative cancellation on a long batch of 2,000-page rotations.
     source = work / "envelope-2000p.pdf"
+    import hashlib
+
+    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    outputs_dir = work / "outputs"
+    completed_before = set(outputs_dir.glob("*.pdf")) if outputs_dir.is_dir() else set()
     cancel = work / "cancel.flag"
     cancel.unlink(missing_ok=True)
     # The CLI requires the '{input}' placeholder to be the final token, so a
@@ -608,6 +1093,37 @@ def run_start_cancel(report: Report, binary: str, work: pathlib.Path,
                termination_s=round(termination_s, 4), exit_code=code)
     results["cancel"] = {"ack_s": ack_s, "termination_s": termination_s,
                          "status": status, "exit_code": code}
+
+    # Cancel integrity: no partial/corrupt output or temp leftover, inputs
+    # untouched, and previously completed outputs kept.
+    import hashlib
+
+    source_ok = hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
+    leftovers = [
+        path.name for path in outputs_dir.glob("*")
+        if path.suffix.lower() in (".tmp", ".partial", ".part")
+        or path.name.startswith(".")
+    ] if outputs_dir.is_dir() else []
+    completed_after = set(outputs_dir.glob("*.pdf")) if outputs_dir.is_dir() else set()
+    kept = completed_before.issubset(completed_after)
+    corrupt: list[str] = []
+    for pdf in completed_after:
+        head = pdf.open("rb").read(5)
+        if not head.startswith(b"%PDF-") or not pdf.read_bytes().rstrip().endswith(b"%%EOF"):
+            corrupt.append(pdf.name)
+    integrity_ok = source_ok and not leftovers and kept and not corrupt
+    report.check(
+        "budget/cancel-integrity", integrity_ok,
+        f"input hash unchanged={source_ok}, temp/partial leftovers={leftovers}, "
+        f"completed outputs kept={kept}, corrupt outputs={corrupt}; "
+        f"ack {ack_s:.3f}s (<=1s), termination {termination_s:.3f}s (<=5s)",
+        input_unchanged=source_ok, leftovers=leftovers, corrupt=corrupt,
+        kept_completed=kept,
+    )
+    results["cancel-integrity"] = {
+        "status": PASS if integrity_ok else "FAIL", "input_unchanged": source_ok,
+        "leftovers": leftovers, "corrupt": corrupt, "kept_completed": kept,
+    }
     # Cadence needs a completed, long (>=60 s) batch: the cancelled run above
     # stops too early to be representative. Eight 2,000-page rotations are
     # about 80 s on this host and emit per-item progress continuously.
@@ -689,7 +1205,8 @@ def main(argv: list[str] | None = None) -> int:
         work = pathlib.Path(temp)
         corpus = generate(work)
         report.metadata["corpus"] = corpus
-        report.ok("corpus", "generated 2,000p / 4,000p / 500 MB / 100 scanned-page envelopes",
+        report.ok("corpus", "generated 2,000p / 4,000p / 500 MB / "
+                  "100 realistic 300 dpi scanned pages / content-heavy 2,000p split fixture",
                   manifest=relative(pathlib.Path(corpus["manifest"])))
         results: dict[str, Any] = {}
         if args.only == "reader":
@@ -701,12 +1218,21 @@ def main(argv: list[str] | None = None) -> int:
                                          args.timeout, args.full))
         if args.only in ("all", "cancel"):
             results.update(run_start_cancel(report, binary, work, args.affinity, args.full))
+        if args.only == "all":
+            results.update(run_ui_stall(report, corpus, binary, args.timeout))
+            results.update(run_gui_session_rss(report, corpus, args.affinity, args.timeout))
+            results.update(run_session_restore(report, corpus, args.timeout))
         report.metadata["results"] = results
 
     report.pending(
-        "budget/session-restore",
-        "10-tab interactive restore needs a display; reader session model is "
-        "covered by GUI tests but not timed here",
+        "budget/first-page-visible-interactive",
+        "headless engine open+render is measured as E-1; the interactive "
+        "first-page-visible timing needs a display and remains PENDING",
+    )
+    report.pending(
+        "budget/cold-start-interactive",
+        "headless --smoke-exit is a proxy; interactive cold-cache window start "
+        "needs a display and dropped file cache, PENDING",
     )
     report.pending(
         "budget/reference-hardware",

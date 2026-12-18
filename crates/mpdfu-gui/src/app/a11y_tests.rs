@@ -198,3 +198,35 @@ fn shell_document_tabs_expose_named_close_controls() -> TestResult<()> {
     );
     Ok(())
 }
+
+/// Headless session-restore timing, ignored during normal CI. The harness
+/// creates ten typical documents in `MPDFU_BENCH_RESTORE_DIR` and times the
+/// shell's real `open_files` path that restores them into tabs, validating the
+/// resulting tab count. Interactive painting after restore remains a manual
+/// gate; this is the model/JobManager restore budget.
+#[test]
+#[ignore = "benchmark: time headless restore of ten document tabs"]
+fn bench_restore_ten_tabs() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::var("MPDFU_BENCH_RESTORE_DIR")?;
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "pdf"))
+        .collect();
+    paths.sort();
+    if paths.len() != 10 {
+        return Err(format!("expected 10 PDFs in {dir}, found {}", paths.len()).into());
+    }
+    let config = tempfile::tempdir()?;
+    let mut worst = 0.0_f64;
+    for _ in 0..3 {
+        let mut shell = headless_shell(config.path());
+        let started = std::time::Instant::now();
+        shell.open_files(&paths);
+        worst = worst.max(started.elapsed().as_secs_f64());
+        if shell.workspace.tabs().len() != 10 {
+            return Err("restore did not produce 10 tabs".into());
+        }
+    }
+    println!("BENCH_RESTORE_10_TABS_S={worst:.6}");
+    Ok(())
+}

@@ -12,12 +12,14 @@ Accessibility is treated as a release gate, not an afterthought.
   to the safe action, destructive confirmations default to Cancel, and focus
   never escapes behind a modal.
 - **Accessible names and roles**: the GUI runs with AccessKit enabled; icon-only
-  controls carry tooltips and accessible labels; tabs expose their selected
-  state; progress bars expose values. Every text field, combo box, spin button,
-  slider, checkbox, list row and dialog control carries a programmatic name in
-  addition to its value or placeholder, and password fields keep their
-  `PasswordInput` role. Headless AccessKit tree/keyboard tests cover the shell,
-  palette, file picker, dialogs and every registered screen and workspace
+  controls carry tooltips and accessible labels; progress bars expose values.
+  The programmatic naming pass covers text fields, combo boxes, spin buttons,
+  sliders, checkboxes, list rows, dialog controls and the reader's rendered
+  link hotspots, and password fields keep their `PasswordInput` role. Headless
+  AccessKit tree/keyboard tests assert representative controls on the shell,
+  palette, file picker, dialogs and every registered screen, plus a cross-screen
+  floor (at least one named interactive control per screen). They are not an
+  assertion of every individual widget
   (see the [audit report](../tools/verify/accessibility-audit-2026-12-18.md)).
 - **Contrast**: text contrast is at least 4.5:1 and focus outlines at least
   3:1 against every surface, enforced by unit tests. Status tones always pair a
@@ -45,8 +47,10 @@ This is an internal audit, not a certification or a declaration of full WCAG
 2.2 AA conformance. The automated checks cover names, roles, `Toggled` states,
 text/numeric values, focus traversal, contrast arithmetic and scaling
 arithmetic; they do not replace a human keyboard or screen-reader walkthrough.
-egui 0.32 does not publish an `Expanded` AccessKit property, so no expanded-state
-assertion is claimed. The archived audit and its PENDING manual gates are in
+egui 0.32 does not publish an `Expanded` AccessKit property or a selected state
+on selectable labels, so no such assertion is claimed; selection is verified
+functionally by the status text that follows the active view. The archived
+audit and its PENDING manual gates are in
 [`tools/verify/accessibility-audit-2026-12-18.md`](../tools/verify/accessibility-audit-2026-12-18.md).
 
 PDF/UA authoring and tag remediation are out of scope. Non-structural

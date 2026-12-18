@@ -1977,6 +1977,47 @@ mod tests {
         Ok(())
     }
 
+    /// Headless reader-session memory proxy, ignored during normal CI. Opens a
+    /// 2,000-page document in a real reader session, renders page 1 and a
+    /// bounded thumbnail batch, then holds the session while the harness
+    /// samples the test process's peak working set. Interactive display
+    /// composition remains a separate manual gate.
+    #[test]
+    #[ignore = "benchmark: headless 2000p reader session render"]
+    fn bench_headless_render_session_2000p() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::var("MPDFU_BENCH_PDF")?;
+        let mut tabs = crate::model::tabs::TabSet::new();
+        let id = tabs.open_path(std::path::Path::new(&path)).tab();
+        let summary = crate::screens::DocumentSummary::from_tab(tabs.get(id).ok_or("tab")?);
+        let mut screen = screen();
+        let locale = Locale::from_tag("en-US");
+        let mut actions = Vec::new();
+        let active = Some(&summary);
+        let _ = render_frames(4, |ui| {
+            let mut context = ScreenContext {
+                locale: &locale,
+                active_document: active.cloned(),
+                actions: &mut actions,
+            };
+            screen.render(ui, &mut context);
+        });
+        let mut rendered = 0;
+        if let Some(session) = screen.controller.session_mut(id.value()) {
+            if let Some(document) = session.document() {
+                let _ = document.render_page(1, 150.0)?;
+                rendered += 1;
+            }
+            for page in 1..=24 {
+                if session.render_thumbnail(page).is_some() {
+                    rendered += 1;
+                }
+            }
+        }
+        println!("BENCH_SESSION_RENDERED={rendered}");
+        println!("BENCH_SESSION_PAGES={}", summary.page_count);
+        Ok(())
+    }
+
     #[test]
     fn renders_an_opened_pdf_from_the_active_tab() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
