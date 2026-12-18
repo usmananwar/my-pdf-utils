@@ -8,19 +8,25 @@ Usage (from the repository root, after ``cargo build --workspace``):
         [--redacted-dir <DIR>] [--sentinel VALUE] \
         [--verify-command 'mpdfu verify'] [--extended] [--report-json <FILE>]
 
+A real redaction run is generated in a temporary directory by
+``tools/verify/redaction/redaction_scan.py`` and its output is then deep-scanned
+here; no external feature output has to be supplied for the check to be real.
+
 Harnesses
   * fuzz: run ``mpdfu inspect`` over the deterministic malformed corpus and
     require a typed exit outcome, no Rust panic marker and no timeout;
   * fault injection / temp cleanup: aggregate the existing runtime and engine
     test suites (atomic writes, permission failures, temp cleanup);
   * secret sentinel sweep: verify fixture password material never appears in
-    CLI output and scan a caller-supplied output directory for sentinels;
-  * redaction deep scan: scan raw bytes, Flate-decompressed streams and
-    content-stream text of synthetic fixtures for sentinels (self-tested),
-    with a hook for future feature-#12 output directories;
+    CLI output and scan the real redaction output (plus an optional
+    caller-supplied directory) for sentinels;
+  * redaction deep scan: a real ``redact --yes`` run over a generated sentinel
+    fixture is executed by the reusable redaction harness, then raw bytes,
+    Flate-decompressed streams and content-stream text of its output are
+    scanned for sentinels (the scanner is self-tested);
   * signature verification matrix: a real signature produced by the ``sign``
     verb (with an exported local trust anchor) must verify with exit 0;
-    untrusted, corrupt, and unsigned cases must verify with exit 1.
+    untrusted, corrupt, unsigned and cleared cases must verify with exit 1.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -33,6 +39,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import zlib
 from typing import Any
@@ -160,7 +167,7 @@ def secret_sweep(
     report: Report,
     binary: str,
     sentinel: str,
-    extra_dir: pathlib.Path | None,
+    extra_paths: list[pathlib.Path] | None,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="verify-sentinel-") as temp:
         work = pathlib.Path(temp)
@@ -194,18 +201,19 @@ def secret_sweep(
             bool(found) and not clean,
             f"positive hits={len(found)}, negative hits={len(clean)}",
         )
-        if extra_dir is not None:
-            hits = scan_paths_for_sentinels(
-                [path for path in extra_dir.rglob("*") if path.is_file()], [sentinel]
-            )
+        if extra_paths:
+            hits = scan_paths_for_sentinels(extra_paths, [sentinel])
             report.check(
-                "secret-sweep/output-dir",
+                "secret-sweep/feature-outputs",
                 not hits,
-                f"{len(hits)} hit(s) under {relative(extra_dir)}",
+                f"{len(hits)} hit(s) in {len(extra_paths)} feature output file(s)",
                 hits=hits[:10],
             )
         else:
-            report.pending("secret-sweep/output-dir", "no --out-dir supplied")
+            report.pending(
+                "secret-sweep/feature-outputs",
+                "no redaction feature output available to scan",
+            )
 
 
 def scan_paths_for_sentinels(paths: list[pathlib.Path], sentinels: list[str]) -> list[str]:
@@ -249,7 +257,44 @@ def deep_scan_bytes(data: bytes, sentinels: list[str]) -> list[str]:
     return hits
 
 
-def redaction_deep_scan(report: Report, sentinel: str, redacted_dir: pathlib.Path | None) -> None:
+def redaction_feature_run(
+    report: Report,
+    binary: str,
+    sentinel: str,
+    out_dir: pathlib.Path,
+    timeout: float,
+) -> bool:
+    """Run the real ``redact`` CLI through the reusable deep-scan harness."""
+    script = REPO_ROOT / "tools" / "verify" / "redaction" / "redaction_scan.py"
+    if not script.is_file():
+        report.fail("redaction/feature-run", f"missing harness: {relative(script)}")
+        return False
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable, str(script), "--out", str(out_dir),
+                "--cli", binary, "--sentinel", sentinel,
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        report.fail("redaction/feature-run", str(exc))
+        return False
+    text = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
+    passed = re.search(r"summary:\s*(\d+)/(\d+) checks passed", text)
+    detail = passed.group(0) if passed else (text.strip().splitlines()[-1] if text.strip() else "")
+    ok = proc.returncode == 0 and passed is not None and passed.group(1) == passed.group(2)
+    report.check("redaction/feature-run", ok, detail)
+    return ok and (out_dir / "redacted.pdf").is_file()
+
+
+def redaction_deep_scan(
+    report: Report, sentinel: str, feature_paths: list[pathlib.Path] | None
+) -> None:
     with tempfile.TemporaryDirectory(prefix="verify-redaction-") as temp:
         work = pathlib.Path(temp)
         plain = work / "with-secret.pdf"
@@ -275,21 +320,25 @@ def redaction_deep_scan(report: Report, sentinel: str, redacted_dir: pathlib.Pat
             and not clean_hits,
             f"raw={len(plain_hits)}, compressed={len(compressed_hits)}, clean={len(clean_hits)}",
         )
-        if redacted_dir is not None:
+        if feature_paths:
             hits: list[str] = []
-            for path in sorted(redacted_dir.rglob("*")):
-                if path.is_file():
-                    hits.extend(deep_scan_bytes(path.read_bytes(), [sentinel]))
+            for path in feature_paths:
+                try:
+                    data = path.read_bytes()
+                except OSError as exc:
+                    hits.append(f"{relative(path)}: unreadable ({exc})")
+                    continue
+                hits.extend(deep_scan_bytes(data, [sentinel]))
             report.check(
                 "redaction/feature-outputs",
                 not hits,
-                f"{len(hits)} sentinel hit(s) in {relative(redacted_dir)}",
+                f"{len(hits)} sentinel hit(s) in {len(feature_paths)} feature output file(s)",
                 hits=hits[:10],
             )
         else:
             report.pending(
                 "redaction/feature-outputs",
-                "feature #12 output directory not supplied; pass --redacted-dir when it lands",
+                "no redacted feature output was produced in this run",
             )
 
 
@@ -370,6 +419,26 @@ def signature_matrix(
                 result.code == expected,
                 f"exit {result.code}, expected {expected}",
             )
+        # The clear verb must remove the real signature; verification of the
+        # cleared copy must then report a negative result (exit 1).
+        cleared = work / "cleared.pdf"
+        clear = run_cli(
+            binary,
+            ["clear", "--all", "--yes", str(valid), "--out", str(cleared)],
+            timeout=30,
+        )
+        report.check(
+            "signature/clear-real",
+            clear.code == 0 and cleared.is_file(),
+            f"exit {clear.code}; cleared output written={cleared.is_file()}",
+        )
+        if clear.code == 0 and cleared.is_file():
+            after = run_cli(binary, ["verify", str(cleared)], timeout=30)
+            report.check(
+                "signature/cleared-verify-negative",
+                after.code == 1,
+                f"exit {after.code}, expected 1",
+            )
         report.metadata["signature_details"] = results
 
 
@@ -381,7 +450,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-cargo", action="store_true")
     parser.add_argument("--cargo-timeout", type=float, default=600.0)
     parser.add_argument("--extended", action="store_true")
-    parser.add_argument("--redacted-dir", default=None)
+    parser.add_argument(
+        "--redacted-dir",
+        default=None,
+        help="additional directory of redacted outputs to deep-scan (the harness also generates its own)",
+    )
     parser.add_argument("--sentinel", default="SENTINEL-FIXTURE-ONLY-7f3a")
     parser.add_argument("--verify-command", default="mpdfu verify")
     args = parser.parse_args(argv)
@@ -396,17 +469,21 @@ def main(argv: list[str] | None = None) -> int:
 
     fuzz(report, str(binary), args.fuzz_count, args.timeout, args.extended)
     fault_injection(report, args.skip_cargo, args.cargo_timeout)
-    secret_sweep(
-        report,
-        str(binary),
-        args.sentinel,
-        pathlib.Path(args.redacted_dir) if args.redacted_dir else None,
-    )
-    redaction_deep_scan(
-        report,
-        args.sentinel,
-        pathlib.Path(args.redacted_dir) if args.redacted_dir else None,
-    )
+    # Always produce a real redacted output locally. The deep scanners below
+    # look only at output files, never at the sentinel-bearing input fixture.
+    with tempfile.TemporaryDirectory(prefix="verify-feature-outputs-") as temp:
+        feature_out = pathlib.Path(temp)
+        feature_ok = redaction_feature_run(
+            report, str(binary), args.sentinel, feature_out, args.cargo_timeout
+        )
+        feature_paths = [feature_out / "redacted.pdf"] if feature_ok else []
+        if args.redacted_dir:
+            external = pathlib.Path(args.redacted_dir)
+            feature_paths.extend(
+                sorted(path for path in external.rglob("*") if path.is_file())
+            )
+        secret_sweep(report, str(binary), args.sentinel, feature_paths or None)
+        redaction_deep_scan(report, args.sentinel, feature_paths or None)
     signature_matrix(
         report,
         str(binary),

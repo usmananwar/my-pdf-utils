@@ -8,10 +8,12 @@ Usage (from the repository root):
 
 ``--fast`` skips the redundant full cargo-test invocations inside the security
 and accessibility harnesses (the main CI test job already covers them); the
-equivalence suite still runs because it executes only named tests. Every child
-writes its own ``<name>.json`` report and the wrapper verifies the file exists
-before citing it. A child FAIL makes this wrapper exit non-zero; PENDING and
-ADVISORY items are printed verbatim and never treated as release passes.
+equivalence suite still runs because it executes only named tests, and the
+security suite still performs real fuzz, redact and sign/verify/clear CLI runs.
+Every child writes its own ``<name>.json`` report and the wrapper verifies the
+file exists before citing it. A child FAIL makes this wrapper exit non-zero;
+PENDING and ADVISORY items are printed verbatim and never treated as release
+passes.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -104,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     corpus = out / "fixtures"
     child("fixtures-build", [script("fixtures.py"), "build", "--out", str(corpus)])
     child("fixtures-determinism", [script("fixtures.py"), "check", "--out", str(corpus)])
-    child("offline-audit", [script("offline_audit.py")])
+    child("offline-audit", [script("offline_audit.py"), "--self-test"])
     child("contract-suite", [script("contract_suite.py"), "--mpdfu", args.mpdfu])
     child("equivalence-suite", [script("equivalence_suite.py")])
     security = [script("security_suite.py"), "--mpdfu", args.mpdfu]

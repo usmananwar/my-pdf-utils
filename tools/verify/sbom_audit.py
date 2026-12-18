@@ -18,8 +18,10 @@ caller-supplied path, and checks every package against the license policy in
   * disallowed, unknown or missing licenses fail the audit.
 
 It also verifies notice-file completeness and reproducibility (two metadata
-calls produce identical inventories). Package-content inspection is reported
-PENDING until the packaging feature lands.
+calls produce identical inventories), generates the release third-party notices
+with ``tools/release/make_notices.py`` and checks that every inventoried
+dependency is represented there. Inspection of installed release artifacts is
+a separate manual/release-job gate.
 
 Requires Python 3.11+ (tomllib) and the Python standard library only.
 """
@@ -34,6 +36,7 @@ import re
 import subprocess
 import sys
 import tomllib
+
 from typing import Any
 
 from verify_common import REPO_ROOT, Report, relative, sha256_file
@@ -202,10 +205,67 @@ def notices(report: Report, out: pathlib.Path, inventory: dict[str, Any]) -> Non
     )
     path = out / "notices-manifest.json"
     path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    generated_notices(report, out, inventory)
     report.pending(
-        "notices/package-contents",
-        "verifying that distributed packages actually contain the notice files "
-        "is pending the packaging feature",
+        "notices/installed-artifacts",
+        "installed installer/package trees are audited by tools/release/audit_package.py "
+        "in the release workflow; this offline audit does not download release artifacts",
+    )
+
+
+def generated_notices(report: Report, out: pathlib.Path, inventory: dict[str, Any]) -> None:
+    """Generate the release notices bundle and check it covers the inventory."""
+    script = REPO_ROOT / "tools" / "release" / "make_notices.py"
+    ocr_notice = REPO_ROOT / "packaging" / "notices" / "OCR-NOTICE.md"
+    if not script.is_file() or not ocr_notice.is_file():
+        report.fail(
+            "notices/generated-content",
+            f"missing generator {relative(script)} or OCR notice {relative(ocr_notice)}",
+        )
+        return
+    target = out / "notices" / "THIRD-PARTY-NOTICES.md"
+    manifest = target.with_suffix(".json")
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable, str(script), "--out", str(target),
+                "--version", "0.1.0", "--commit", "verification",
+                "--ocr-notice", str(ocr_notice), "--manifest-out", str(manifest),
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        report.fail("notices/generated-content", str(exc))
+        return
+    if proc.returncode != 0 or not target.is_file() or not target.stat().st_size:
+        report.fail(
+            "notices/generated-content",
+            f"generator exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()[-300:]}",
+        )
+        return
+    text = target.read_text(encoding="utf-8", errors="replace")
+    sections = (
+        "# Third-party notices",
+        "## Rust dependencies with shipped license texts",
+        "## Bundled OCR helper and language data",
+    )
+    missing_sections = [section for section in sections if section not in text]
+    external = [pkg for pkg in inventory["packages"] if not pkg["workspaceMember"]]
+    unlisted = [
+        f"{pkg['name']} {pkg['versionInfo']}"
+        for pkg in external
+        if f"`{pkg['name']} {pkg['versionInfo']}`" not in text
+    ]
+    report.check(
+        "notices/generated-content",
+        not missing_sections and not unlisted,
+        f"{len(external)} inventoried dependencies, {len(unlisted)} unlisted, "
+        f"missing sections={missing_sections}; report={relative(target)}",
+        unlisted=unlisted[:10],
     )
 
 

@@ -16,11 +16,12 @@ Notes
     with size, SHA-256, category and a generic regeneration command is
     written to <OUT_DIR>/manifest.json. ``check`` rebuilds into a temporary
     directory and compares hashes.
-  * Categories that require a feature which is not implemented yet (Office
-    conversion output, signature verification truth) are emitted as a small
-    JSON manifest with an explicit "pending" reason, never fabricated output
-    files. CBR truth data uses deterministic stored-mode RAR4/RAR5 archives
-    with generated image pages (see ``cbr_fixture``).
+  * Categories whose output truth is owned by a dedicated harness are emitted
+    as small JSON truth manifests, never fabricated output files: conversion
+    input expectations live here, while per-format output fidelity is measured
+    by ``tools/verify/convert/fidelity.py``. CBR truth data uses deterministic
+    stored-mode RAR4/RAR5 archives with generated image pages (see
+    ``cbr_fixture``).
   * The encrypted sample reuses the independent pure-Python RC4 generator in
     tools/fixtures/generate_fixtures.py instead of duplicating it.
 
@@ -879,20 +880,27 @@ def build_conversion(corpus: Corpus) -> None:
         command,
     )
     corpus.add_text(
-        "conversion-outputs-pending.json",
+        "conversion-input-truth.json",
         json.dumps(
             {
-                "status": "PENDING",
-                "inputs": ["sample.txt", "sample.html", "sample.rtf"],
-                "reason": (
-                    "Conversion output truth is owned by the conversion feature suite; "
-                    "the verb is not implemented in this build."
+                "status": "READY",
+                "inputs": {
+                    "sample.txt": {"expected_text": ["Generated fixture", "Line two"]},
+                    "sample.html": {"expected_text": ["Fixture", "Generated content."]},
+                    "sample.rtf": {"expected_text": ["Fixture", "Generated content."]},
+                },
+                "output_truth": (
+                    "Per-format output truth for TXT/HTML/RTF/DOCX/XLSX/PPTX/images/PDF-A "
+                    "is generated and scored by tools/verify/convert/fidelity.py; see "
+                    "tools/verify/convert/README.md."
                 ),
             },
             indent=2,
+            sort_keys=True,
         ),
         "conversion",
         command,
+        "deterministic input expectations; output fidelity is measured by the convert harness",
     )
 
 
