@@ -110,6 +110,7 @@ for path in \
     /usr/bin/mpdfu \
     /usr/bin/my-pdf-utils \
     /usr/lib/my-pdf-utils \
+    /usr/share/my-pdf-utils \
     /usr/share/applications/my-pdf-utils.desktop \
     /usr/share/icons/hicolor/scalable/apps/my-pdf-utils.svg \
     /usr/share/metainfo/io.github.usmananwar.my_pdf_utils.metainfo.xml \
