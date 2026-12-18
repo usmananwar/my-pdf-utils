@@ -8,7 +8,7 @@ the known limits; each feature guide has the details.
 
 | Area | Status |
 | --- | --- |
-| PDF conversion suite (`convert`) | Implemented as best-effort extraction and re-creation. Complex columns, charts, equations, shapes and font substitution can lose fidelity; PDF/A output is rasterized and conformance is not claimed without an independent checker. See [convert.md](convert.md). Image-to-PDF creation (`image2pdf`) and scanning (`scan`) are also implemented. |
+| PDF conversion suite (`convert`) | Implemented as best-effort extraction and re-creation. Complex columns, charts, equations, shapes and font substitution can lose fidelity. PDF/A output is rasterized and loses vector/tag structure and reliable searchability; conformance is checker-verified on the committed corpus, but no certification is claimed. See [convert.md](convert.md). Image-to-PDF creation (`image2pdf`) and scanning (`scan`) are also implemented. |
 | CBR comic reading | Supported for unprotected RAR4/RAR5 comics through a local bsdtar/libarchive helper. Windows/macOS use the system tar; Linux packages bundle bsdtar. Protected/encrypted archives are refused. |
 | PostScript input to the virtual printer | Rejected with a diagnostic. There is no PostScript interpreter; print to PDF from the application instead. |
 | OCR languages beyond English | Not bundled. English and orientation data ship with the packages; other languages must be installed from local packs (`mpdfu langpack install`). |
@@ -19,6 +19,13 @@ the known limits; each feature guide has the details.
 
 ## Feature limits
 
+- **Conversion** ([convert.md](convert.md)): text targets decode simple-font
+  WinAnsi (Latin-1 accents, en/em dashes, curly quotes, `€`); encodings without
+  a `ToUnicode` map can still show replacement characters. Tables, lists and
+  page order are structural approximations, not layout copies. PDF/A is
+  raster-only: zero failed checker rules are recorded for all three profiles
+  on the corpus, but the invisible standard-font text layer is not embedded
+  and is not a guarantee of searchability in every reader.
 - **OCR** ([ocr.md](ocr.md)): best effort for non-English text, handwriting,
   unusual layouts, low-resolution scans and large skew. Text-layer alignment is
   approximate. Only small angles are deskewed; a sideways page without
