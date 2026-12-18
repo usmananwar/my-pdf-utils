@@ -502,6 +502,10 @@ text_ids! {
     A11Y_EDIT_CANVAS = "a11y.edit.canvas", "Accessible name of the editable page canvas.";
     A11Y_EDIT_OBJECT_LIST = "a11y.edit.object_list", "Accessible name of the object list.";
     A11Y_EDIT_PAGE_LIST = "a11y.edit.page_list", "Accessible name of the page list.";
+    A11Y_EDIT_TEXT_FIELD = "a11y.edit.text_field", "Accessible name of the text editing field.";
+    A11Y_EDIT_RESIZE_HANDLE = "a11y.edit.resize_handle", "Accessible name of the canvas resize handle.";
+    A11Y_EDIT_FONT_FAMILY_INPUT = "a11y.edit.font_family_input", "Accessible name of the font family text field.";
+    A11Y_EDIT_FONT_FAMILY_PICKER = "a11y.edit.font_family_picker", "Accessible name of the font family picker.";
 
     INSERT_TITLE = "insert.title", "Insert tools heading.";
     INSERT_SUBTITLE = "insert.subtitle", "Insert tools introduction.";
