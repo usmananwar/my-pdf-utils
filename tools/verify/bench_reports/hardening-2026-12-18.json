@@ -1,0 +1,252 @@
+{
+  "schema": "mpdfu-verify-budget-evidence/1",
+  "report": "tools/verify/bench_reports/hardening-2026-12-18.md",
+  "date": "2026-12-18",
+  "status": "measured on the documented host; non-reference evidence, not release sign-off",
+  "reproduce": "python tools/verify/bench_hardening.py --out <TMP> --mpdfu <release CLI> --repetitions 3 --timeout 900 --full",
+  "budgets": [
+    {
+      "id": "cold-start",
+      "name": "Cold start to headless shell",
+      "limit": "<= 3 s median/10",
+      "measured": "0.0877 s",
+      "result": "PASS",
+      "scope": "headless --smoke-exit; no interactive window",
+      "evidence": "10 runs"
+    },
+    {
+      "id": "first-page-visible",
+      "name": "First page visible (typical doc), interactive",
+      "limit": "<= 2 s median/10",
+      "measured": "PENDING",
+      "result": "PENDING",
+      "scope": "display gate; engine first-page render 0.030405 s max/3 is separate headless evidence",
+      "evidence": "E-1 sums in the report"
+    },
+    {
+      "id": "cancel-acknowledge",
+      "name": "Cancel acknowledge",
+      "limit": "<= 1 s max",
+      "measured": "0.038 s",
+      "result": "PASS",
+      "scope": "60-item CLI batch cancel; first cancelled event after cancel file",
+      "evidence": "full run"
+    },
+    {
+      "id": "cancel-termination",
+      "name": "Clean termination after cancel",
+      "limit": "<= 5 s max",
+      "measured": "0.042 s",
+      "result": "PASS",
+      "scope": "same run, exit code 8",
+      "evidence": "full run"
+    },
+    {
+      "id": "cancel-integrity",
+      "name": "Cancel integrity",
+      "limit": "no partial/corrupt/temp output; input intact",
+      "measured": "no leftovers, no corrupt outputs, input hash unchanged, prior outputs kept",
+      "result": "PASS",
+      "scope": "hashed inputs and outputs before and after cancel",
+      "evidence": "full run"
+    },
+    {
+      "id": "ui-thread-stall",
+      "name": "UI-thread stall during 500 MB conversion",
+      "limit": "<= 100 ms",
+      "measured": "0.063 ms max poll / 5.065 ms max frame",
+      "result": "PASS",
+      "scope": "headless egui + JobManager frames; display composition still PENDING",
+      "evidence": "843295 frames, focused instrumentation rerun"
+    },
+    {
+      "id": "batch-cadence",
+      "name": "Batch progress/status/log cadence",
+      "limit": "<= 1 s max over >= 60 s",
+      "measured": "0.807 s over 88.2 s",
+      "result": "PASS",
+      "scope": "128 timestamped stderr lines",
+      "evidence": "full run"
+    },
+    {
+      "id": "E1-open-first-page-500mb",
+      "name": "E-1 open + first page, 500 MB",
+      "limit": "<= 10 s",
+      "measured": "1.102917 s (open 0.457037 s + first page 0.645880 s)",
+      "result": "PASS",
+      "scope": "sum of both components in one timed section, 3 fresh opens, release engine hook",
+      "evidence": "full run"
+    },
+    {
+      "id": "E1-open-first-page-2000p",
+      "name": "E-1 open + first page, 2000 pages",
+      "limit": "<= 10 s",
+      "measured": "0.110682 s (open 0.061165 s + first page 0.049518 s)",
+      "result": "PASS",
+      "scope": "same combined hook",
+      "evidence": "full run"
+    },
+    {
+      "id": "E2-search-2000p",
+      "name": "E-2 whole-document search, 2000 pages",
+      "limit": "<= 5 s",
+      "measured": "4.969234 s",
+      "result": "PASS",
+      "scope": "release reader hook, max/3, 2000 hits; tight margin (0.031 s)",
+      "evidence": "full run"
+    },
+    {
+      "id": "E3-merge-500mb",
+      "name": "E-3 merge 500 MB + 2000 pages + blank",
+      "limit": "<= 120 s",
+      "measured": "1.2105 s",
+      "result": "PASS",
+      "scope": "max/3, peak working set 1.481 GiB",
+      "evidence": "full run"
+    },
+    {
+      "id": "E4-split-every-500mb",
+      "name": "E-4 split every-N, 500 MB",
+      "limit": "<= 90 s",
+      "measured": "3.3061 s",
+      "result": "PASS",
+      "scope": "--every 50, max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E4-split-size-2000p",
+      "name": "E-4 split by size, content-heavy 2000 pages",
+      "limit": "<= 90 s",
+      "measured": "3.6461 s",
+      "result": "PASS",
+      "scope": "--target-size 4MB, max/3; 10 parts covering all 2000 pages",
+      "evidence": "full run"
+    },
+    {
+      "id": "E5-extract-200p",
+      "name": "E-5 extract 200 pages from 2000",
+      "limit": "<= 15 s",
+      "measured": "0.1398 s",
+      "result": "PASS",
+      "scope": "1-200, max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E6-rotate-2000p",
+      "name": "E-6 rotate all + save, 2000 pages",
+      "limit": "<= 30 s",
+      "measured": "11.6977 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E7-ocr-time",
+      "name": "E-7 OCR 100 scanned pages at 300 dpi",
+      "limit": "<= 300 s",
+      "measured": "220.1775 s (median 217.4525 s)",
+      "result": "PASS",
+      "scope": "realistic 2550x3300 pages, local helper, max/3; peak working set 0.472 GiB",
+      "evidence": "full run"
+    },
+    {
+      "id": "E7-ocr-recall",
+      "name": "E-7 OCR word recall",
+      "limit": ">= 0.95",
+      "measured": "0.9999 (17598/17600)",
+      "result": "PASS",
+      "scope": "word-level ground truth, searchable TXT layer extracted and compared",
+      "evidence": "full run"
+    },
+    {
+      "id": "E8-convert-txt-2000p",
+      "name": "E-8 convert TXT, 2000 pages",
+      "limit": "<= 60 s",
+      "measured": "9.0412 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E8-convert-html-2000p",
+      "name": "E-8 convert HTML, 2000 pages",
+      "limit": "<= 60 s",
+      "measured": "8.8303 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E9-convert-docx-2000p",
+      "name": "E-9 convert DOCX, 2000 pages",
+      "limit": "<= 180 s",
+      "measured": "9.253 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E9-convert-xlsx-2000p",
+      "name": "E-9 convert XLSX, 2000 pages",
+      "limit": "<= 180 s",
+      "measured": "10.8332 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "E10-convert-pdfa-2000p",
+      "name": "E-10 convert PDF/A-2b, 2000 pages",
+      "limit": "<= 180 s",
+      "measured": "78.4371 s",
+      "result": "PASS",
+      "scope": "max/3",
+      "evidence": "full run"
+    },
+    {
+      "id": "RSS-2000p-session",
+      "name": "Peak working set, 2000-page reader session",
+      "limit": "<= 4 GB",
+      "measured": "0.048 GiB",
+      "result": "PASS",
+      "scope": "headless reader session, page 1 + 24 thumbnails; focused instrumentation rerun",
+      "evidence": "release test binary measurement"
+    },
+    {
+      "id": "RSS-4000p-open",
+      "name": "Peak working set proxy, 4000-page CLI open",
+      "limit": "<= 4 GB",
+      "measured": "0.023 GiB",
+      "result": "PASS",
+      "scope": "proxy, not an interactive viewing sample",
+      "evidence": "GetProcessMemoryInfo"
+    },
+    {
+      "id": "open-4000p-no-oom",
+      "name": "4000-page open without OOM on 16 GB",
+      "limit": "no OOM",
+      "measured": "0.1209 s max/3, no OOM",
+      "result": "PASS on host",
+      "scope": "reference-class 16 GB gate still manual",
+      "evidence": "full run"
+    },
+    {
+      "id": "session-restore-10-tabs",
+      "name": "Session restore, 10 tabs",
+      "limit": "<= 5 s max/3 (SHOULD)",
+      "measured": "0.045867 s",
+      "result": "PASS",
+      "scope": "headless shell model restore; interactive painting PENDING",
+      "evidence": "focused instrumentation rerun"
+    },
+    {
+      "id": "reference-class-rerun",
+      "name": "Reference-class re-run with dropped file cache",
+      "limit": "all MUST gates on 4 cores / 16 GB / SSD / 1080p, idle",
+      "measured": "PENDING",
+      "result": "PENDING",
+      "scope": "release sign-off gate",
+      "evidence": "not run on the reference class"
+    }
+  ]
+}

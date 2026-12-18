@@ -39,7 +39,7 @@ The dependency direction is strict and acyclic â€” frontends depend on feat
 
 - `mpdfu-runtime` â€” errors, config/logging/atomic-I/O/key-store APIs, registration types
 - `mpdfu-engine` â€” shared document engine interface
-- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch`, `mpdfu-reader` â€” feature domains (implemented where their issues have landed, stubs otherwise)
+- `mpdfu-pages`, `mpdfu-editing`, `mpdfu-conversion`, `mpdfu-ocr`, `mpdfu-forms`, `mpdfu-security`, `mpdfu-batch`, `mpdfu-reader` â€” implemented feature domains; the CLI grammar and contract suite discover their verbs at run time
 - `mpdfu-cli` â€” CLI frontend, binary `mpdfu`
 - `mpdfu-gui` â€” GUI frontend, binary `my-pdf-utils` (egui/eframe shell)
 

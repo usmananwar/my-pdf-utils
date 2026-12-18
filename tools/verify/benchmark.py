@@ -16,9 +16,11 @@ Reference-class machine for the published budgets: 4 cores, 16 GB RAM, SSD,
 slow hosted runners do not turn a smoke benchmark into a flaky gate; release
 benchmarks must run on the documented reference class with ``--mode release``.
 
-Operations that cannot be measured in this build are reported PENDING with a
-reason, never fabricated: GUI first-page render, cancel acknowledgement,
-UI-thread stall, OCR, conversion, batch cadence and session restore.
+Release truth for long/hardware operations is the archived, non-reference
+hardening report in ``tools/verify/bench_reports/``. Quick mode cites its
+measured numbers as ADVISORY evidence (never a release PASS) and keeps only
+display, cold-cache, reference-hardware and human gates PENDING. No smoke
+result is promoted into a release budget result.
 
 Requires Python 3.11+ and the Python standard library only.
 """
@@ -39,7 +41,15 @@ import tempfile
 import time
 from typing import Any, Callable
 
-from verify_common import ADVISORY, PENDING, REPO_ROOT, Report, add_common_args, relative
+from verify_common import (
+    ADVISORY,
+    PENDING,
+    REPO_ROOT,
+    Report,
+    add_common_args,
+    load_json,
+    relative,
+)
 from fixtures import build_envelope, build_pdf
 
 REFERENCE = {
@@ -61,59 +71,97 @@ RELEASE_BUDGETS_S = {
 }
 QUICK_BUDGETS_S = {key: 120.0 for key in RELEASE_BUDGETS_S}
 
-PENDING_OPERATIONS = [
+ARCHIVE_REPORT = "tools/verify/bench_reports/hardening-2026-12-18.md"
+ARCHIVE_JSON = REPO_ROOT / "tools" / "verify" / "bench_reports" / "hardening-2026-12-18.json"
+
+# Headless measurements already recorded by the full hardening harness. They
+# are cited as ADVISORY evidence here; they are not release PASS results and
+# the non-reference host is stated explicitly in every line.
+ARCHIVED_EVIDENCE: dict[str, tuple[str, ...]] = {
+    "benchmark/cancel-acknowledgement": (
+        "cancel-acknowledge", "cancel-termination", "cancel-integrity"
+    ),
+    "benchmark/ui-thread-stall-headless": ("ui-thread-stall",),
+    "benchmark/ocr-100-pages": ("E7-ocr-time", "E7-ocr-recall"),
+    "benchmark/conversion-2000-pages": (
+        "E8-convert-txt-2000p", "E8-convert-html-2000p",
+        "E9-convert-docx-2000p", "E9-convert-xlsx-2000p",
+        "E10-convert-pdfa-2000p",
+    ),
+    "benchmark/batch-cadence": ("batch-cadence",),
+    "benchmark/session-restore-model": ("session-restore-10-tabs",),
+    "benchmark/search-2000-pages-headless": ("E2-search-2000p",),
+    "benchmark/envelope-operations": (
+        "E1-open-first-page-500mb", "E1-open-first-page-2000p",
+        "E3-merge-500mb", "E4-split-every-500mb", "E4-split-size-2000p",
+        "E5-extract-200p", "E6-rotate-2000p",
+    ),
+    "benchmark/memory-headless": ("RSS-2000p-session", "RSS-4000p-open"),
+}
+
+# Only genuinely display-bound, cold-cache, reference-hardware or human gates
+# stay PENDING; each reason points at the headless evidence that does exist.
+MANUAL_PENDING_OPERATIONS = [
     (
         "gui-first-page",
-        "The reader renders pages and caches textures, but this harness has no "
-        "in-process first-page timing hook; the <=2 s median/10-open gate needs "
-        "a GUI instrumentation build (manual gate)",
+        "Interactive first-page visibility needs a display and 10 real opens; "
+        "headless open+first-page sums are archived as non-reference evidence",
     ),
     (
-        "cancel-acknowledgement",
-        "Cooperative cancellation is implemented and covered by JobManager "
-        "regression tests; this harness does not time the <=1 s acknowledgement "
-        "or the <=5 s clean termination on a real long operation (manual gate)",
+        "ui-thread-stall-display",
+        "Display composition during a 500 MB conversion needs an interactive "
+        "screen; headless poll/frame stall is archived as non-reference evidence",
     ),
     (
-        "ui-thread-stall",
-        "The <=100 ms UI-thread bound during a 500 MB conversion needs an "
-        "interactive event-loop instrumentation harness (manual gate)",
+        "session-restore-interactive",
+        "Interactive painting of 10 restored tabs needs a display; the headless "
+        "model restore is archived as non-reference evidence",
     ),
     (
-        "ocr-100-pages",
-        "OCR is implemented through the local offline helper; the <=300 s gate "
-        "for 100 scanned pages at 300 dpi needs a scanned-page corpus and is not "
-        "measured here (manual gate)",
-    ),
-    (
-        "conversion-2000-pages",
-        "TXT/HTML/DOCX/XLSX/PDF-A conversion is implemented; only a small "
-        "typical-document convert is timed below, not the 2,000-page envelope "
-        "gate (manual gate)",
-    ),
-    (
-        "batch-cadence",
-        "Batch per-item statuses and reports are covered by engine/CLI tests; "
-        "this harness does not timestamp stderr/--json flush intervals on a "
-        ">=60 s real batch (manual gate)",
-    ),
-    (
-        "session-restore",
-        "Reader session persistence/restore is implemented and covered by GUI "
-        "tests; this harness does not time restoring 10 tabs (manual gate)",
-    ),
-    (
-        "search-2000-pages",
-        "Whole-document text search lives in the reader/engine, not the CLI; "
-        "the <=5 s gate needs an in-process harness (manual gate)",
+        "cold-cache-start",
+        "A provably cold file-cache window needs a restarted reference-class "
+        "host; this host does not drop caches and the cold headless shell start "
+        "is archived as non-reference evidence",
     ),
     (
         "memory-2000-4000-pages",
-        "Peak RSS is read from getrusage on Unix; that API is unavailable on "
-        "Windows, so no peak-RSS number is fabricated here. The <=4 GB / no-OOM "
-        "gates need a reference-class Unix run or OS instrumentation (manual gate)",
+        "Peak RSS via getrusage is unavailable on Windows and a 2,000-page "
+        "interactive session cannot be sampled portably; archived peak-working-set "
+        "numbers are non-reference evidence and the <=4 GB/no-OOM gate needs a "
+        "reference-class run",
+    ),
+    (
+        "reference-class-rerun",
+        "All MUST budgets must be re-measured on 4 cores / 16 GB / SSD / 1080p "
+        "with dropped caches before v1.0 sign-off; see the archived report",
     ),
 ]
+
+
+def load_archive(report: Report) -> dict[str, dict[str, Any]]:
+    """Load the committed, machine-readable archival budget evidence."""
+    if not ARCHIVE_JSON.is_file():
+        report.fail("benchmark/archive", f"missing {relative(ARCHIVE_JSON)}")
+        return {}
+    try:
+        data = load_json(ARCHIVE_JSON)
+    except (OSError, ValueError) as exc:
+        report.fail("benchmark/archive", f"cannot parse {relative(ARCHIVE_JSON)}: {exc}")
+        return {}
+    entries = {
+        item["id"]: item
+        for item in data.get("budgets", [])
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    if not entries:
+        report.fail("benchmark/archive", "no budget entries in archived evidence")
+        return {}
+    report.ok(
+        "benchmark/archive",
+        f"{len(entries)} measured budget entries from {relative(ARCHIVE_JSON)}; "
+        f"narrative in {ARCHIVE_REPORT} (non-reference host)",
+    )
+    return entries
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +302,7 @@ def run_suite(
     envelope: bool,
     envelope_pages: int,
     envelope_mb: int,
+    archive: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     budgets = RELEASE_BUDGETS_S if mode == "release" else QUICK_BUDGETS_S
     results: dict[str, Any] = {}
@@ -340,7 +389,11 @@ def run_suite(
             # release and its comparison is advisory, never a release PASS.
             if mode == "quick":
                 status = ADVISORY if all_ok else "FAIL"
-                budget_label = f"advisory budget {budget}s (NOT a release budget)"
+                budget_label = (
+                    f"advisory budget {budget}s (NOT a release budget)"
+                    if budget is not None
+                    else "informational, no published budget (NOT a release result)"
+                )
                 budget_key = "advisory_within_budget"
             else:
                 status = "PASS" if (all_ok and within) else "FAIL"
@@ -372,7 +425,28 @@ def run_suite(
                 "status": status,
             }
 
-    for name, reason in PENDING_OPERATIONS:
+    if not archive:  # load_archive already recorded the actionable FAIL
+        return results
+    for name, ids in ARCHIVED_EVIDENCE.items():
+        entries = [archive.get(key) for key in ids]
+        missing = [key for key, entry in zip(ids, entries) if entry is None]
+        if missing:
+            report.fail(name, f"archived budget entries missing: {missing}")
+            continue
+        detail = "; ".join(
+            f"{entry['name']}: {entry['measured']} vs {entry['limit']} ({entry['result']})"
+            for entry in entries
+            if entry is not None
+        )
+        report.add(
+            name,
+            ADVISORY,
+            f"archived non-reference evidence, NOT a release PASS: {detail}; "
+            f"see {ARCHIVE_REPORT}",
+            ids=list(ids),
+            evidence=relative(ARCHIVE_JSON),
+        )
+    for name, reason in MANUAL_PENDING_OPERATIONS:
         report.pending(f"benchmark/{name}", reason)
     return results
 
@@ -397,7 +471,12 @@ def build_envelope_from(work: pathlib.Path, path: pathlib.Path, pages: int, mb: 
         generated.replace(path)
 
 
-def render_markdown(report: Report, results: dict[str, Any], mode: str) -> str:
+def render_markdown(
+    report: Report,
+    results: dict[str, Any],
+    mode: str,
+    archive: dict[str, dict[str, Any]],
+) -> str:
     lines = [
         "# Verification benchmark report",
         "",
@@ -435,8 +514,24 @@ def render_markdown(report: Report, results: dict[str, Any], mode: str) -> str:
             f"{data['mean_s']} | {data['max_s']} | {budget_text} | "
             f"{peak if peak is not None else 'N/A'} |"
         )
-    lines += ["", "## Pending operations", ""]
-    for name, reason in PENDING_OPERATIONS:
+    lines += ["", "## Archived release evidence (non-reference)", ""]
+    lines.append(
+        f"Source: `{ARCHIVE_REPORT}` (machine-readable: `{relative(ARCHIVE_JSON)}`). "
+        "These are real measurements on the documented non-reference host; they "
+        "are ADVISORY here, not release PASS results."
+    )
+    lines.append("")
+    for name, ids in ARCHIVED_EVIDENCE.items():
+        summary = "; ".join(
+            f"{archive[key]['name']}: {archive[key]['measured']} vs "
+            f"{archive[key]['limit']} ({archive[key]['result']})"
+            for key in ids
+            if key in archive
+        )
+        if summary:
+            lines.append(f"- **{name}** — {summary}")
+    lines += ["", "## Pending manual / reference gates", ""]
+    for name, reason in MANUAL_PENDING_OPERATIONS:
         lines.append(f"- **{name}** — {reason}")
     lines.append("")
     return "\n".join(lines)
@@ -459,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
     report = Report("benchmark")
     report.metadata["mode"] = args.mode
     report.metadata["machine"] = machine_info()
+    archive = load_archive(report)
     # Resolve before any child process is started with a different cwd: the
     # benchmark intentionally runs commands from a temporary work directory.
     binary = str(pathlib.Path(args.mpdfu).resolve())
@@ -475,11 +571,14 @@ def main(argv: list[str] | None = None) -> int:
         args.envelope,
         args.envelope_pages,
         args.envelope_mb,
+        archive,
     )
     report.metadata["results"] = results
     summary_path = out / "benchmark-summary.json"
     markdown_path = out / "benchmark-report.md"
-    markdown_path.write_text(render_markdown(report, results, args.mode), encoding="utf-8")
+    markdown_path.write_text(
+        render_markdown(report, results, args.mode, archive), encoding="utf-8"
+    )
     print(f"wrote report: {relative(markdown_path)}")
     # Keep the documented in-directory summary and also honour --report-json
     # so aggregate runners can verify the advertised path exists.
