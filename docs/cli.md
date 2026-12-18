@@ -78,9 +78,9 @@ schemas live in `crates/mpdfu-cli/schemas/` (`envelope.json`, `inspect-result.js
 
 ## Verbs (26)
 
-`convert` is the only registered verb that is not implemented in this build;
-it exits `2` with a clear "not implemented yet" message. Everything else below
-is implemented.
+All 26 registered verbs are implemented. Conversion targets and their measured
+fidelity are described in [convert.md](convert.md); the same limits apply to
+the CLI and GUI.
 
 ### Page tools
 
@@ -112,7 +112,7 @@ Page ranges are 1-based and shared by the page verbs: `1-3,5,8-10,last`,
 | --- | --- | --- |
 | `image2pdf` | `mpdfu image2pdf <INPUT>... [--page-size SIZE] [--orientation portrait\|landscape] [--fit fit\|actual\|crop] [--ocr]` | [create.md](create.md) |
 | `scan` | `mpdfu scan [--backend sane\|wia\|imagecapture] [--device ID] [--dpi N] [--list-devices] [--ocr]` | [create.md](create.md) |
-| `convert` | **Not implemented** (registered stub; exits `2`) | - |
+| `convert` | `mpdfu convert <docx\|xlsx\|pptx\|html\|rtf\|txt\|png\|jpg\|tiff\|pdfa> <INPUT> [--out PATH] [--pages RANGES] [--ocr] [--pdfa-profile 2b\|1b\|3b]` | [convert.md](convert.md) |
 
 ```sh
 mpdfu image2pdf front.png back.jpg --page-size a4 --fit fit

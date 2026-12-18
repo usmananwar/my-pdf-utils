@@ -1,17 +1,19 @@
 //! Domain-owned CLI handlers for the conversion verbs.
 //!
-//! `image2pdf` and `scan` parse their own flags from the invocation (global
-//! flags are already removed by the CLI frontend), delegate to the shared
-//! controllers, and return a [`CommandOutcome`]. Handlers never print to
-//! stdout. `convert` remains a registered stub.
+//! `image2pdf`, `scan` and `convert` parse their own flags from the
+//! invocation (global flags are already removed by the CLI frontend),
+//! delegate to the shared controllers, and return a [`CommandOutcome`].
+//! Handlers never print to stdout.
 
 use std::path::{Path, PathBuf};
 
-use mpdfu_runtime::command::not_implemented_usage;
 use mpdfu_runtime::naming::{Operation, ensure_writable, output_path_with_base};
 use mpdfu_runtime::{CommandInvocation, CommandOutcome, MpdfuError, Result, VerbHandler};
 use serde_json::json;
 
+use crate::convert::{ConvertFormat, ConvertOptions, ConvertTask, PageSelection, PdfaProfile};
+use crate::convert_ocr::CliConvertOcrAssistant;
+use crate::convert_ops::execute_convert;
 use crate::image2pdf::{
     FitMode, Image2PdfOutcome, Image2PdfTask, OcrRequest, OrderMode, PageOrientation,
     PageSizeOption, build_document,
@@ -30,7 +32,7 @@ pub fn dispatch(invocation: &CommandInvocation) -> Result<CommandOutcome> {
     match invocation.verb.as_str() {
         "image2pdf" => handle_image2pdf(invocation),
         "scan" => handle_scan(invocation),
-        "convert" => Err(not_implemented_usage(&invocation.verb)),
+        "convert" => handle_convert(invocation),
         other => Err(MpdfuError::usage(format!(
             "unknown command '{other}' for the conversion domain"
         ))),
@@ -51,7 +53,7 @@ pub const HANDLERS: &[VerbHandler] = &[
     },
     VerbHandler {
         verb: "convert",
-        usage: "[ARGS]...",
+        usage: "<FORMAT> <INPUT> [--out <PATH>] [--pages <RANGES>] [--pdfa-profile <PROFILE>] [--dpi <N>] [--jpeg-quality <N>] [--ocr] [--ocr-lang <CODE>] [--ocr-helper <PATH>] [--ocr-tessdata <DIR>] [--ocr-dpi <N>]",
         handler: dispatch,
     },
 ];
@@ -370,12 +372,198 @@ pub fn plan_scan_output(
     ensure_writable(&path, context.overwrite)
 }
 
+/// Parse `convert` flags into the domain task shared with the GUI.
+///
+/// Global flags are removed by the CLI frontend before this is called. All
+/// helper paths are supplied as explicit local paths; no shell is involved.
+///
+/// # Errors
+/// Usage errors for an unknown flag, missing value, invalid range/profile,
+/// invalid option value, or an unexpected extra positional argument.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the convert flag table is one coherent parser"
+)]
+pub fn parse_convert_args(args: &[String]) -> Result<ConvertTask> {
+    let mut positionals: Vec<String> = Vec::new();
+    let mut out: Option<PathBuf> = None;
+    let mut pages = PageSelection::All;
+    let mut pdfa_profile = PdfaProfile::A2b;
+    let mut dpi = 200_u32;
+    let mut jpeg_quality = 85_u8;
+    let mut ocr = false;
+    let mut ocr_lang = "eng".to_owned();
+    let mut ocr_helper: Option<PathBuf> = None;
+    let mut ocr_tessdata: Option<PathBuf> = None;
+    let mut ocr_dpi = 300_u32;
+
+    let mut index = 0_usize;
+    let mut positional_only = false;
+    while index < args.len() {
+        let token = &args[index];
+        if positional_only {
+            positionals.push(token.clone());
+            index += 1;
+            continue;
+        }
+        if token == "--" {
+            positional_only = true;
+            index += 1;
+            continue;
+        }
+        if let Some(stripped) = token.strip_prefix("--") {
+            let (name, inline) = match stripped.split_once('=') {
+                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+                None => (stripped.to_owned(), None),
+            };
+            match name.as_str() {
+                "out" => {
+                    out = optional_path(Some(take_convert_value(args, &mut index, "out", inline)?));
+                }
+                "pages" | "page-range" => {
+                    pages = PageSelection::parse(&take_convert_value(
+                        args, &mut index, &name, inline,
+                    )?)?;
+                }
+                "pdfa-profile" | "profile" => {
+                    pdfa_profile =
+                        PdfaProfile::parse(&take_convert_value(args, &mut index, &name, inline)?)?;
+                }
+                "dpi" => {
+                    dpi = take_convert_value(args, &mut index, "dpi", inline)?
+                        .parse::<u32>()
+                        .map_err(|_| MpdfuError::usage("--dpi must be a whole number"))?;
+                }
+                "jpeg-quality" => {
+                    jpeg_quality = take_convert_value(args, &mut index, "jpeg-quality", inline)?
+                        .parse::<u8>()
+                        .map_err(|_| MpdfuError::usage("--jpeg-quality must be 1-100"))?;
+                }
+                "ocr" => {
+                    if let Some(value) = inline {
+                        ocr = parse_bool_str(&value, "ocr")?;
+                    } else if args
+                        .get(index + 1)
+                        .is_some_and(|next| is_bool_literal(next))
+                    {
+                        index += 1;
+                        ocr = parse_bool_str(&args[index], "ocr")?;
+                    } else {
+                        ocr = true;
+                    }
+                }
+                "ocr-lang" | "lang" => {
+                    ocr_lang = take_convert_value(args, &mut index, &name, inline)?;
+                    ocr = true;
+                }
+                "ocr-helper" | "helper" => {
+                    ocr_helper =
+                        optional_path(Some(take_convert_value(args, &mut index, &name, inline)?));
+                    ocr = true;
+                }
+                "ocr-tessdata" | "tessdata" => {
+                    ocr_tessdata =
+                        optional_path(Some(take_convert_value(args, &mut index, &name, inline)?));
+                }
+                "ocr-dpi" => {
+                    ocr_dpi = take_convert_value(args, &mut index, "ocr-dpi", inline)?
+                        .parse::<u32>()
+                        .map_err(|_| MpdfuError::usage("--ocr-dpi must be a whole number"))?;
+                    ocr = true;
+                }
+                other => {
+                    return Err(MpdfuError::usage(format!(
+                        "unknown option '--{other}' for convert"
+                    )));
+                }
+            }
+            index += 1;
+            continue;
+        }
+        positionals.push(token.clone());
+        index += 1;
+    }
+
+    let mut items = positionals.into_iter();
+    let format_text = items.next().ok_or_else(|| {
+        MpdfuError::usage(
+            "convert requires a target format (docx|xlsx|pptx|html|rtf|txt|png|jpg|tiff|pdfa)",
+        )
+    })?;
+    let format = ConvertFormat::parse(&format_text)?;
+    let input = items
+        .next()
+        .ok_or_else(|| MpdfuError::usage("convert requires one input PDF path"))?;
+    if items.next().is_some() {
+        return Err(MpdfuError::usage(
+            "convert accepts one input PDF; use the batch verb for multiple inputs",
+        ));
+    }
+    let mut options = ConvertOptions::new(format);
+    options.pages = pages;
+    options.pdfa_profile = pdfa_profile;
+    options.dpi = dpi;
+    options.jpeg_quality = jpeg_quality;
+    options.ocr = ocr;
+    options.ocr_lang = ocr_lang;
+    options.ocr_helper = ocr_helper;
+    options.ocr_tessdata = ocr_tessdata;
+    options.ocr_dpi = ocr_dpi;
+    options.validate()?;
+    let mut task = ConvertTask::new(input, options);
+    task.output = out;
+    Ok(task)
+}
+
+/// Run the `convert` verb.
+///
+/// # Errors
+/// Usage errors from argument parsing and typed errors from the executor.
+fn handle_convert(invocation: &CommandInvocation) -> Result<CommandOutcome> {
+    let task = parse_convert_args(&invocation.args)?;
+    execute_convert(&task, &invocation.context, Some(&CliConvertOcrAssistant))
+}
+
+fn take_convert_value(
+    args: &[String],
+    index: &mut usize,
+    flag: &str,
+    inline: Option<String>,
+) -> Result<String> {
+    if let Some(value) = inline {
+        if value.is_empty() {
+            return Err(MpdfuError::usage(format!("--{flag} needs a value")));
+        }
+        return Ok(value);
+    }
+    let value = args
+        .get(*index + 1)
+        .cloned()
+        .ok_or_else(|| MpdfuError::usage(format!("--{flag} needs a value")))?;
+    *index += 1;
+    Ok(value)
+}
+
+fn is_bool_literal(value: &str) -> bool {
+    matches!(value, "true" | "false" | "yes" | "no" | "1" | "0")
+}
+
+fn parse_bool_str(value: &str, flag: &str) -> Result<bool> {
+    match value {
+        "true" | "yes" | "1" => Ok(true),
+        "false" | "no" | "0" => Ok(false),
+        other => Err(MpdfuError::usage(format!(
+            "invalid boolean value '{other}' for --{flag}"
+        ))),
+    }
+}
+
 /// Run the `scan` verb.
 ///
 /// # Errors
 /// Typed errors for an unavailable backend, absent device, timeout,
 /// cancellation, collision, and write failure.
-pub fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
+fn handle_scan(invocation: &CommandInvocation) -> Result<CommandOutcome> {
     if invocation.args.is_empty() {
         return Err(MpdfuError::usage(
             "scan needs a choice: --list-devices, --list-backends, or capture settings such as --backend and --dpi; run 'mpdfu scan --help'",
@@ -475,7 +663,7 @@ mod tests {
         assert_eq!(verbs, vec!["image2pdf", "scan", "convert"]);
         let invocation = CommandInvocation::new("convert", Vec::new(), OperationContext::new());
         let err = match dispatch(&invocation) {
-            Ok(_) => MpdfuError::internal("stub verb unexpectedly succeeded"),
+            Ok(_) => MpdfuError::internal("convert unexpectedly succeeded without args"),
             Err(err) => err,
         };
         assert_eq!(err.exit_code(), 2);

@@ -8,7 +8,7 @@ the known limits; each feature guide has the details.
 
 | Area | Status |
 | --- | --- |
-| PDF conversion suite (`convert`) | Not implemented. The verb is registered and exits `2` with "not implemented yet". Image-to-PDF creation (`image2pdf`) and scanning (`scan`) are implemented. |
+| PDF conversion suite (`convert`) | Implemented as best-effort extraction and re-creation. Complex columns, charts, equations, shapes and font substitution can lose fidelity; PDF/A output is rasterized and conformance is not claimed without an independent checker. See [convert.md](convert.md). Image-to-PDF creation (`image2pdf`) and scanning (`scan`) are also implemented. |
 | CBR comic reading | Supported for unprotected RAR4/RAR5 comics through a local bsdtar/libarchive helper. Windows/macOS use the system tar; Linux packages bundle bsdtar. Protected/encrypted archives are refused. |
 | PostScript input to the virtual printer | Rejected with a diagnostic. There is no PostScript interpreter; print to PDF from the application instead. |
 | OCR languages beyond English | Not bundled. English and orientation data ship with the packages; other languages must be installed from local packs (`mpdfu langpack install`). |
