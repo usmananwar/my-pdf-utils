@@ -251,6 +251,7 @@ pub fn show_palette(
                 .hint_text(t(TextId::PALETTE_HINT))
                 .desired_width(f32::INFINITY),
         );
+        crate::a11y::name_text(&edit, t(TextId::A11Y_PALETTE_QUERY));
         if !edit.has_focus() {
             edit.request_focus();
         }

@@ -279,6 +279,7 @@ pub fn show_file_picker(
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut picker.path_input).desired_width(f32::INFINITY),
             );
+            crate::a11y::name_text(&edit, t(TextId::PICKER_PATH));
             let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let clicked = ui.button(t(TextId::COMMON_OPEN)).clicked();
             if enter || clicked {

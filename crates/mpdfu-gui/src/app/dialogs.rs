@@ -576,12 +576,13 @@ fn show_error(ui: &mut egui::Ui, report: &ErrorReport) {
     ui.add_space(4.0);
     egui::CollapsingHeader::new(t(TextId::ERROR_DETAILS)).show(ui, |ui| {
         let mut detail = report.technical.clone();
-        ui.add(
+        let response = ui.add(
             egui::TextEdit::multiline(&mut detail)
                 .font(egui::TextStyle::Monospace)
                 .desired_width(f32::INFINITY)
                 .interactive(false),
         );
+        crate::a11y::name_text(&response, t(TextId::ERROR_DETAILS));
         if ui.button(t(TextId::COMMON_COPY)).clicked() {
             ui.ctx().copy_text(report.technical.clone());
         }

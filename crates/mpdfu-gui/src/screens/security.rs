@@ -428,35 +428,39 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SECURITY_INPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.input)
                         .hint_text(t(TextId::SECURITY_INPUT_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_INPUT));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_CURRENT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.current_password)
                         .password(true)
                         .hint_text(t(TextId::SECURITY_CURRENT_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_CURRENT_PASSWORD));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_OUTPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.output)
                         .hint_text(t(TextId::SECURITY_OUTPUT_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_OUTPUT));
                 ui.end_row();
 
                 ui.label(t(TextId::SECURITY_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.out_dir)
                         .hint_text(t(TextId::SECURITY_OUT_DIR_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SECURITY_OUT_DIR));
                 ui.end_row();
             });
         ui.horizontal(|ui| {
@@ -478,27 +482,30 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SIGNING_KEYSTORE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.keystore_dir)
                         .hint_text(t(TextId::SIGNING_KEYSTORE_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_KEYSTORE));
                 ui.end_row();
 
                 ui.label(t(TextId::SIGNING_KEYSTORE_PASSPHRASE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.keystore_passphrase)
                         .password(true)
                         .hint_text(t(TextId::SIGNING_KEYSTORE_PASSPHRASE_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_KEYSTORE_PASSPHRASE));
                 ui.end_row();
 
                 ui.label(t(TextId::SIGNING_CERT_LABEL));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.cert_label)
                         .hint_text(t(TextId::SIGNING_CERT_LABEL_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_CERT_LABEL));
                 ui.end_row();
             });
         ui.horizontal_wrapped(|ui| {
@@ -537,19 +544,21 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SIGNING_IMPORT_P12));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.import_pkcs12)
                         .hint_text(t(TextId::SIGNING_IMPORT_P12_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_IMPORT_P12));
                 ui.end_row();
 
                 ui.label(t(TextId::SIGNING_IMPORT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.import_password)
                         .password(true)
                         .hint_text(t(TextId::SIGNING_IMPORT_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_IMPORT_PASSWORD));
                 ui.end_row();
             });
         if ui.button(t(TextId::SIGNING_IMPORT)).clicked() {
@@ -564,7 +573,8 @@ impl SecurityScreen {
                 .show(ui, |ui| {
                     let row = |ui: &mut egui::Ui, label: TextId, value: &mut String| {
                         ui.label(t(label));
-                        ui.text_edit_singleline(value);
+                        let response = ui.text_edit_singleline(value);
+                        crate::a11y::name_text(&response, t(label));
                         ui.end_row();
                     };
                     row(ui, TextId::SIGNING_SUBJECT_CN, &mut self.signing.subject_cn);
@@ -605,26 +615,32 @@ impl SecurityScreen {
             .show(ui, |ui| {
                 if self.signing.visible {
                     ui.label(t(TextId::SIGNING_PAGE));
-                    ui.text_edit_singleline(&mut self.signing.page);
+                    let response = ui.text_edit_singleline(&mut self.signing.page);
+                    crate::a11y::name_text(&response, t(TextId::SIGNING_PAGE));
                     ui.end_row();
                     ui.label(t(TextId::SIGNING_RECT));
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.signing.rect)
                             .hint_text(t(TextId::SIGNING_RECT_HINT)),
                     );
+                    crate::a11y::name_text(&response, t(TextId::SIGNING_RECT));
                     ui.end_row();
                     ui.label(t(TextId::SIGNING_LABEL));
-                    ui.text_edit_singleline(&mut self.signing.label);
+                    let response = ui.text_edit_singleline(&mut self.signing.label);
+                    crate::a11y::name_text(&response, t(TextId::SIGNING_LABEL));
                     ui.end_row();
                 }
                 ui.label(t(TextId::SIGNING_NAME));
-                ui.text_edit_singleline(&mut self.signing.name);
+                let response = ui.text_edit_singleline(&mut self.signing.name);
+                crate::a11y::name_text(&response, t(TextId::SIGNING_NAME));
                 ui.end_row();
                 ui.label(t(TextId::SIGNING_REASON));
-                ui.text_edit_singleline(&mut self.signing.reason);
+                let response = ui.text_edit_singleline(&mut self.signing.reason);
+                crate::a11y::name_text(&response, t(TextId::SIGNING_REASON));
                 ui.end_row();
                 ui.label(t(TextId::SIGNING_LOCATION));
-                ui.text_edit_singleline(&mut self.signing.location);
+                let response = ui.text_edit_singleline(&mut self.signing.location);
+                crate::a11y::name_text(&response, t(TextId::SIGNING_LOCATION));
                 ui.end_row();
             });
         let running = self.signing_job.is_some();
@@ -652,18 +668,20 @@ impl SecurityScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::SIGNING_TRUST));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.trust)
                         .hint_text(t(TextId::SIGNING_TRUST_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_TRUST));
                 ui.end_row();
                 ui.label(t(TextId::SIGNING_REVOCATION));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.signing.revocation)
                         .hint_text(t(TextId::SIGNING_REVOCATION_HINT))
                         .desired_width(320.0),
                 );
+                crate::a11y::name_text(&response, t(TextId::SIGNING_REVOCATION));
                 ui.end_row();
             });
         if ui.button(t(TextId::SIGNING_VERIFY_BUTTON)).clicked() {
@@ -676,10 +694,11 @@ impl SecurityScreen {
         ui.checkbox(&mut self.signing.clear_all, t(TextId::SIGNING_CLEAR_ALL));
         if !self.signing.clear_all {
             ui.label(t(TextId::SIGNING_CLEAR_SELECTED));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.signing.clear_signatures)
                     .hint_text(t(TextId::SIGNING_CLEAR_SELECTION_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::SIGNING_CLEAR_SELECTED));
         }
         ui.checkbox(
             &mut self.signing.confirmed_clear,

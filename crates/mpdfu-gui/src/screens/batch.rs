@@ -540,11 +540,12 @@ impl BatchScreen {
             self.form.move_input(index, false);
         }
         ui.horizontal(|ui| {
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.form.new_input)
                     .desired_width(360.0)
                     .hint_text(t(TextId::BATCH_INPUT_PATH)),
             );
+            crate::a11y::name_text(&response, t(TextId::BATCH_ADD_INPUT));
             if ui.button(t(TextId::BATCH_ADD_INPUT)).clicked() && !self.form.new_input.is_empty() {
                 let path = std::mem::take(&mut self.form.new_input);
                 self.form.add_input(path);
@@ -567,11 +568,12 @@ impl BatchScreen {
                         TextId::BATCH_ARG_TOKEN,
                         &[("index", &(index + 1).to_string())],
                     );
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.form.arguments[index])
-                            .hint_text(label)
+                            .hint_text(label.clone())
                             .desired_width(260.0),
                     );
+                    crate::a11y::name_text(&response, &label);
                     if ui.button(t(TextId::BATCH_REMOVE_ARG)).clicked() {
                         remove = Some(index);
                     }
@@ -611,10 +613,11 @@ impl BatchScreen {
                 crate::a11y::name_text(&response, t(TextId::BATCH_PASSWORD));
                 ui.end_row();
                 ui.label(t(TextId::BATCH_REPORT_PATH));
-                ui.add(egui::TextEdit::singleline(&mut self.form.report_path));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.report_path));
+                crate::a11y::name_text(&response, t(TextId::BATCH_REPORT_PATH));
                 ui.end_row();
                 ui.label(t(TextId::BATCH_REPORT_FORMAT));
-                egui::ComboBox::from_id_salt("batch_report_format")
+                let response = egui::ComboBox::from_id_salt("batch_report_format")
                     .selected_text(match self.form.report_format {
                         ReportFormat::Json => t(TextId::BATCH_REPORT_JSON),
                         ReportFormat::Text => t(TextId::BATCH_REPORT_TEXT),
@@ -631,15 +634,18 @@ impl BatchScreen {
                             t(TextId::BATCH_REPORT_TEXT),
                         );
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::BATCH_REPORT_FORMAT));
                 ui.end_row();
             });
         ui.checkbox(&mut self.form.overwrite, t(TextId::BATCH_OVERWRITE));
         ui.checkbox(&mut self.form.dry_run, t(TextId::BATCH_DRY_RUN));
         ui.checkbox(&mut self.form.stop_on_error, t(TextId::BATCH_STOP_ON_ERROR));
         ui.collapsing(t(TextId::BATCH_CLI_BIN), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.form.cli_bin));
+            let response = ui.add(egui::TextEdit::singleline(&mut self.form.cli_bin));
+            crate::a11y::name_text(&response, t(TextId::BATCH_CLI_BIN));
             ui.label(t(TextId::BATCH_CANCEL_FILE));
-            ui.add(egui::TextEdit::singleline(&mut self.form.cancel_file));
+            let response = ui.add(egui::TextEdit::singleline(&mut self.form.cancel_file));
+            crate::a11y::name_text(&response, t(TextId::BATCH_CANCEL_FILE));
         });
     }
 

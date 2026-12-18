@@ -302,7 +302,7 @@ impl ReaderScreen {
                     session.rotate_cw();
                 }
                 ui.separator();
-                egui::ComboBox::from_id_salt("reader_layout")
+                let response = egui::ComboBox::from_id_salt("reader_layout")
                     .selected_text(layout_text(session.view().layout()))
                     .show_ui(ui, |ui| {
                         for layout in LayoutMode::all() {
@@ -322,6 +322,7 @@ impl ReaderScreen {
                             }
                         }
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::A11Y_READER_LAYOUT));
                 ui.separator();
                 ui.toggle_value(&mut show_outline, t(TextId::READER_OUTLINE));
                 ui.toggle_value(&mut show_thumbnails, t(TextId::READER_THUMBNAILS));
@@ -616,11 +617,12 @@ impl ReaderScreen {
             return;
         };
         ui.horizontal(|ui| {
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(session.search_query_mut())
                     .hint_text(t(TextId::READER_SEARCH_HINT))
                     .desired_width(220.0),
             );
+            crate::a11y::name_text(&response, t(TextId::READER_SEARCH));
             if ui.button(t(TextId::READER_SEARCH_RUN)).clicked() {
                 session.run_search();
             }
@@ -706,15 +708,18 @@ impl ReaderScreen {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(t(TextId::READER_PRINT_PAGES));
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.print_pages)
                             .hint_text(t(TextId::READER_PRINT_PAGES_HINT))
                             .desired_width(140.0),
                     );
+                    crate::a11y::name_text(&response, t(TextId::READER_PRINT_PAGES));
                 });
                 ui.horizontal(|ui| {
                     ui.label(t(TextId::READER_PRINT_COPIES));
-                    ui.add(egui::DragValue::new(&mut self.print_copies).range(1..=999));
+                    let response =
+                        ui.add(egui::DragValue::new(&mut self.print_copies).range(1..=999));
+                    crate::a11y::name_spin(&response, t(TextId::READER_PRINT_COPIES));
                 });
                 ui.horizontal(|ui| {
                     ui.label(t(TextId::READER_PRINT_ORIENTATION));
@@ -728,7 +733,7 @@ impl ReaderScreen {
                 });
                 ui.horizontal(|ui| {
                     ui.label(t(TextId::READER_PRINT_PAPER));
-                    egui::ComboBox::from_id_salt("reader_print_paper")
+                    let response = egui::ComboBox::from_id_salt("reader_print_paper")
                         .selected_text(paper_text(self.print_paper))
                         .show_ui(ui, |ui| {
                             for paper in PrintPaper::all() {
@@ -739,6 +744,7 @@ impl ReaderScreen {
                                 );
                             }
                         });
+                    crate::a11y::name_combo(&response.response, t(TextId::READER_PRINT_PAPER));
                 });
                 if let Some(message) = &self.print_message {
                     ui.label(egui::RichText::new(message).weak());
@@ -1465,11 +1471,12 @@ impl ScreenView for ReaderScreen {
             }
             ui.horizontal(|ui| {
                 ui.label(t(TextId::READER_PASSWORD_LABEL));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.password_input)
                         .password(true)
                         .hint_text(t(TextId::READER_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::READER_PASSWORD_LABEL));
                 let path = active.as_ref().and_then(|summary| summary.path.clone());
                 if ui.button(t(TextId::READER_PASSWORD_UNLOCK)).clicked() {
                     if let Some(path) = path {

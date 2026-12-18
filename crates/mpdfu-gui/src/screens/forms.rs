@@ -492,15 +492,19 @@ impl FormsScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::FORMS_FIELD_NAME));
-                ui.add(egui::TextEdit::singleline(&mut self.form.field_name));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.field_name));
+                crate::a11y::name_text(&response, t(TextId::FORMS_FIELD_NAME));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_FIELD_VALUE));
-                ui.add(egui::TextEdit::singleline(&mut self.form.field_value).desired_width(260.0));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.form.field_value).desired_width(260.0),
+                );
+                crate::a11y::name_text(&response, t(TextId::FORMS_FIELD_VALUE));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_FIELD_TYPE));
-                egui::ComboBox::from_id_salt("forms_field_type")
+                let response = egui::ComboBox::from_id_salt("forms_field_type")
                     .selected_text(kind_label(self.form.field_kind))
                     .show_ui(ui, |ui| {
                         for kind in [
@@ -515,10 +519,12 @@ impl FormsScreen {
                             ui.selectable_value(&mut self.form.field_kind, kind, kind_label(kind));
                         }
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::FORMS_FIELD_TYPE));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_FIELD_PAGE));
-                ui.add(egui::DragValue::new(&mut self.form.page).range(1..=100_000));
+                let response = ui.add(egui::DragValue::new(&mut self.form.page).range(1..=100_000));
+                crate::a11y::name_spin(&response, t(TextId::FORMS_FIELD_PAGE));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_RECT));
@@ -530,41 +536,57 @@ impl FormsScreen {
                         (TextId::FORMS_RECT_H, 3),
                     ] {
                         ui.label(t(label));
-                        ui.add(
+                        let response = ui.add(
                             egui::DragValue::new(&mut self.form.rect[index])
                                 .speed(1.0)
                                 .range(-100_000.0..=100_000.0),
                         );
+                        crate::a11y::name_spin(&response, t(label));
                     }
                 });
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_TOOLTIP));
-                ui.add(egui::TextEdit::singleline(&mut self.form.tooltip));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.tooltip));
+                crate::a11y::name_text(&response, t(TextId::FORMS_TOOLTIP));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_DEFAULT));
-                ui.add(egui::TextEdit::singleline(&mut self.form.default_value));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.default_value));
+                crate::a11y::name_text(&response, t(TextId::FORMS_DEFAULT));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_OPTIONS));
-                ui.add(egui::TextEdit::singleline(&mut self.form.options));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.options));
+                crate::a11y::name_text(&response, t(TextId::FORMS_OPTIONS));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_FONT_SIZE));
-                ui.add(egui::DragValue::new(&mut self.form.font_size).range(0.0..=1000.0));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.form.font_size).range(0.0..=1000.0));
+                crate::a11y::name_spin(&response, t(TextId::FORMS_FONT_SIZE));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_COLOR));
                 ui.horizontal(|ui| {
-                    for component in &mut self.form.color {
-                        ui.add(egui::DragValue::new(component).speed(0.05).range(0.0..=1.0));
+                    for (index, label) in [
+                        TextId::FORMS_COLOR_R,
+                        TextId::FORMS_COLOR_G,
+                        TextId::FORMS_COLOR_B,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let component = &mut self.form.color[index];
+                        let response =
+                            ui.add(egui::DragValue::new(component).speed(0.05).range(0.0..=1.0));
+                        crate::a11y::name_spin(&response, t(label));
                     }
                 });
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_ALIGN));
-                egui::ComboBox::from_id_salt("forms_alignment")
+                let response = egui::ComboBox::from_id_salt("forms_alignment")
                     .selected_text(alignment_label(self.form.alignment))
                     .show_ui(ui, |ui| {
                         for alignment in [
@@ -579,17 +601,20 @@ impl FormsScreen {
                             );
                         }
                     });
+                crate::a11y::name_combo(&response.response, t(TextId::FORMS_ALIGN));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_ACTION));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.action)
                         .hint_text("uri:https://… or page:2"),
                 );
+                crate::a11y::name_text(&response, t(TextId::FORMS_ACTION));
                 ui.end_row();
 
                 ui.label(t(TextId::FORMS_CAPTION));
-                ui.add(egui::TextEdit::singleline(&mut self.form.caption));
+                let response = ui.add(egui::TextEdit::singleline(&mut self.form.caption));
+                crate::a11y::name_text(&response, t(TextId::FORMS_CAPTION));
                 ui.end_row();
             });
         ui.horizontal_wrapped(|ui| {
@@ -619,15 +644,16 @@ impl FormsScreen {
         ui.heading(t(TextId::FORMS_DATA));
         egui::Grid::new("forms_data").num_columns(2).show(ui, |ui| {
             ui.label(t(TextId::FORMS_DATA_PATH));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.form.data_path)
                     .hint_text(t(TextId::FORMS_DATA_PATH_HINT))
                     .desired_width(320.0),
             );
+            crate::a11y::name_text(&response, t(TextId::FORMS_DATA_PATH));
             ui.end_row();
 
             ui.label(t(TextId::FORMS_DATA_FORMAT));
-            egui::ComboBox::from_id_salt("forms_data_format")
+            let response = egui::ComboBox::from_id_salt("forms_data_format")
                 .selected_text(format_label(self.form.data_format))
                 .show_ui(ui, |ui| {
                     for format in DataFormat::ALL {
@@ -638,10 +664,11 @@ impl FormsScreen {
                         );
                     }
                 });
+            crate::a11y::name_combo(&response.response, t(TextId::FORMS_DATA_FORMAT));
             ui.end_row();
 
             ui.label(t(TextId::FORMS_MISMATCH));
-            egui::ComboBox::from_id_salt("forms_mismatch")
+            let response = egui::ComboBox::from_id_salt("forms_mismatch")
                 .selected_text(match self.form.mismatch {
                     MismatchPolicy::Skip => t(TextId::FORMS_MISMATCH_SKIP),
                     MismatchPolicy::Fail => t(TextId::FORMS_MISMATCH_FAIL),
@@ -658,6 +685,7 @@ impl FormsScreen {
                         t(TextId::FORMS_MISMATCH_FAIL),
                     );
                 });
+            crate::a11y::name_combo(&response.response, t(TextId::FORMS_MISMATCH));
             ui.end_row();
         });
         ui.horizontal(|ui| {
@@ -686,7 +714,7 @@ impl FormsScreen {
             })
             .unwrap_or_default();
         let previous_scope = self.form.tab_page;
-        egui::ComboBox::from_id_salt("forms_tab_scope")
+        let response = egui::ComboBox::from_id_salt("forms_tab_scope")
             .selected_text(match self.form.tab_page {
                 None => t(TextId::FORMS_TAB_PAGE_ALL).to_owned(),
                 Some(page) => t_args(TextId::FORMS_PAGE_OPTION, &[("page", &page.to_string())]),
@@ -701,6 +729,7 @@ impl FormsScreen {
                     );
                 }
             });
+        crate::a11y::name_combo(&response.response, t(TextId::FORMS_TAB_ORDER_SECTION));
         if previous_scope != self.form.tab_page {
             self.reload_tab_scope();
         }

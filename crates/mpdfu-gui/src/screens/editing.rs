@@ -1999,30 +1999,34 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::COMPARE_LEFT_FILE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.left_path)
                         .hint_text(t(TextId::COMPARE_PATH_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_LEFT_FILE));
                 ui.end_row();
                 ui.label(t(TextId::COMPARE_LEFT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.left_password)
                         .password(true)
                         .hint_text(t(TextId::COMPARE_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_LEFT_PASSWORD));
                 ui.end_row();
                 ui.label(t(TextId::COMPARE_RIGHT_FILE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.right_path)
                         .hint_text(t(TextId::COMPARE_PATH_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_RIGHT_FILE));
                 ui.end_row();
                 ui.label(t(TextId::COMPARE_RIGHT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.form.right_password)
                         .password(true)
                         .hint_text(t(TextId::COMPARE_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_RIGHT_PASSWORD));
                 ui.end_row();
             });
     }
@@ -2129,10 +2133,11 @@ impl EditingScreen {
             );
         });
         if self.view == CompareView::Overlay {
-            ui.add(
+            let response = ui.add(
                 egui::Slider::new(&mut self.overlay_opacity, 0.0..=1.0)
                     .text(t(TextId::COMPARE_OVERLAY_OPACITY)),
             );
+            crate::a11y::name_spin(&response, t(TextId::COMPARE_OVERLAY_OPACITY));
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(t(TextId::COMPARE_PAGE_PREV)).clicked() {
@@ -2327,10 +2332,11 @@ impl EditingScreen {
         ui.separator();
         ui.heading(t(TextId::COMPARE_EXPORT));
         ui.horizontal(|ui| {
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.export_path)
                     .hint_text(t(TextId::COMPARE_EXPORT_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::COMPARE_EXPORT));
             let enabled = self.report.is_some();
             if ui
                 .add_enabled(enabled, egui::Button::new(t(TextId::COMPARE_EXPORT_BUTTON)))
@@ -2453,17 +2459,19 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::COMPARE_LEFT_FILE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.edit.input)
                         .hint_text(t(TextId::COMPARE_PATH_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_LEFT_FILE));
                 ui.end_row();
                 ui.label(t(TextId::EDIT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.edit.password)
                         .password(true)
                         .hint_text(t(TextId::COMPARE_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::EDIT_PASSWORD));
                 ui.end_row();
             });
         if ui.button(t(TextId::EDIT_OPEN)).clicked() {
@@ -2906,7 +2914,8 @@ impl EditingScreen {
         });
         ui.horizontal(|ui| {
             ui.label(t(TextId::EDIT_IMAGE_FILE));
-            ui.text_edit_singleline(&mut self.edit.save_path);
+            let response = ui.text_edit_singleline(&mut self.edit.save_path);
+            crate::a11y::name_text(&response, t(TextId::EDIT_IMAGE_FILE));
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button(t(TextId::EDIT_CUT)).clicked() {
@@ -2991,7 +3000,8 @@ impl EditingScreen {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.label(t(TextId::EDIT_EXTRACT_PAGE_LIST));
-            ui.text_edit_singleline(&mut self.edit.extract_pages);
+            let response = ui.text_edit_singleline(&mut self.edit.extract_pages);
+            crate::a11y::name_text(&response, t(TextId::EDIT_EXTRACT_PAGE_LIST));
             if ui.button(t(TextId::EDIT_EXTRACT_PAGES)).clicked() {
                 let pages = self.edit.parse_extract_pages();
                 let target = PathBuf::from(self.edit.save_path.trim());
@@ -3023,7 +3033,8 @@ impl EditingScreen {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(t(TextId::EDIT_SAVE_PATH));
-            ui.text_edit_singleline(&mut self.edit.save_path);
+            let response = ui.text_edit_singleline(&mut self.edit.save_path);
+            crate::a11y::name_text(&response, t(TextId::EDIT_SAVE_PATH));
         });
         ui.checkbox(
             &mut self.edit.overwrite_confirmed,
@@ -3164,43 +3175,47 @@ fn highlight_label(highlight: LinkHighlight) -> String {
     .to_owned()
 }
 
-fn position_combo(ui: &mut egui::Ui, id: &str, value: &mut TextPreset) {
-    egui::ComboBox::from_id_salt(id)
+fn position_combo(ui: &mut egui::Ui, id: &str, value: &mut TextPreset, name: &str) {
+    let response = egui::ComboBox::from_id_salt(id)
         .selected_text(position_label(*value))
         .show_ui(ui, |ui| {
             for preset in POSITIONS {
                 ui.selectable_value(value, preset, position_label(preset));
             }
         });
+    crate::a11y::name_combo(&response.response, name);
 }
 
-fn font_combo(ui: &mut egui::Ui, id: &str, value: &mut StandardFont) {
-    egui::ComboBox::from_id_salt(id)
+fn font_combo(ui: &mut egui::Ui, id: &str, value: &mut StandardFont, name: &str) {
+    let response = egui::ComboBox::from_id_salt(id)
         .selected_text(font_label(*value))
         .show_ui(ui, |ui| {
             for font in mpdfu_editing::insert::ops::FONT_CHOICES {
                 ui.selectable_value(value, *font, font_label(*font));
             }
         });
+    crate::a11y::name_combo(&response.response, name);
 }
 
-fn highlight_combo(ui: &mut egui::Ui, id: &str, value: &mut LinkHighlight) {
-    egui::ComboBox::from_id_salt(id)
+fn highlight_combo(ui: &mut egui::Ui, id: &str, value: &mut LinkHighlight, name: &str) {
+    let response = egui::ComboBox::from_id_salt(id)
         .selected_text(highlight_label(*value))
         .show_ui(ui, |ui| {
             for highlight in mpdfu_editing::insert::ops::HIGHLIGHT_CHOICES {
                 ui.selectable_value(value, *highlight, highlight_label(*highlight));
             }
         });
+    crate::a11y::name_combo(&response.response, name);
 }
 
 fn alignment_combo(
     ui: &mut egui::Ui,
     id: &str,
     value: &mut mpdfu_editing::insert::model::TextAlignment,
+    name: &str,
 ) {
     use mpdfu_editing::insert::model::TextAlignment;
-    egui::ComboBox::from_id_salt(id)
+    let response = egui::ComboBox::from_id_salt(id)
         .selected_text(match *value {
             TextAlignment::Left => t(TextId::INSERT_ALIGN_LEFT),
             TextAlignment::Center => t(TextId::INSERT_ALIGN_CENTER),
@@ -3215,6 +3230,7 @@ fn alignment_combo(
                 ui.selectable_value(value, option, t(label));
             }
         });
+    crate::a11y::name_combo(&response.response, name);
 }
 
 #[allow(
@@ -3242,12 +3258,13 @@ fn color_row(ui: &mut egui::Ui, id: &str, color: &mut [f64; 3]) {
             .into_iter()
             .enumerate()
             {
-                ui.add(
+                let response = ui.add(
                     egui::DragValue::new(&mut color[index])
                         .speed(0.01)
                         .range(0.0..=1.0)
                         .prefix(format!("{}: ", t(label))),
                 );
+                crate::a11y::name_spin(&response, t(label));
             }
         });
     });
@@ -3256,7 +3273,8 @@ fn color_row(ui: &mut egui::Ui, id: &str, color: &mut [f64; 3]) {
 fn font_size_row(ui: &mut egui::Ui, id: &str, size: &mut f64) {
     ui.label(t(TextId::INSERT_SIZE));
     ui.push_id(id, |ui| {
-        ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=1000.0));
+        let response = ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=1000.0));
+        crate::a11y::name_spin(&response, t(TextId::INSERT_SIZE));
     });
 }
 
@@ -3315,19 +3333,21 @@ impl EditingScreen {
 
     fn render_insert_inputs(&mut self, ui: &mut egui::Ui) {
         ui.heading(t(TextId::INSERT_INPUTS));
-        ui.add(
+        let response = ui.add(
             egui::TextEdit::multiline(&mut self.insert_form.inputs)
                 .hint_text(t(TextId::INSERT_INPUTS_HINT))
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
+        crate::a11y::name_text(&response, t(TextId::INSERT_INPUTS));
         ui.horizontal(|ui| {
             ui.label(t(TextId::INSERT_PASSWORD));
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.insert_form.password)
                     .password(true)
                     .hint_text(t(TextId::INSERT_PASSWORD_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::INSERT_PASSWORD));
         });
     }
 
@@ -3345,43 +3365,59 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_TEXT));
-                ui.text_edit_singleline(&mut self.insert_form.watermark_text);
+                let response = ui.text_edit_singleline(&mut self.insert_form.watermark_text);
+                crate::a11y::name_text(&response, t(TextId::INSERT_TEXT));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_IMAGE));
-                ui.text_edit_singleline(&mut self.insert_form.watermark_image);
+                let response = ui.text_edit_singleline(&mut self.insert_form.watermark_image);
+                crate::a11y::name_text(&response, t(TextId::INSERT_IMAGE));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.watermark_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_PAGES));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_POSITION));
-                position_combo(ui, "wm_position", &mut self.insert_form.watermark_position);
+                position_combo(
+                    ui,
+                    "wm_position",
+                    &mut self.insert_form.watermark_position,
+                    t(TextId::INSERT_POSITION),
+                );
                 ui.end_row();
                 font_size_row(ui, "wm_size", &mut self.insert_form.watermark_size);
                 ui.end_row();
                 ui.label(t(TextId::INSERT_FONT));
-                font_combo(ui, "wm_font", &mut self.insert_form.watermark_font);
+                font_combo(
+                    ui,
+                    "wm_font",
+                    &mut self.insert_form.watermark_font,
+                    t(TextId::INSERT_FONT),
+                );
                 ui.end_row();
                 ui.label(t(TextId::INSERT_OPACITY));
-                ui.add(egui::Slider::new(
+                let response = ui.add(egui::Slider::new(
                     &mut self.insert_form.watermark_opacity,
                     0.0..=1.0,
                 ));
+                crate::a11y::name_spin(&response, t(TextId::INSERT_OPACITY));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_ROTATION));
-                ui.add(
+                let response = ui.add(
                     egui::DragValue::new(&mut self.insert_form.watermark_rotation)
                         .speed(1.0)
                         .range(-360.0..=360.0),
                 );
+                crate::a11y::name_spin(&response, t(TextId::INSERT_ROTATION));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_SCALE));
-                ui.add(egui::Slider::new(
+                let response = ui.add(egui::Slider::new(
                     &mut self.insert_form.watermark_scale,
                     0.05..=1.0,
                 ));
+                crate::a11y::name_spin(&response, t(TextId::INSERT_SCALE));
                 ui.end_row();
             });
         color_row(ui, "wm_color", &mut self.insert_form.watermark_color);
@@ -3392,28 +3428,37 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_HEADER));
-                ui.text_edit_singleline(&mut self.insert_form.header);
+                let response = ui.text_edit_singleline(&mut self.insert_form.header);
+                crate::a11y::name_text(&response, t(TextId::INSERT_HEADER));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_FOOTER));
-                ui.text_edit_singleline(&mut self.insert_form.footer);
+                let response = ui.text_edit_singleline(&mut self.insert_form.footer);
+                crate::a11y::name_text(&response, t(TextId::INSERT_FOOTER));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.header_footer_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_PAGES));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_ALIGN));
                 alignment_combo(
                     ui,
                     "hf_align",
                     &mut self.insert_form.header_footer_alignment,
+                    t(TextId::INSERT_ALIGN),
                 );
                 ui.end_row();
                 font_size_row(ui, "hf_size", &mut self.insert_form.header_footer_size);
                 ui.end_row();
                 ui.label(t(TextId::INSERT_FONT));
-                font_combo(ui, "hf_font", &mut self.insert_form.header_footer_font);
+                font_combo(
+                    ui,
+                    "hf_font",
+                    &mut self.insert_form.header_footer_font,
+                    t(TextId::INSERT_FONT),
+                );
                 ui.end_row();
                 for (label, value) in [
                     (
@@ -3434,7 +3479,9 @@ impl EditingScreen {
                     ),
                 ] {
                     ui.label(t(label));
-                    ui.add(egui::DragValue::new(value).speed(1.0).range(0.0..=1000.0));
+                    let response =
+                        ui.add(egui::DragValue::new(value).speed(1.0).range(0.0..=1000.0));
+                    crate::a11y::name_spin(&response, t(label));
                     ui.end_row();
                 }
             });
@@ -3446,26 +3493,39 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_NUMBER_FORMAT));
-                ui.text_edit_singleline(&mut self.insert_form.number_format);
+                let response = ui.text_edit_singleline(&mut self.insert_form.number_format);
+                crate::a11y::name_text(&response, t(TextId::INSERT_NUMBER_FORMAT));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_NUMBER_START));
-                ui.add(
+                let response = ui.add(
                     egui::DragValue::new(&mut self.insert_form.number_start).range(1..=u32::MAX),
                 );
+                crate::a11y::name_spin(&response, t(TextId::INSERT_NUMBER_START));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_POSITION));
-                position_combo(ui, "pn_position", &mut self.insert_form.number_position);
+                position_combo(
+                    ui,
+                    "pn_position",
+                    &mut self.insert_form.number_position,
+                    t(TextId::INSERT_POSITION),
+                );
                 ui.end_row();
                 ui.label(t(TextId::INSERT_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.number_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_PAGES));
                 ui.end_row();
                 font_size_row(ui, "pn_size", &mut self.insert_form.number_size);
                 ui.end_row();
                 ui.label(t(TextId::INSERT_FONT));
-                font_combo(ui, "pn_font", &mut self.insert_form.number_font);
+                font_combo(
+                    ui,
+                    "pn_font",
+                    &mut self.insert_form.number_font,
+                    t(TextId::INSERT_FONT),
+                );
                 ui.end_row();
             });
         color_row(ui, "pn_color", &mut self.insert_form.number_color);
@@ -3476,19 +3536,22 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_SOURCE));
-                ui.text_edit_singleline(&mut self.insert_form.insert_source);
+                let response = ui.text_edit_singleline(&mut self.insert_form.insert_source);
+                crate::a11y::name_text(&response, t(TextId::INSERT_SOURCE));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_SOURCE_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.insert_source_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_SOURCE_PAGES));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_INSERT_POSITION));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.insert_position)
                         .hint_text(t(TextId::INSERT_POSITION_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_INSERT_POSITION));
                 ui.end_row();
             });
     }
@@ -3498,32 +3561,38 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_IMAGE));
-                ui.text_edit_singleline(&mut self.insert_form.insert_image);
+                let response = ui.text_edit_singleline(&mut self.insert_form.insert_image);
+                crate::a11y::name_text(&response, t(TextId::INSERT_IMAGE));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.insert_image_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_PAGES));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_POSITION));
                 position_combo(
                     ui,
                     "ii_position",
                     &mut self.insert_form.insert_image_placement,
+                    t(TextId::INSERT_POSITION),
                 );
                 ui.end_row();
                 ui.label(t(TextId::INSERT_WIDTH));
-                ui.text_edit_singleline(&mut self.insert_form.insert_image_width);
+                let response = ui.text_edit_singleline(&mut self.insert_form.insert_image_width);
+                crate::a11y::name_text(&response, t(TextId::INSERT_WIDTH));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_HEIGHT));
-                ui.text_edit_singleline(&mut self.insert_form.insert_image_height);
+                let response = ui.text_edit_singleline(&mut self.insert_form.insert_image_height);
+                crate::a11y::name_text(&response, t(TextId::INSERT_HEIGHT));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_OPACITY));
-                ui.add(egui::Slider::new(
+                let response = ui.add(egui::Slider::new(
                     &mut self.insert_form.insert_image_opacity,
                     0.0..=1.0,
                 ));
+                crate::a11y::name_spin(&response, t(TextId::INSERT_OPACITY));
                 ui.end_row();
             });
     }
@@ -3533,29 +3602,39 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_URL));
-                ui.text_edit_singleline(&mut self.insert_form.link_url);
+                let response = ui.text_edit_singleline(&mut self.insert_form.link_url);
+                crate::a11y::name_text(&response, t(TextId::INSERT_URL));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_REGION));
-                ui.text_edit_singleline(&mut self.insert_form.link_region);
+                let response = ui.text_edit_singleline(&mut self.insert_form.link_region);
+                crate::a11y::name_text(&response, t(TextId::INSERT_REGION));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_LINK_TEXT));
-                ui.text_edit_singleline(&mut self.insert_form.link_text);
+                let response = ui.text_edit_singleline(&mut self.insert_form.link_text);
+                crate::a11y::name_text(&response, t(TextId::INSERT_LINK_TEXT));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_PAGES));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.link_pages)
                         .hint_text(t(TextId::INSERT_PAGES_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_PAGES));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_BORDER_WIDTH));
-                ui.add(
+                let response = ui.add(
                     egui::DragValue::new(&mut self.insert_form.link_border_width)
                         .speed(0.1)
                         .range(0.0..=100.0),
                 );
+                crate::a11y::name_spin(&response, t(TextId::INSERT_BORDER_WIDTH));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_HIGHLIGHT));
-                highlight_combo(ui, "il_highlight", &mut self.insert_form.link_highlight);
+                highlight_combo(
+                    ui,
+                    "il_highlight",
+                    &mut self.insert_form.link_highlight,
+                    t(TextId::INSERT_HIGHLIGHT),
+                );
                 ui.end_row();
             });
         color_row(ui, "il_color", &mut self.insert_form.link_border_color);
@@ -3585,16 +3664,18 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::INSERT_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.out_dir)
                         .hint_text(t(TextId::INSERT_OUT_DIR_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_OUT_DIR));
                 ui.end_row();
                 ui.label(t(TextId::INSERT_OUTPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.insert_form.output)
                         .hint_text(t(TextId::INSERT_OUTPUT_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::INSERT_OUTPUT));
                 ui.end_row();
             });
         ui.checkbox(&mut self.insert_form.overwrite, t(TextId::INSERT_OVERWRITE));
@@ -3609,7 +3690,8 @@ impl EditingScreen {
         ui.heading(t(TextId::INSERT_PRESETS));
         ui.horizontal(|ui| {
             ui.label(t(TextId::INSERT_PRESET_NAME));
-            ui.text_edit_singleline(&mut self.insert_form.preset_name);
+            let response = ui.text_edit_singleline(&mut self.insert_form.preset_name);
+            crate::a11y::name_text(&response, t(TextId::INSERT_PRESET_NAME));
             if ui.button(t(TextId::INSERT_PRESET_SAVE)).clicked() {
                 self.save_insert_preset();
             }
@@ -3784,17 +3866,19 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::COMPARE_LEFT_FILE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.compress_form.input)
                         .hint_text(t(TextId::COMPRESS_PATH_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_LEFT_FILE));
                 ui.end_row();
                 ui.label(t(TextId::COMPRESS_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.compress_form.password)
                         .password(true)
                         .hint_text(t(TextId::COMPRESS_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPRESS_PASSWORD));
                 ui.end_row();
             });
         ui.horizontal_wrapped(|ui| {
@@ -3823,9 +3907,13 @@ impl EditingScreen {
         ) {
             ui.horizontal(|ui| {
                 ui.label(t(TextId::COMPRESS_DPI));
-                ui.add(egui::DragValue::new(&mut self.compress_form.dpi).range(24..=1200));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.compress_form.dpi).range(24..=1200));
+                crate::a11y::name_spin(&response, t(TextId::COMPRESS_DPI));
                 ui.label(t(TextId::COMPRESS_QUALITY));
-                ui.add(egui::DragValue::new(&mut self.compress_form.quality).range(10..=100));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.compress_form.quality).range(10..=100));
+                crate::a11y::name_spin(&response, t(TextId::COMPRESS_QUALITY));
             });
         }
         ui.separator();
@@ -3833,16 +3921,18 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::COMPRESS_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.compress_form.out_dir)
                         .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPRESS_OUT_DIR));
                 ui.end_row();
                 ui.label(t(TextId::COMPRESS_OUTPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.compress_form.output)
                         .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPRESS_OUTPUT));
                 ui.end_row();
             });
         ui.checkbox(
@@ -3952,30 +4042,37 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::COMPARE_LEFT_FILE));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.redact_form.input)
                         .hint_text(t(TextId::COMPRESS_PATH_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::COMPARE_LEFT_FILE));
                 ui.end_row();
                 ui.label(t(TextId::REDACT_PASSWORD));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.redact_form.password)
                         .password(true)
                         .hint_text(t(TextId::COMPRESS_PASSWORD_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::REDACT_PASSWORD));
                 ui.end_row();
                 ui.label(t(TextId::REDACT_PAGE));
-                ui.add(egui::DragValue::new(&mut self.redact_form.page).range(1..=u32::MAX));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.redact_form.page).range(1..=u32::MAX));
+                crate::a11y::name_spin(&response, t(TextId::REDACT_PAGE));
                 ui.end_row();
                 ui.label(t(TextId::REDACT_DPI));
-                ui.add(egui::DragValue::new(&mut self.redact_form.dpi).range(24.0..=600.0));
+                let response =
+                    ui.add(egui::DragValue::new(&mut self.redact_form.dpi).range(24.0..=600.0));
+                crate::a11y::name_spin(&response, t(TextId::REDACT_DPI));
                 ui.end_row();
             });
         ui.horizontal(|ui| {
-            ui.add(
+            let response = ui.add(
                 egui::TextEdit::singleline(&mut self.redact_form.rect_text)
                     .hint_text(t(TextId::REDACT_RECT_HINT)),
             );
+            crate::a11y::name_text(&response, t(TextId::REDACT_RECT_HINT));
             if ui.button(t(TextId::REDACT_ADD_RECT)).clicked() {
                 if let Err(error) = self.redact_form.add_rect() {
                     self.redact_error =
@@ -4052,16 +4149,18 @@ impl EditingScreen {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.label(t(TextId::REDACT_OUT_DIR));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.redact_form.out_dir)
                         .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::REDACT_OUT_DIR));
                 ui.end_row();
                 ui.label(t(TextId::REDACT_OUTPUT));
-                ui.add(
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut self.redact_form.output)
                         .hint_text(t(TextId::COMPRESS_OUTPUT_HINT)),
                 );
+                crate::a11y::name_text(&response, t(TextId::REDACT_OUTPUT));
                 ui.end_row();
             });
         ui.checkbox(&mut self.redact_form.overwrite, t(TextId::REDACT_OVERWRITE));
@@ -4499,6 +4598,7 @@ mod tests {
         CompareView, DiffEntry, EditJobKind, EditingMode, EditingScreen, ExportStatus,
         InsertPresets, InsertTool, RedactForm, entries_from_report, entry_label, write_report,
     };
+    use crate::a11y::test_support::{Snapshot, assert_named_role, assert_toggled, assert_value};
     use crate::i18n::{TextId, t};
     use crate::locale::Locale;
     use crate::screens::{ScreenContext, ScreenView, default_registry};
@@ -4637,6 +4737,11 @@ mod tests {
         (nodes, focused_names)
     }
 
+    fn snapshot_of(screen: &mut EditingScreen, steps: usize) -> Snapshot {
+        let (nodes, focused) = accesskit_frames(screen, steps);
+        Snapshot { nodes, focused }
+    }
+
     fn loaded_screen(dir: &Path) -> TestResult<EditingScreen> {
         let left = dir.join("left.pdf");
         let right = dir.join("right.pdf");
@@ -4716,6 +4821,78 @@ mod tests {
             },
             limitations: CompareReport::standard_limitations(),
         }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one headless AccessKit assertion set covers every editing workspace"
+    )]
+    fn every_editing_workspace_exposes_named_controls_and_values() -> TestResult<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("a11y-workspaces.pdf");
+        std::fs::write(&input, text_pdf(&["WORKSPACE-TEXT"]))?;
+        let path = input.display().to_string();
+        let mut screen = screen();
+
+        // Compare workspace.
+        screen.form.left_path = path.clone();
+        let snap = snapshot_of(&mut screen, 18);
+        assert_named_role(
+            &snap,
+            t(TextId::COMPARE_LEFT_FILE),
+            egui::accesskit::Role::TextInput,
+        );
+        assert_named_role(
+            &snap,
+            t(TextId::COMPARE_RIGHT_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
+        assert_value(&snap, t(TextId::COMPARE_LEFT_FILE), &path);
+
+        // Insert workspace (watermark tool is the default).
+        screen.mode = EditingMode::Insert;
+        screen.insert_form.watermark_text = "WM-ACCESSIBLE".to_owned();
+        let snap = snapshot_of(&mut screen, 30);
+        assert_value(&snap, t(TextId::INSERT_TEXT), "WM-ACCESSIBLE");
+        assert_named_role(
+            &snap,
+            t(TextId::INSERT_POSITION),
+            egui::accesskit::Role::ComboBox,
+        );
+        assert_named_role(
+            &snap,
+            t(TextId::INSERT_PAGES),
+            egui::accesskit::Role::TextInput,
+        );
+
+        // Compress workspace, including the checked-state of its options.
+        screen.mode = EditingMode::Compress;
+        screen.compress_form.input = path.clone();
+        let snap = snapshot_of(&mut screen, 18);
+        assert_value(&snap, t(TextId::COMPARE_LEFT_FILE), &path);
+        assert_named_role(
+            &snap,
+            t(TextId::COMPRESS_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
+        assert_toggled(
+            &snap,
+            t(TextId::COMPRESS_OVERWRITE),
+            egui::accesskit::Toggled::False,
+        );
+
+        // Redact workspace.
+        screen.mode = EditingMode::Redact;
+        screen.redact_form.rect_text = "10,20,30,40".to_owned();
+        let snap = snapshot_of(&mut screen, 18);
+        assert_value(&snap, t(TextId::REDACT_RECT_HINT), "10,20,30,40");
+        assert_named_role(
+            &snap,
+            t(TextId::REDACT_PASSWORD),
+            egui::accesskit::Role::PasswordInput,
+        );
+        Ok(())
     }
 
     #[test]

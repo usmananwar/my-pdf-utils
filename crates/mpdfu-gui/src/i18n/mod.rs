@@ -246,6 +246,7 @@ text_ids! {
     JOBS_CLEAR_FINISHED = "jobs.clear_finished", "Remove finished jobs from the list.";
 
     PALETTE_TITLE = "palette.title", "Command palette title.";
+    A11Y_PALETTE_QUERY = "a11y.palette_query", "Accessible name of the command palette query field.";
     PALETTE_HINT = "palette.hint", "Command palette input hint.";
     PALETTE_EMPTY = "palette.empty", "Command palette: no matches.";
     PALETTE_GROUP_SHELL = "palette.group_shell", "Command palette group: shell commands.";
@@ -291,6 +292,8 @@ text_ids! {
     PAGES_INPUT_PATH = "pages.input_path", "Input row: file path field.";
     PAGES_INPUT_PAGES = "pages.input_pages", "Input row: page-range field.";
     PAGES_INPUT_PAGES_HINT = "pages.input_pages_hint", "Hint for the page-range field.";
+    PAGES_INPUT_PATH_ROW = "pages.input_path_row", "Input path field for row {number}.";
+    PAGES_INPUT_PAGES_ROW = "pages.input_pages_row", "Page range field for input row {number}.";
     PAGES_ADD_INPUT = "pages.add_input", "Add an input row.";
     PAGES_REMOVE_INPUT = "pages.remove_input", "Remove an input row.";
     PAGES_MOVE_UP = "pages.move_up", "Move an input row up.";
@@ -667,6 +670,9 @@ text_ids! {
     FORMS_OPTIONS = "forms.options", "Choice options label.";
     FORMS_FONT_SIZE = "forms.font_size", "Font size label.";
     FORMS_COLOR = "forms.color", "Text color label.";
+    FORMS_COLOR_R = "forms.color_r", "Red colour component field.";
+    FORMS_COLOR_G = "forms.color_g", "Green colour component field.";
+    FORMS_COLOR_B = "forms.color_b", "Blue colour component field.";
     FORMS_ALIGN = "forms.align", "Text alignment label.";
     FORMS_ACTION = "forms.action", "Push-button action label.";
     FORMS_CAPTION = "forms.caption", "Push-button caption label.";
@@ -1139,6 +1145,7 @@ text_ids! {
     CREATE_IMAGE_TAB = "create.image_tab", "Image-to-PDF panel heading.";
     CREATE_SCAN_TAB = "create.scan_tab", "Scanner panel heading.";
     CREATE_IMAGES = "create.images", "Image path list label.";
+    A11Y_CREATE_IMAGE_PATH = "a11y.create_image_path", "Accessible name of the image path entry.";
     CREATE_IMAGES_HINT = "create.images_hint", "Hint for the image path list.";
     CREATE_PAGE_SIZE = "create.page_size", "Page size field label.";
     CREATE_ORIENTATION = "create.orientation", "Page orientation selector label.";
@@ -1290,6 +1297,7 @@ text_ids! {
     READER_PRINT_PAPER_TABLOID = "reader.print_paper_tabloid", "Tabloid paper.";
     READER_PRINT_PAPER_EXECUTIVE = "reader.print_paper_executive", "Executive paper.";
     READER_PRINT_RUN = "reader.print_run", "Send the job to the OS print path.";
+    A11Y_READER_LAYOUT = "a11y.reader_layout", "Accessible name of the page layout selector.";
     READER_PRINT_HANDED_OFF = "reader.print_handed_off", "Shown once the print job was handed to the OS.";
     READER_RESTORE_SESSION = "reader.restore_session", "Restore the last session on start.";
     READER_CLEAR_SESSION = "reader.clear_session", "Forget the remembered session.";
