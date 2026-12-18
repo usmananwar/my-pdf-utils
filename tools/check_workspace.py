@@ -41,6 +41,7 @@ DOMAINS = [
     "mpdfu-forms",
     "mpdfu-security",
     "mpdfu-batch",
+    "mpdfu-reader",
 ]
 FRONTENDS = ["mpdfu-cli", "mpdfu-gui"]
 EXPECTED = [RUNTIME, ENGINE, *DOMAINS, *FRONTENDS]
