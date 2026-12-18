@@ -90,6 +90,7 @@ pub const IMPLEMENTED_VERBS: &[&str] = &[
     "mix",
     "image2pdf",
     "scan",
+    "convert",
     "compress",
     "redact",
     "watermark",

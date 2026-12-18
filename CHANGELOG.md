@@ -22,11 +22,15 @@ previews.
 - Public governance documents: `CONTRIBUTING.md` (DCO, dual-license policy)
   and `SECURITY.md` (private vulnerability reporting).
 - Reproducible CLI rebuild check in the release workflow.
+- PDF conversion (`convert`) to DOCX, XLSX, PPTX, HTML, RTF, TXT, page images
+  and PDF/A-style output, with a GUI workspace, local OCR routing and a
+  corpus-tested fidelity harness.
 
 ### Known limitations
 
-- The PDF conversion suite (`convert`) is not implemented; the verb remains a
-  stub that exits with status 2.
+- PDF conversion is best-effort: complex layout can degrade, and PDF/A
+  conformance is not claimed without an independent checker. See
+  [docs/convert.md](docs/convert.md).
 - Scanner/printer hardware validation remains manual.
 - Code signing/notarization is optional and not enabled for these builds.
 - The macOS OCR helper is single-architecture while the app binaries are

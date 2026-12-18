@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mpdfu convert result",
+  "type": "object",
+  "required": [
+    "input",
+    "output",
+    "format",
+    "pages",
+    "ocr_used",
+    "warnings"
+  ],
+  "properties": {
+    "input": {
+      "type": "string"
+    },
+    "output": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string"
+    },
+    "pages": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ocr_used": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

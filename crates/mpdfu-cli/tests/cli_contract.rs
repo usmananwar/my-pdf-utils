@@ -170,8 +170,9 @@ fn every_verb_has_its_own_help() {
     assert!(form_help.contains("implemented in this build"));
     assert!(form_help.contains("SUBCOMMAND"));
     let (_, convert_help, _) = run(&argv(&["convert", "--help"]));
-    assert!(convert_help.contains("not implemented yet"));
-    assert!(convert_help.contains("status 2"));
+    assert!(convert_help.contains("Convert a document to another format"));
+    assert!(convert_help.contains("pdfa"));
+    assert!(convert_help.contains("--pdfa-profile"));
 }
 
 #[test]
@@ -1828,5 +1829,156 @@ fn security_verbs_encrypt_inspect_and_decrypt_with_json_contracts() -> TestResul
     for secret in ["contract-open", "contract-owner"] {
         assert!(!stderr.contains(secret), "password leaked: {stderr}");
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// convert verb: formats, schema, exit codes and output safety
+// ---------------------------------------------------------------------
+
+#[test]
+fn convert_all_targets_write_outputs_and_match_the_result_schema() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_text = input.to_string_lossy();
+    let schema = load_json(&schema_path("convert-result.json"))?;
+    for (target, extension) in [
+        ("docx", "docx"),
+        ("xlsx", "xlsx"),
+        ("pptx", "pptx"),
+        ("html", "html"),
+        ("rtf", "rtf"),
+        ("txt", "txt"),
+        ("png", "png"),
+        ("jpg", "jpg"),
+        ("tiff", "tiff"),
+        ("pdfa", "pdf"),
+    ] {
+        let output = dir.path().join(format!("out-{target}.{extension}"));
+        let output_text = output.to_string_lossy();
+        let (code, stdout, stderr) = run(&argv(&[
+            "--json",
+            "convert",
+            target,
+            input_text.as_ref(),
+            "--out",
+            output_text.as_ref(),
+        ]));
+        assert_eq!(code, 0, "{target} stderr: {stderr}");
+        assert!(stderr.is_empty(), "{target} printed to stderr: {stderr}");
+        let envelope = parse_envelope(&stdout)?;
+        validate_against_schema(&schema, &envelope["result"])?;
+        assert_eq!(envelope["result"]["format"], target);
+        let produced = envelope["outputs"]
+            .as_array()
+            .ok_or("convert outputs array")?;
+        assert!(!produced.is_empty(), "{target} reported no outputs");
+        for path in produced {
+            let path = path.as_str().ok_or("output path")?;
+            let bytes = std::fs::read(path)?;
+            assert!(!bytes.is_empty(), "{target} wrote an empty file: {path}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn convert_safety_flags_and_page_ranges_behave_like_other_verbs() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_text = input.to_string_lossy();
+    let planned = dir.path().join("planned.txt");
+    let planned_text = planned.to_string_lossy();
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        planned_text.as_ref(),
+        "--dry-run",
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert!(!planned.exists(), "dry run wrote a file");
+    assert_eq!(envelope["result"]["pages"], 0);
+
+    std::fs::write(&planned, b"keep me\n")?;
+    let (code, _, _) = run(&argv(&[
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        planned_text.as_ref(),
+    ]));
+    assert_eq!(code, 6, "an existing output must collide");
+    assert_eq!(std::fs::read(&planned)?, b"keep me\n");
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        planned_text.as_ref(),
+        "--overwrite",
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert!(envelope["result"]["pages"].as_u64().unwrap_or(0) > 0);
+
+    let ranged = dir.path().join("ranged.txt");
+    let ranged_text = ranged.to_string_lossy();
+    let (code, stdout, stderr) = run(&argv(&[
+        "--json",
+        "convert",
+        "txt",
+        input_text.as_ref(),
+        "--out",
+        ranged_text.as_ref(),
+        "--pages",
+        "2",
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let envelope = parse_envelope(&stdout)?;
+    assert_eq!(envelope["result"]["pages"], 1);
+    let text = std::fs::read_to_string(&ranged)?;
+    assert!(text.contains("Second"), "subset text: {text}");
+    assert!(!text.contains("First"), "subset text: {text}");
+    Ok(())
+}
+
+#[test]
+fn convert_usage_errors_have_exit_code_two_and_no_output() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let input = write_rich_fixture(dir.path())?;
+    let input_text = input.to_string_lossy();
+    let output = dir.path().join("never.txt");
+    let output_text = output.to_string_lossy();
+    for args in [
+        argv(&["convert"]),
+        argv(&["convert", "docx"]),
+        argv(&["convert", "unknown", input_text.as_ref()]),
+        argv(&["convert", "docx", input_text.as_ref(), "--no-such-flag"]),
+        argv(&["convert", "docx", input_text.as_ref(), "--dpi", "0"]),
+        argv(&[
+            "convert",
+            "pdfa",
+            input_text.as_ref(),
+            "--pdfa-profile",
+            "9b",
+        ]),
+        argv(&[
+            "convert",
+            "txt",
+            input_text.as_ref(),
+            input_text.as_ref(),
+            "--out",
+            output_text.as_ref(),
+        ]),
+    ] {
+        let (code, stdout, _stderr) = run(&args);
+        assert_eq!(code, 2, "unexpected success for {args:?}: {stdout}");
+    }
+    assert!(!output.exists(), "a usage error must not write output");
     Ok(())
 }

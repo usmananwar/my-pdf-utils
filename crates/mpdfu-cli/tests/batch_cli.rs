@@ -363,7 +363,7 @@ fn stop_on_error_marks_later_items_cancelled() -> BoxResult<()> {
 }
 
 #[test]
-fn unsupported_stub_verb_is_a_per_item_outcome_not_a_fatal_error() -> BoxResult<()> {
+fn convert_usage_error_is_a_per_item_failure_not_a_fatal_error() -> BoxResult<()> {
     let dir = tempfile::tempdir()?;
     let input = fixture(dir.path(), "stub.pdf", 1)?;
     let out = dir.path().join("out");
@@ -384,12 +384,13 @@ fn unsupported_stub_verb_is_a_per_item_outcome_not_a_fatal_error() -> BoxResult<
     let output = run(&args);
     assert_eq!(code(&output), 7);
     let report = batch_report(&output);
-    assert_eq!(report["items"][0]["status"], "unsupported");
+    assert_eq!(report["items"][0]["status"], "failed");
     assert!(
         report["items"][0]["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("not implemented yet")
+            .contains("unsupported convert target"),
+        "the per-item error should describe the bad target format"
     );
     assert_eq!(std::fs::read_dir(&out)?.count(), 0);
     Ok(())

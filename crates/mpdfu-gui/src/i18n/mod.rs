@@ -1200,6 +1200,34 @@ text_ids! {
     A11Y_CREATE_SCAN_SETTINGS = "a11y.create_scan_settings", "Accessible name of the scan settings group.";
     A11Y_CREATE_PROGRESS = "a11y.create_progress", "Accessible name of the Create progress bar.";
 
+    CONVERT_TAB = "convert.tab", "PDF Convert panel heading.";
+    CONVERT_INPUT = "convert.input", "Source PDF field label.";
+    CONVERT_INPUT_HINT = "convert.input_hint", "Hint to type a local PDF path.";
+    CONVERT_FORMAT = "convert.format", "Target format selector label.";
+    CONVERT_PAGES = "convert.pages", "Page-range field label.";
+    CONVERT_PAGES_HINT = "convert.pages_hint", "Hint for the page-range field.";
+    CONVERT_PDFA_PROFILE = "convert.pdfa_profile", "PDF/A profile selector label.";
+    CONVERT_DPI = "convert.dpi", "Render DPI field label.";
+    CONVERT_JPEG_QUALITY = "convert.jpeg_quality", "JPEG quality field label.";
+    CONVERT_OCR_ENABLE = "convert.ocr_enable", "OCR checkbox label for conversion.";
+    CONVERT_OCR_LANG = "convert.ocr_lang", "OCR language field label for conversion.";
+    CONVERT_OCR_HELPER = "convert.ocr_helper", "OCR helper path field label for conversion.";
+    CONVERT_OCR_TESSDATA = "convert.ocr_tessdata", "OCR language-data path field label for conversion.";
+    CONVERT_OCR_DPI = "convert.ocr_dpi", "OCR DPI field label for conversion.";
+    CONVERT_OUT = "convert.out", "Conversion output path field label.";
+    CONVERT_OUT_DIR = "convert.out_dir", "Conversion output directory field label.";
+    CONVERT_OVERWRITE = "convert.overwrite", "Overwrite checkbox label for conversion.";
+    CONVERT_DRY_RUN = "convert.dry_run", "Dry-run checkbox label for conversion.";
+    CONVERT_RUN = "convert.run", "Run conversion button.";
+    CONVERT_JOB = "convert.job", "Background job label for conversion.";
+    CONVERT_SUMMARY = "convert.summary", "Conversion summary; placeholders {pages} and {format}.";
+    CONVERT_DETAIL = "convert.detail", "Conversion detail; placeholders {output} and {mode}.";
+    CONVERT_NEED_INPUT = "convert.need_input", "Validation message when no input PDF is selected.";
+    CONVERT_HELP_TITLE = "convert.help_title", "Conversion limitations heading.";
+    CONVERT_HELP_BODY = "convert.help_body", "Conversion limitation and offline note.";
+    A11Y_CONVERT_FORM = "a11y.convert_form", "Accessible name of the Convert form.";
+    A11Y_CONVERT_PROGRESS = "a11y.convert_progress", "Accessible name of the Convert progress bar.";
+
     READER_EMPTY_TITLE = "reader.empty_title", "Shown when no document tab is active.";
     READER_EMPTY_BODY = "reader.empty_body", "Explains how to start reading.";
     READER_OPEN = "reader.open", "Open a document from the reader.";

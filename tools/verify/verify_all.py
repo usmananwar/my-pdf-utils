@@ -132,6 +132,17 @@ def main(argv: list[str] | None = None) -> int:
         [script("sbom_audit.py"), "--out", str(out / "sbom"), "--self-test"],
     )
     child("docs-links", [script("docs_links.py")])
+    child(
+        "convert-fidelity",
+        [
+            script("convert/fidelity.py"),
+            "--out", str(out / "convert"),
+            "--mpdfu", args.mpdfu,
+            "--quick",
+            "--ocr",
+        ],
+        timeout=300.0,
+    )
 
     print(f"\nChild reports: {relative(out)}")
     return report.finish(str(out / "verify-all-summary.json"))

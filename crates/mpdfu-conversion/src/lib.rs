@@ -8,6 +8,12 @@
 
 /// Domain-owned CLI handlers for the conversion verbs.
 pub mod cli;
+/// PDF-to-document/image/PDF-A conversion task model.
+pub mod convert;
+/// Local OCR assistant for convert (explicit `mpdfu ocr` argv).
+pub mod convert_ocr;
+/// PDF-to-document/image/PDF-A export implementations.
+pub mod convert_ops;
 /// Image-to-PDF creation: decoding, layout, PDF build and OCR integration.
 pub mod image2pdf;
 /// Local OCR step supplied by a frontend (subprocess to the `ocr` verb).
@@ -18,8 +24,14 @@ pub mod printer;
 pub mod scan;
 /// Scanner backend trait, platform adapters and deterministic mock.
 pub mod scanner;
+/// Minimal stored-ZIP writer used by the OOXML exporters.
+mod ziputil;
 
 pub use cli::{HANDLERS, parse_image_args, plan_image_output, plan_scan_output};
+pub use convert::{ConvertFormat, ConvertOptions, ConvertTask, PageSelection, PdfaProfile};
+pub use convert_ops::{
+    ConvertOcrAssistant, ConvertOutcome, execute_convert, execute_convert_with_observer,
+};
 pub use image2pdf::{
     BuiltImagePdf, ConversionObserver, FitMode, Image2PdfForm, Image2PdfOutcome, Image2PdfTask,
     ImageLayout, Limits, NoOcr, NoopConversionObserver, OcrAssistant, OcrRequest, OcrRun,
