@@ -158,6 +158,29 @@ fn bytes_contains(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == needle.as_bytes())
 }
 
+fn raw_winansi_mixed_pdf() -> TestResult<Vec<u8>> {
+    let mut pdf = mixed_pdf();
+    let original = b"(TARGET-TEXT-42) Tj";
+    let mut replacement = b"(caf\xe9)".to_vec();
+    replacement.extend_from_slice(b"           ");
+    replacement.extend_from_slice(b"Tj");
+    if replacement.len() != original.len() {
+        return Err("raw WinAnsi fixture replacement changed the stream length".into());
+    }
+    let start = pdf
+        .windows(original.len())
+        .position(|window| window == original)
+        .ok_or("raw WinAnsi fixture target text is missing")?;
+    pdf.splice(start..start + original.len(), replacement);
+    Ok(pdf)
+}
+
+fn contains_raw_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 #[test]
 fn discover_text_image_and_shape_objects() -> TestResult<()> {
     let doc = open(&mixed_pdf())?;
@@ -215,6 +238,211 @@ fn edit_text_reopens_with_replacement_and_keeps_surroundings() -> TestResult<()>
     assert!(bytes_contains(&reloaded, "NEW-TEXT-99"));
     assert!(!bytes_contains(&reloaded, "TARGET-TEXT-42"));
     assert!(bytes_contains(&reloaded, "KEEP-SENTINEL-77"));
+    Ok(())
+}
+
+#[test]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    reason = "this regression checks raw byte preservation and pixel diffs across move, resize, save, reopen, and delete"
+)]
+fn moving_winansi_text_preserves_raw_high_bytes_and_discovery() -> TestResult<()> {
+    let mut doc = open(&raw_winansi_mixed_pdf()?)?;
+    let target = doc
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("café"))
+        .ok_or("raw WinAnsi text was not discovered as café")?;
+    assert!(target.editable);
+    let original_bytes = doc.to_bytes()?;
+    assert!(contains_raw_bytes(
+        &original_bytes,
+        b"(caf\xe9)           Tj"
+    ));
+    let id = target.id.clone();
+    let region = PageBox {
+        x1: target.bounds.x1 - 20.0,
+        y1: target.bounds.y1 - 20.0,
+        x2: target.bounds.x2 + 120.0,
+        y2: target.bounds.y2 + 20.0,
+    };
+    let diff_counts = |before: &mpdfu_engine::RenderedPage, after: &mpdfu_engine::RenderedPage| {
+        let mut inside = 0_usize;
+        let mut outside = 0_usize;
+        for y in 0..before.height_px as usize {
+            for x in 0..before.width_px as usize {
+                let index = (y * before.width_px as usize + x) * 4;
+                if before.rgba8[index..index + 4] == after.rgba8[index..index + 4] {
+                    continue;
+                }
+                let px = x as f64;
+                let py = 200.0 - y as f64;
+                if px >= region.x1 && px <= region.x2 && py >= region.y1 && py <= region.y2 {
+                    inside += 1;
+                } else {
+                    outside += 1;
+                }
+            }
+        }
+        (inside, outside)
+    };
+    let before_move = doc.render_page_at_dpi(1, 72.0)?;
+
+    doc.move_objects(1, &[id.clone()], 30.0, 0.0)?;
+    let after_move = doc.render_page_at_dpi(1, 72.0)?;
+    let (move_inside, move_outside) = diff_counts(&before_move, &after_move);
+    assert!(
+        move_inside > 0,
+        "moving the high-byte text must change pixels"
+    );
+    assert_eq!(
+        move_outside, 0,
+        "moving it must preserve surrounding pixels"
+    );
+    let moved = doc
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.id == id && object.text.as_deref() == Some("café"))
+        .ok_or("moved WinAnsi text was not rediscovered")?;
+    assert!(moved.editable);
+    let moved_bytes = doc.to_bytes()?;
+    assert!(
+        contains_raw_bytes(&moved_bytes, b"caf\xe9"),
+        "moving the object must retain its original WinAnsi byte"
+    );
+
+    doc.resize_objects(1, &[moved.id.clone()], 1.4, 1.0)?;
+    let after_resize = doc.render_page_at_dpi(1, 72.0)?;
+    let (resize_inside, resize_outside) = diff_counts(&after_move, &after_resize);
+    assert!(
+        resize_inside > 0,
+        "resizing the high-byte text must change pixels"
+    );
+    assert_eq!(
+        resize_outside, 0,
+        "resizing it must preserve surrounding pixels"
+    );
+    let resized = doc
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("café"))
+        .ok_or("resized WinAnsi text was not rediscovered")?;
+    assert!(resized.editable);
+
+    let dir = tempfile::tempdir()?;
+    let output = dir.path().join("raw-winansi-moved.pdf");
+    doc.save(&output)?;
+    let mut reopened = open(&std::fs::read(&output)?)?;
+    assert!(
+        reopened
+            .edit_page(1)?
+            .objects
+            .iter()
+            .any(|object| object.text.as_deref() == Some("café") && object.editable),
+        "the text and its editable WinAnsi status must survive save/reopen"
+    );
+    assert_eq!(
+        reopened.render_page_at_dpi(1, 72.0)?.rgba8,
+        after_resize.rgba8,
+        "save/reopen must preserve rendered output"
+    );
+
+    let delete_id = reopened
+        .edit_page(1)?
+        .objects
+        .into_iter()
+        .find(|object| object.text.as_deref() == Some("café"))
+        .map(|object| object.id)
+        .ok_or("reopened WinAnsi text was not discovered")?;
+    let before_delete = reopened.render_page_at_dpi(1, 72.0)?;
+    reopened.delete_objects(1, &[delete_id])?;
+    let after_delete = reopened.render_page_at_dpi(1, 72.0)?;
+    let (delete_inside, delete_outside) = diff_counts(&before_delete, &after_delete);
+    assert!(delete_inside > 0, "deleting it must remove rendered text");
+    assert_eq!(
+        delete_outside, 0,
+        "deleting it must preserve surrounding pixels"
+    );
+    let remaining = reopened.edit_page(1)?.objects;
+    assert!(
+        remaining
+            .iter()
+            .any(|object| object.kind == EditableKind::Image),
+        "deleting the text must preserve the neighboring image"
+    );
+    assert!(
+        remaining
+            .iter()
+            .any(|object| object.kind == EditableKind::Shape),
+        "deleting the text must preserve the neighboring shape"
+    );
+    let remaining_bytes = reopened.to_bytes()?;
+    assert!(!contains_raw_bytes(&remaining_bytes, b"caf\xe9"));
+    assert!(bytes_contains(&remaining_bytes, "KEEP-SENTINEL-77"));
+    Ok(())
+}
+
+#[test]
+fn mixed_winansi_text_image_and_shape_transforms_preserve_raw_stream_bytes() -> TestResult<()> {
+    let mut doc = open(&raw_winansi_mixed_pdf()?)?;
+    let objects = doc.edit_page(1)?.objects;
+    let mut ids = Vec::new();
+    for (kind, text) in [
+        (EditableKind::Text, Some("café")),
+        (EditableKind::Shape, None),
+        (EditableKind::Image, None),
+    ] {
+        let id = objects
+            .iter()
+            .find(|object| object.kind == kind && object.text.as_deref() == text)
+            .map(|object| object.id.clone())
+            .ok_or("mixed-content object was not discovered")?;
+        ids.push(id);
+    }
+
+    doc.move_objects(1, &ids, 12.0, 6.0)?;
+    doc.resize_objects(1, &ids, 1.1, 1.1)?;
+    let transformed = doc.edit_page(1)?.objects;
+    assert!(transformed.iter().any(|object| {
+        object.kind == EditableKind::Text
+            && object.text.as_deref() == Some("café")
+            && object.editable
+    }));
+    assert!(
+        transformed
+            .iter()
+            .any(|object| object.kind == EditableKind::Image)
+    );
+    assert!(
+        transformed
+            .iter()
+            .any(|object| object.kind == EditableKind::Shape)
+    );
+    let bytes = doc.to_bytes()?;
+    assert!(contains_raw_bytes(&bytes, b"caf\xe9"));
+    assert!(bytes_contains(&bytes, "KEEP-SENTINEL-77"));
+
+    let reopened = open(&bytes)?;
+    let output_objects = reopened.edit_page(1)?.objects;
+    assert!(output_objects.iter().any(|object| {
+        object.kind == EditableKind::Text
+            && object.text.as_deref() == Some("café")
+            && object.editable
+    }));
+    assert!(
+        output_objects
+            .iter()
+            .any(|object| object.kind == EditableKind::Image)
+    );
+    assert!(
+        output_objects
+            .iter()
+            .any(|object| object.kind == EditableKind::Shape)
+    );
     Ok(())
 }
 
