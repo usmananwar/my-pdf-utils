@@ -4,9 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mpdfu_editing::{
-    EditCommand, EditSession, GeometryScope, ImageSource, PageSelection, TextStyle,
-};
+use mpdfu_editing::{EditCommand, EditSession, ImageSource, PageSelection, TextStyle};
 use mpdfu_engine::{
     Document, EncryptionWriteOptions, FontRequest, FontStyle, PageBox, PageGeometry,
 };
@@ -267,7 +265,6 @@ fn geometry_scope_applies_to_selection_or_all_pages() -> TestResult<()> {
     })?;
     assert_eq!(session.document().page_info(1)?.rotation_degrees, 180);
     assert_eq!(session.document().page_info(2)?.rotation_degrees, 180);
-    assert_eq!(GeometryScope::All, GeometryScope::All);
     let output = dir.path().join("geometry-reopened.pdf");
     session.save_as(&output, false)?;
     let reopened = Document::open(&output, None)?;

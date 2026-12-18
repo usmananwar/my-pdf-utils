@@ -808,7 +808,10 @@ fn tokenize(content: &[u8]) -> Vec<Token> {
                     index += 1;
                     continue;
                 }
-                let word = String::from_utf8_lossy(&content[start..index]).into_owned();
+                let Ok(word) = std::str::from_utf8(&content[start..index]) else {
+                    out.push(Token::Other { start, end: index });
+                    continue;
+                };
                 if word == "BI" {
                     // Inline images carry arbitrary binary data: skip to EI.
                     index = skip_inline_image(content, index);
@@ -825,7 +828,7 @@ fn tokenize(content: &[u8]) -> Vec<Token> {
                     out.push(Token::Op {
                         start,
                         end: index,
-                        name: word,
+                        name: word.to_owned(),
                     });
                 }
             }
@@ -1743,6 +1746,28 @@ fn splice_bytes(original: &[u8], edits: &[(usize, usize, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+fn transformed_span(content: &[u8], span: (usize, usize), matrix: Matrix) -> Result<Vec<u8>> {
+    // PDF content streams are arbitrary bytes; in particular, WinAnsi text
+    // strings are not necessarily valid UTF-8. Keep the original span raw.
+    let original = content
+        .get(span.0..span.1)
+        .ok_or_else(|| unsupported("the selected object's content span is invalid"))?;
+    let prefix = format!(
+        "q\n{} {} {} {} {} {} cm\n",
+        number_text(matrix[0]),
+        number_text(matrix[1]),
+        number_text(matrix[2]),
+        number_text(matrix[3]),
+        number_text(matrix[4]),
+        number_text(matrix[5]),
+    );
+    let mut wrapped = Vec::with_capacity(prefix.len() + original.len() + 4);
+    wrapped.extend_from_slice(prefix.as_bytes());
+    wrapped.extend_from_slice(original);
+    wrapped.extend_from_slice(b"\nQ\n");
+    Ok(wrapped)
+}
+
 fn finish_page(_doc: &Document, page: u32, before: Vec<u8>, after: Vec<u8>) -> EditTransaction {
     EditTransaction {
         pages: vec![PageSnapshot {
@@ -2502,7 +2527,7 @@ impl Document {
         if !dx.is_finite() || !dy.is_finite() {
             return Err(usage("move deltas must be finite"));
         }
-        self.transform_objects(page, ids, translate(dx, dy), "move_objects")
+        self.transform_objects(page, ids, translate(dx, dy))
     }
 
     /// Resize objects about their own bounding-box centre.
@@ -2520,7 +2545,7 @@ impl Document {
         if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 {
             return Err(usage("resize factors must be finite and positive"));
         }
-        self.transform_objects_multiple(page, ids, sx, sy, "resize_objects")
+        self.transform_objects_multiple(page, ids, sx, sy)
     }
 
     fn transform_objects(
@@ -2528,7 +2553,6 @@ impl Document {
         page: u32,
         ids: &[String],
         page_transform: Matrix,
-        operation: &str,
     ) -> Result<EditTransaction> {
         let page_object = page_id(self, page)?;
         let content = page_content(self, page_object)?;
@@ -2537,23 +2561,11 @@ impl Document {
             let found = self.locate_object(page, page_object, &content, id, EditableKind::Text)?;
             let local = local_transform(found.base, page_transform);
             let (start, end) = found.span;
-            let replacement = format!(
-                "q\n{} {} {} {} {} {} cm\n",
-                number_text(local[0]),
-                number_text(local[1]),
-                number_text(local[2]),
-                number_text(local[3]),
-                number_text(local[4]),
-                number_text(local[5]),
-            ) + "\n"
-                + std::str::from_utf8(content.get(start..end).unwrap_or_default())
-                    .unwrap_or_default()
-                + "\nQ\n";
-            edits.push((start, end, replacement.into_bytes()));
+            let replacement = transformed_span(&content, found.span, local)?;
+            edits.push((start, end, replacement));
         }
         let after = splice_bytes(&content, &edits);
         set_page_content(self, page_object, &after)?;
-        let _ = operation;
         Ok(finish_page(self, page, content, after))
     }
 
@@ -2563,7 +2575,6 @@ impl Document {
         ids: &[String],
         sx: f64,
         sy: f64,
-        operation: &str,
     ) -> Result<EditTransaction> {
         let page_object = page_id(self, page)?;
         let content = page_content(self, page_object)?;
@@ -2576,23 +2587,11 @@ impl Document {
             let center_x = f64::midpoint(found.bounds.x1, found.bounds.x2);
             let center_y = f64::midpoint(found.bounds.y1, found.bounds.y2);
             let local = local_transform(found.base, scale_about(sx, sy, center_x, center_y));
-            let replacement = format!(
-                "q\n{} {} {} {} {} {} cm\n",
-                number_text(local[0]),
-                number_text(local[1]),
-                number_text(local[2]),
-                number_text(local[3]),
-                number_text(local[4]),
-                number_text(local[5]),
-            ) + "\n"
-                + std::str::from_utf8(content.get(start..end).unwrap_or_default())
-                    .unwrap_or_default()
-                + "\nQ\n";
-            edits.push((start, end, replacement.into_bytes()));
+            let replacement = transformed_span(&content, found.span, local)?;
+            edits.push((start, end, replacement));
         }
         let after = splice_bytes(&content, &edits);
         set_page_content(self, page_object, &after)?;
-        let _ = operation;
         Ok(finish_page(self, page, content, after))
     }
 
