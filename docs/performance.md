@@ -26,9 +26,11 @@ The application is organised so that a document's page data is the dominant
 term and the GUI keeps only bounded views of it:
 
 - **Engine / document**: a parsed document holds its object table and page
-  tree. Content streams are decoded per operation; the code avoids retaining
-  a decoded copy of every page at once. Peak RSS therefore grows with the
-  document's object/text volume, not with the number of pages alone.
+  tree. Operations work from that model rather than from a duplicated
+  in-memory copy of the whole file; peak RSS therefore tracks the document's
+  object/text volume and the current operation's working set more closely than
+  the raw file size. Exact per-crate retention has not been profiled in this
+  pass — see the PENDING memory gates below.
 - **Reader / rendering**: each reader tab owns one session. Rendered page
   textures are held in a **bounded texture cache** with eviction of the oldest
   entry; thumbnails are generated in bounded batches. Opening or paging a
