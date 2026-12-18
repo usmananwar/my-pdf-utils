@@ -96,6 +96,8 @@ mpdfu --version
 
 echo "== remove =="
 dnf remove -y "$name"
+# Drop the shell command cache before asserting the binary is gone.
+hash -r
 if rpm -q "$name" >/dev/null 2>&1; then
     echo "FAIL: rpm -q still finds $name after removal" >&2
     exit 1
