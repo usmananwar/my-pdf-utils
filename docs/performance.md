@@ -51,6 +51,16 @@ term and the GUI keeps only bounded views of it:
   atomic writer to a staging path, then published. Buffers are bounded per
   operation rather than per document, so a large merge or conversion does not
   hold every intermediate output in memory at once.
+- **Size-based split**: page weights are estimated from each page's own content
+  streams plus a conservative per-page allowance. The earlier approach cloned
+  and serialised the whole document once per page, so a 500 MB input with a
+  large shared stream was effectively quadratic; the measured fix is linear in
+  page count. The documented "size mode is approximate" slack has been updated
+  to say that large shared objects are excluded from the estimate.
+- **PDF/A conversion**: page rasterisation and image compression are prepared
+  concurrently (bounded by the available cores, at most four) while objects
+  are still numbered sequentially in page order. The output bytes and the
+  deterministic trailer `/ID` are unchanged; only the wall-clock time drops.
 - **Session state**: only small JSON snapshots (paths, page numbers, view
   settings) are persisted; no page images are stored in the session.
 

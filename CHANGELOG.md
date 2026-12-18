@@ -43,6 +43,12 @@ previews.
   about 25 workspace/tab/mode states, with shell/palette/picker/dialog test
   evidence replacing earlier unsupported claims. Denied `Expanded` assertions
   are no longer claimed (egui 0.32 does not publish that AccessKit state).
+- Size-based page splitting no longer clones and serialises the entire input
+  once per page; weights are estimated from page content streams, which keeps
+  a 500 MB split linear in page count and inside its v1.0 time budget.
+- PDF/A conversion prepares pages concurrently (bounded by available cores)
+  while keeping object numbering, page order and `/ID` deterministic, bringing
+  a 2,000-page conversion inside its v1.0 time budget on the measured host.
 - PDF/A generation now writes a deterministic trailer `/ID` for all profiles
   and uses PDF 1.4 with a classic xref table for PDF/A-1b. The archive keeps
   the raster page image, sRGB output intent and `pdfaid` identifier, with an

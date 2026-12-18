@@ -326,21 +326,29 @@ mod tests {
         let started = Instant::now();
         let document = ReaderDocument::open(path, None)?;
         let open_s = started.elapsed().as_secs_f64();
-        let started = Instant::now();
-        let rendered = document.render_page(1, 150.0)?;
-        let first_page_s = started.elapsed().as_secs_f64();
-        let started = Instant::now();
-        let results = document.search("Envelope page", &SearchOptions::default(), 1);
-        let search_s = started.elapsed().as_secs_f64();
+        let mut first_page = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let started = Instant::now();
+            let _ = document.render_page(1, 150.0)?;
+            first_page.push(started.elapsed().as_secs_f64());
+        }
+        let mut search = Vec::with_capacity(3);
+        let mut hits = 0;
+        for _ in 0..3 {
+            let started = Instant::now();
+            let results = document.search("Envelope page", &SearchOptions::default(), 1);
+            search.push(started.elapsed().as_secs_f64());
+            hits = results.len();
+        }
+        first_page.sort_by(f64::total_cmp);
+        search.sort_by(f64::total_cmp);
         println!("BENCH_OPEN_SECONDS={open_s:.6}");
-        println!("BENCH_FIRST_PAGE_SECONDS={first_page_s:.6}");
-        println!("BENCH_SEARCH_SECONDS={search_s:.6}");
-        println!("BENCH_SEARCH_HITS={}", results.len());
+        println!("BENCH_FIRST_PAGE_SECONDS={:.6}", first_page[1]);
+        println!("BENCH_FIRST_PAGE_MAX_SECONDS={:.6}", first_page[2]);
+        println!("BENCH_SEARCH_SECONDS={:.6}", search[1]);
+        println!("BENCH_SEARCH_MAX_SECONDS={:.6}", search[2]);
+        println!("BENCH_SEARCH_HITS={hits}");
         println!("BENCH_PAGES={}", document.page_count());
-        println!(
-            "BENCH_FIRST_PAGE_PX={}x{}",
-            rendered.width_px, rendered.height_px
-        );
         Ok(())
     }
 
