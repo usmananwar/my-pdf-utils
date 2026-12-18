@@ -54,6 +54,12 @@ cat /etc/fedora-release
 rpm -qip "$rpm_file"
 
 echo "== install (repositories disabled: the RPM is self-contained) =="
+# Container images ship tsflags=nodocs, which silently drops the offline
+# documentation this smoke asserts. Clear it in the throwaway container only.
+if grep -q "^tsflags=.*nodocs" /etc/dnf/dnf.conf 2>/dev/null; then
+    sed -i "/^tsflags=.*nodocs/d" /etc/dnf/dnf.conf
+    echo "NOTE: cleared tsflags=nodocs from the container dnf.conf"
+fi
 dnf install -y --disable-repo="*" --nogpgcheck "$rpm_file"
 
 for path in \
